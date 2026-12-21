@@ -44,6 +44,19 @@ await call('/api/admin/request',{id:rid,state:'open'}); t('open again clears the
 const mgr=async(name)=>{await call('/api/admin/settings',{manager:{supplier:'Afro',name}});return (await call('/api/admin/overview')).managers;};
 t('manager of a supplier can be set and put back',(await mgr('Ahmed')).afro==='Ahmed'&&!('afro' in await mgr('')));
 t('... by the admin only',(await raw('/api/admin/settings',{manager:{supplier:'Afro',name:'x'}},af)).status===403&&!('afro' in (await call('/api/admin/overview')).managers));
+// ---- CR and access before work, integration and closing the CR after it
+const cl=async(x,k=A)=>raw('/api/admin/clearance',{items:[x],by:'Owner1'},k), site=async(key,k=af)=>(await call('/api/my/sites',null,k)).sites.find(s=>s.key===key), row=async(key)=>(await call('/api/admin/requests')).clearance.find(c=>c.site_key===key);
+await fb('cband:LCAIE20004','not_started','',af);
+const K='cband:LCAIE20004'; t('a site starts as not ready',JSON.stringify((await site(K)).gate).startsWith('{"cr":"wait","access":"wait"'));
+await cl({key:K,cr:'approved'}); let g=(await site(K)).gate; t('CR alone is not enough',g.cr==='approved'&&!g.ready); await cl({key:K,access:'clear',note:'ask for Ali'}); g=(await site(K)).gate;
+t('CR approved + access clear = ready, with a note',g.ready&&g.note==='ask for Ali');
+await fb(K,'access','guard refused',af); g=(await site(K)).gate; t('an access issue makes access a problem',g.access==='problem'&&!g.ready&&g.cr==='approved'); await fb(K,'working','',af); t('... until work goes on',(await site(K)).gate.ready);
+await fb(K,'done','finished',af); t('a supplier cannot set Done: it becomes need integration',(await site(K)).last.status==='integration');
+const f1=(await call('/api/admin/requests')).fid; await cl({key:K,sent:f1}); t('sent to the integration team is kept',(await row(K)).sent===f1&&(await row(K)).cr==='approved');
+await fb(K,'done','Integrated'); t('the admin sets Done',(await site(K)).last.status==='done'); await cl({key:K,cr:'closed'}); t('then closes the CR',(await site(K)).gate.cr==='closed'&&(await row(K)).updated_by==='Owner1');
+await fb(K,'done','Integrated'); await cl({key:K,cr:'closed',day:D(-1)}); t('closing the CR of earlier work leaves the new work open',(await row(K)).cr_day===D(-1)&&(await site(K)).gate.cr==='wait');
+t('suppliers cannot change CR or access',(await cl({key:K,cr:'approved'},af)).status===403&&(await cl({key:'x',cr:'approved'})).status===400&&(await cl({key:K,cr:'maybe'})).status===400);
+const q1=await call('/api/my/request',{key:K,text:'Need to revoke license'},af), q2=await call('/api/my/request',{key:K,text:'Need to revoke license'},af); t('the same request twice is one',q1.ok&&q2.already&&(await call('/api/admin/requests')).requests.filter(x=>x.text==='Need to revoke license').length===1);
 const live=o.plan.id; const bad={...p.tabs[0],sites:[{siteId:'LCAIE20036',supplier:'Afro',excelRow:null}]}; const e=await up([bad],'bad.xlsx',{day:D(1)}); o=await call('/api/admin/overview');
 t('failed upload leaves the live plan alone',!!e.error&&o.plan.id===live&&o.sites.length===6);
 const big={...p.tabs[0],sites:Array.from({length:700},(_,i)=>({...p.tabs[0].sites[1],siteId:'LCAIE'+(30000+i),key:undefined,supplier:'Sup '+(i%25)}))};

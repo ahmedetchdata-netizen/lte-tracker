@@ -94,3 +94,15 @@ CREATE TABLE IF NOT EXISTS requests (
 );
 CREATE INDEX IF NOT EXISTS requests_state ON requests (state);
 CREATE INDEX IF NOT EXISTS requests_supplier ON requests (supplier);
+-- what the admin set on a site before and after the work; NULL = not set, the CR / Access columns of the plan count
+CREATE TABLE IF NOT EXISTS clearance (
+  site_key TEXT PRIMARY KEY,          -- kind + ':' + site code: stays with the site over the days
+  cr TEXT,                            -- wait | approved | closed
+  cr_day TEXT,                        -- plan day it was set on
+  access TEXT,                        -- wait | clear | problem
+  access_day TEXT,
+  note TEXT,                          -- shown to the supplier
+  sent INTEGER,                       -- the "need integration" report that was passed to the integration team
+  updated_at TEXT NOT NULL,
+  updated_by TEXT NOT NULL DEFAULT ''
+);

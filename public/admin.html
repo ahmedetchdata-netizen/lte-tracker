@@ -134,13 +134,22 @@
   .banner { display: flex; align-items: center; gap: 12px; padding: 11px 14px; margin-bottom: 14px; border-radius: 14px; font-size: 13.5px;
     background: color-mix(in srgb, var(--warn) 14%, var(--card)); border: 1px solid color-mix(in srgb, var(--warn) 45%, transparent); }
   .banner span { flex: 1; } #goSet { display: none; }
-  .nb { min-width: 20px; height: 20px; padding: 0 5px; border-radius: 10px; background: var(--bad); color: #fff; font-size: 11.5px; line-height: 20px; text-align: center; margin-left: auto; } .nb + .count { display: none; }
+  table.list .sid { white-space: nowrap; }
+  .nb { white-space: nowrap; min-width: 20px; height: 20px; padding: 0 5px; border-radius: 10px; background: var(--bad); color: #fff; font-size: 11.5px; line-height: 20px; text-align: center; margin-left: auto; } .nb + .count { display: none; }
   .who { display: flex; align-items: center; gap: 12px; margin-bottom: 14px; font-weight: 600; } .who select { width: auto; min-width: 210px; flex: 0 1 320px; }
   .who-list { display: grid; gap: 8px; max-height: 56vh; overflow-y: auto; } .who-list .btn { justify-content: flex-start; min-height: 48px; } .who-list .btn span { font-weight: 400; font-size: 12.5px; white-space: normal; text-align: left; } .who-list .btn.on { border-color: var(--main); }
   .mgr { display: flex; align-items: center; gap: 10px; margin-top: 12px; font-size: 13px; } .mgr .input { flex: 1; min-width: 0; padding: 8px 12px; }
-  .rqs { display: grid; gap: 10px; } .rq { padding: 13px 14px; border-radius: 15px; background: linear-gradient(180deg, var(--card), var(--card2)); border: 1px solid var(--edge-a); border-left: 3px solid var(--c); font-size: 13.5px; }
+  .rqs { display: grid; gap: 10px; grid-template-columns: repeat(auto-fill, minmax(min(100%, 330px), 1fr)); } .rq { padding: 13px 14px; border-radius: 15px; background: linear-gradient(180deg, var(--card), var(--card2)); border: 1px solid var(--edge-a); border-left: 3px solid var(--c); font-size: 13.5px; }
   .rq .r1 { display: flex; align-items: center; justify-content: space-between; gap: 8px; } .rq .r2 { color: var(--ink2); font-size: 12.5px; margin-top: 3px; } .rq p { margin: 9px 0 0; font-size: 14.5px; white-space: pre-line; } .rq .ans { color: var(--ink2); font-size: 13px; }
-  .rq .go { display: grid; grid-template-columns: 1fr auto auto; gap: 8px; margin-top: 11px; } .rq [data-site] { cursor: pointer; }
+  .rq { min-width: 0; display: flex; flex-direction: column; } .rq .go { margin-top: auto !important; padding-top: 11px; } .rq .go .input { grid-column: 1 / -1; }
+  .rq .go { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; margin-top: 11px; } .rq [data-site] { cursor: pointer; }
+  .rq .go.one { grid-template-columns: 1fr; } .rq .go .btn { white-space: normal; padding-left: 8px; padding-right: 8px; }
+  .tg { min-height: 44px; border-radius: 12px; border: 1px solid color-mix(in srgb, var(--c) 50%, transparent); background: color-mix(in srgb, var(--c) 14%, var(--card2)); color: var(--c); font-weight: 600; font-size: 13px; cursor: pointer; }
+  .gt { font-size: 12px; margin-top: 5px; display: flex; gap: 10px; } .sc .gt { flex-wrap: wrap; } .gt span { color: var(--c); white-space: nowrap; }
+  .pickrow { display: grid; grid-template-columns: 62px repeat(3, minmax(0, 1fr)); gap: 7px; align-items: center; margin-bottom: 8px; font-size: 13px; }
+  .pickrow button { min-height: 42px; padding: 0 4px; border-radius: 12px; border: 1px solid var(--line); background: var(--card2); cursor: pointer; font-size: 13px; }
+  .pickrow button.on { border-color: var(--c); background: color-mix(in srgb, var(--c) 18%, var(--card2)); color: var(--c); font-weight: 600; }
+  .bulk { display: flex; gap: 8px; flex-wrap: wrap; margin-bottom: 12px; }
   .btn.good { background: color-mix(in srgb, var(--good) 22%, var(--card2)); border-color: color-mix(in srgb, var(--good) 55%, transparent); color: var(--good); }
   .ch { min-height: 190px; }
   .check { display: flex; gap: 10px; align-items: flex-start; margin-top: 14px; font-size: 13.5px; cursor: pointer; }
@@ -169,7 +178,6 @@
     .side-foot { flex-wrap: wrap; } .side-foot .btn { min-width: 48px; } #goSet { display: inline-flex; }
     @media (max-width: 350px) { nav button { font-size: 10px; } .who { flex-direction: column; align-items: stretch; gap: 6px; } .who select { flex: none; } }
     nav button { position: relative; } .nb { position: absolute; top: 3px; left: calc(50% + 5px); margin: 0; }
-    .rq .go { grid-template-columns: 1fr 1fr; } .rq .go .input { grid-column: 1 / -1; }
     main { padding: 14px 14px calc(var(--dock) + 26px + env(safe-area-inset-bottom)); }
     .head { gap: 8px; margin-bottom: 14px; flex-wrap: nowrap; }
     .head .grow { min-width: 0; }
@@ -256,7 +264,7 @@
 <script src="/vendor/xlsx.full.min.js"></script>
 <script src="/vendor/jszip.min.js"></script>
 <script type="module">
-import { api, toast, esc, initTone, toggleTone, STATUS, NO_FB, ISSUE, REQ, when, progressText, latinDigits, cairoDay, dayLabel, guessDay, guessStatus, isDay, SHEET } from '/js/common.js';
+import { api, toast, esc, initTone, toggleTone, STATUS, NO_FB, ISSUE, REQ, CR, ACCESS, gateOf, when, progressText, latinDigits, cairoDay, dayLabel, guessDay, guessStatus, isDay, SHEET } from '/js/common.js';
 import { ring, donut, rankBars, capsules, area, radar, spark, CHART_CSS } from '/js/charts.js';
 import { parseWorkbook } from '/js/parser.js';
 import { writeProgress } from '/js/export.js';
@@ -280,7 +288,7 @@ const ICON = {
   team: '<path d="M2 20h20M5 20V9l7-5 7 5v11"/><path d="M9 20v-6h6v6"/>', msg: '<path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/>',
 };
 const svg = (k, s = 18) => `<svg width="${s}" height="${s}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">${ICON[k]}</svg>`;
-const VIEWS = [['dash', 'Dashboard', 'dash'], ['cband', 'C-Band', 'cband'], ['refarm', 'Refarming', 'refarm'], ['sites', 'All sites', 'sites'], ['req', 'Requests', 'bell'], ['sup', 'Suppliers', 'sup'], ['upload', 'Upload plan', 'upload'], ['set', 'Settings', 'set']];
+const VIEWS = [['dash', 'Dashboard', 'dash'], ['cband', 'C-Band', 'cband'], ['refarm', 'Refarming', 'refarm'], ['sites', 'All sites', 'sites'], ['req', 'To do', 'bell'], ['sup', 'Suppliers', 'sup'], ['upload', 'Upload plan', 'upload'], ['set', 'Settings', 'set']];
 const SERIES = ['var(--main)', 'var(--accent)', 'var(--s3)', 'var(--s4)', 'var(--s5)', 'var(--s7)', 'var(--s8)', 'var(--s6)'];
 
 // ---------- data helpers ----------
@@ -317,11 +325,12 @@ function stamp(f, shown = ov.plan.day) {
 }
 
 let lastSeen = '', seq = 0;
+// quiet: true = only redraw when something changed; 'data' = never redraw, the caller does
 async function load(quiet) {
   try {
     const fresh = await api('/api/admin/overview'), sig = JSON.stringify(fresh);
-    if (quiet === true && sig === lastSeen) return;
-    if (quiet !== true || !hist || fresh.plan?.id !== live?.plan?.id) { readHist(await api('/api/admin/history')); past = {}; }
+    if (quiet && sig === lastSeen) return;
+    if (!quiet || !hist || fresh.plan?.id !== live?.plan?.id) { readHist(await api('/api/admin/history')); past = {}; }
     lastSeen = sig; live = fresh;
     supOwner = {}; // the latest day that names an owner for the supplier, and the name most of its rows have
     for (const L of [hist.scope, ...hist.days.map((d) => hist.sites[d.day]), live.sites.map((s) => ({ supplier: s.supplier, own: pick(s, /^owner$/i) }))]) {
@@ -330,14 +339,15 @@ async function load(quiet) {
     }
     for (const L of [...Object.values(hist.sites), hist.scope]) for (const r of L) r.owner = manager(r.supplier, r.own);
     if (live.plan) hist.sites[live.plan.day] = live.sites.map((s) => ({ ...s, region: region(s), own: pick(s, /^owner$/i), owner: owner(s), action: action(s), last: s.last && s.last.plan_id === live.plan.baseId ? s.last : null }));
-    if (quiet !== true || !day || day === 'all') await show();
-  } catch (e) { toast(e.message, true); }
+    if (quiet === 'data') { if (!day) ov = live; else if (day === 'all') ov = together(); }
+    else if (!quiet || !day || day === 'all') await show();
+  } catch (e) { if (!quiet) toast(e.message, true); }
 }
 function readHist(h) {
   hist = { days: h.days, scope: h.scope.map((r) => ({ ...r, own: r.owner })), sites: {} };
   for (const d of h.days) {
-    hist.sites[d.day] = JSON.parse(h.sites[d.day] || '[]').map(([site_key, tab_key, kind, site_id, supplier, region, owner, action, status, text, created_at, author]) =>
-      ({ site_key, tab_key, kind, site_id, supplier, region: region || '', own: owner || '', owner: owner || '', action: action || '', last: status ? { status, text, created_at, author, day: d.day } : null }));
+    hist.sites[d.day] = JSON.parse(h.sites[d.day] || '[]').map(([site_key, tab_key, kind, site_id, supplier, region, owner, action, status, text, created_at, author, id]) =>
+      ({ site_key, tab_key, kind, site_id, supplier, region: region || '', own: owner || '', owner: owner || '', action: action || '', last: status ? { id, status, text, created_at, author, day: d.day } : null }));
   }
 }
 const daySites = (d, kind) => (hist.sites[d] || []).filter((r) => fits(r, kind));
@@ -413,20 +423,26 @@ window.addEventListener('popstate', (e) => {
 $('openTools').onclick = () => openOver($('tools'));
 
 function navRender() {
+  const T = todo(), todoN = T.n;
   $('nav').innerHTML = VIEWS.map(([k, l, ic]) => {
     let n = '';
     if (ov?.plan && (k === 'cband' || k === 'refarm')) n = ov.sites.filter((s) => s.kind === k).length;
     if (ov?.plan && k === 'sites') n = ov.sites.length;
     if ((k === 'cband' || k === 'refarm') && ov?.plan && !n) return '';
-    const sub = ['cband', 'refarm', 'set'].includes(k), wait = k === 'req' && live ? openReqs().length : 0, on = k === view || (phone.matches && k === 'dash' && ['cband', 'refarm'].includes(view));
+    const sub = ['cband', 'refarm', 'set'].includes(k), wait = k === 'req' ? todoN : 0, on = k === view || (phone.matches && k === 'dash' && ['cband', 'refarm'].includes(view));
     return `<button class="${on ? 'on' : ''}${sub ? ' sub' : ''}" data-v="${k}">${svg(ic)}<span>${phone.matches ? { sites: 'Sites', upload: 'Upload' }[k] || l : l}</span>${wait ? `<b class="nb num">${wait}</b>` : ''}<span class="count num">${n}</span></button>`;
   }).join('');
   $('nav').querySelectorAll('button').forEach((b) => b.onclick = () => go(b.dataset.v));
-  document.title = (live && openReqs().length ? `(${openReqs().length}) ` : '') + 'LTE Tracker - Admin';
+  document.title = (todoN ? `(${todoN}) ` : '') + 'LTE Tracker - Admin';
   stripRender();
   $('pwBanner').hidden = !weakPw || !['dash', 'set'].includes(view);
-  const wait = live ? openReqs() : []; $('askBanner').hidden = !wait.length || !['dash', 'cband', 'refarm'].includes(view);
-  if (wait.length) $('askBanner').firstElementChild.textContent = `🔔 ${plural(wait.length, 'request')} waiting for ${iAm || Object.entries(wait.reduce((a, r) => { const o = reqOwner(r) || 'no manager'; a[o] = (a[o] || 0) + 1; return a; }, {})).map(([o, n]) => (wait.length > 1 ? `${o} (${n})` : o)).join(', ')}${wait.length === 1 ? ` · ${supName(wait[0].supplier)} · ${wait[0].site_id}` : ''}`;
+  $('askBanner').hidden = !todoN || !['dash', 'cband', 'refarm'].includes(view);
+  if (todoN) {
+    const all = [...T.req.map((x) => [reqOwner(x), x.supplier, x.site_id]), ...T.int.filter((x) => !x.sent).map(({ s }) => [owner(s), s.supplier, s.site_id]), ...T.close.map((s) => [owner(s), s.supplier, s.site_id])];
+    const by = {}; for (const [o] of all) by[o || 'no manager'] = (by[o || 'no manager'] || 0) + 1;
+    const what = [T.req.length && plural(T.req.length, 'request'), T.int.some((x) => !x.sent) && `${T.int.filter((x) => !x.sent).length} need integration`, T.close.length && `${T.close.length} CR to close`].filter(Boolean).join(' · ');
+    $('askBanner').firstElementChild.textContent = `🔔 For ${iAm || Object.entries(by).map(([o, n]) => (all.length > 1 ? `${o} (${n})` : o)).join(', ')}: ${what}${all.length === 1 ? ` · ${supName(all[0][1])} · ${all[0][2]}` : ''}`;
+  }
   const kinds = ov?.plan ? ['cband', 'refarm'].filter((k) => ov.sites.some((s) => s.kind === k)) : [];
   $('seg').hidden = !kinds.length || !['dash', 'cband', 'refarm'].includes(view);
   $('seg').innerHTML = [['dash', 'All types'], ...kinds.map((k) => [k, k === 'cband' ? 'C-Band' : 'Refarming'])].map(([k, l]) => `<button class="${k === view ? 'on' : ''}" data-s="${k}">${l}</button>`).join('');
@@ -479,7 +495,8 @@ function calRender() {
 const plural = (n, w) => `${n} ${w}${n === 1 ? '' : 's'}`;
 const tile = (c, ic, cap, fig, note, sp = '') => `<div class="card tile" style="--c:${c}"><div class="cap"><span class="ic">${svg(ic, 17)}</span>${cap}</div>
     <div class="row"><div><div class="fig num">${fig}</div><div class="note">${note}</div></div>${sp}</div></div>`;
-const ORDER = ['working', 'team_on_site', 'done', 'access', 'material', 'hold', 'not_started', 'none'];
+const ORDER = ['working', 'team_on_site', 'integration', 'done', 'access', 'material', 'hold', 'not_started', 'none'];
+const busyNote = (c) => `${c.team_on_site || 0} on site · ${c.working || 0} working${c.integration ? ` · ${c.integration} need integration` : ''}`;
 const noMatch = () => { $('view').innerHTML = '<div class="card"><div class="muted">No sites match these filters.</div></div>'; };
 function wireDash() {
   $('view').querySelectorAll('[data-k]').forEach((el) => el.onclick = () => openSite(el.dataset.k));
@@ -491,7 +508,7 @@ function wireDash() {
 function overall(kind) {
   const S = filtered(kind); if (!S.length) return noMatch();
   const P = progress(kind), cnt = {}, left = S.length - P.done; for (const s of S) cnt[stOf(s)] = (cnt[stOf(s)] || 0) + 1;
-  const active = (cnt.working || 0) + (cnt.team_on_site || 0), lastDay = hist.days.at(-1).day, gain = P.byDay[lastDay] - (hist.days.length > 1 ? P.byDay[hist.days.at(-2).day] : P.before);
+  const active = (cnt.working || 0) + (cnt.team_on_site || 0) + (cnt.integration || 0), toClose = todoAll().close.filter((x) => !kind || x.kind === kind).length, lastDay = hist.days.at(-1).day, gain = P.byDay[lastDay] - (hist.days.length > 1 ? P.byDay[hist.days.at(-2).day] : P.before);
   const group = (of, name, extra) => { const g = {}; for (const s of S) { const k = of(s) || '-'; const b = (g[k] ||= { n: 0, done: 0, iss: 0 }); b.n++; if (stOf(s) === 'done') b.done++; if (ISSUE.has(stOf(s))) b.iss++; }
     return Object.entries(g).sort((a, b) => b[1].n - a[1].n).map(([k, b], i) => ({ label: name(k), value: b.done, max: b.n, color: SERIES[i % SERIES.length], note: `${b.done} of ${b.n} done · ${b.n - b.done} left${b.iss ? ` · ${plural(b.iss, 'issue')}` : ''}`, ...extra(k) })); };
   const days = hist.days.map(({ day: d }) => { const r = daySites(d, kind); return { d, n: r.length, rep: r.filter((s) => s.last).length, done: r.filter((s) => s.last?.status === 'done').length, iss: r.filter((s) => s.last && ISSUE.has(s.last.status)).length }; }).filter((x) => x.n);
@@ -515,9 +532,9 @@ function overall(kind) {
       <div><div class="num" style="font-size:28px">${REP}</div><div class="muted" style="font-size:12.5px">of ${N} expected<br>in ${plural(days.length, 'day')}</div></div></div></div>
   </div>
   <div class="grid g-kpi" style="margin-top:16px">
-    ${tile('var(--good)', 'ok', 'Done', P.done, `of ${S.length} sites`)}
+    ${tile('var(--good)', 'ok', 'Done', P.done, `of ${S.length} sites${toClose ? ` · ${toClose} CR to close` : ''}`)}
     ${tile('var(--main)', 'sites', 'Left', left, `${cnt.none || 0} with no report yet`)}
-    ${tile('var(--s4)', 'team', 'In progress', active, `${cnt.team_on_site || 0} on site · ${cnt.working || 0} working`)}
+    ${tile('var(--s4)', 'team', 'In progress', active, busyNote(cnt))}
     ${tile('var(--bad)', 'warn', 'Open issues', P.issues, `${cnt.access || 0} access · ${cnt.material || 0} material · ${cnt.hold || 0} hold`)}
   </div>
   <div class="grid g-3" style="margin-top:16px">
@@ -550,7 +567,8 @@ function dash(kind) {
   const series = (set) => win.map((d) => ({ label: dayLabel(d), lit: d === cur, click: d, value: daySites(d, kind).filter((s) => s.last && (!set || set.has(s.last.status))).length }));
   const total = S.length, rep = S.filter(today).length, cnt = {};
   for (const s of S) cnt[stOf(s)] = (cnt[stOf(s)] || 0) + 1;
-  const issues = S.filter((s) => ISSUE.has(stOf(s))).length, done = cnt.done || 0, active = (cnt.working || 0) + (cnt.team_on_site || 0);
+  const issues = S.filter((s) => ISSUE.has(stOf(s))).length, done = cnt.done || 0, active = (cnt.working || 0) + (cnt.team_on_site || 0) + (cnt.integration || 0);
+  const toStart = S.filter((s) => !['done', 'integration'].includes(stOf(s)));
   const daily = series(null), prev = daily.at(-2), diff = prev ? rep - prev.value : 0, share = rep / total, P = progress(kind);
   const kinds = [...new Set(S.map((s) => s.tab_key))];
   const dayStr = dayLabel(cur, { weekday: 'long', day: '2-digit', month: 'short' });
@@ -591,6 +609,7 @@ function dash(kind) {
       <div class="fig num" style="font-size:40px">${total}</div>
       <div class="split">${kinds.map((k, i) => { const n = S.filter((s) => s.tab_key === k).length, r = S.filter((s) => s.tab_key === k && today(s)).length;
         return `<div><span style="color:${SERIES[i]}">● ${esc((ov.plan.tabs.find((t) => t.key === k) || {}).label || k)}</span><span><b class="num">${n}</b> <span class="muted">· ${r} reported</span></span></div>`; }).join('')}</div>
+      ${isLive ? `<div class="whole" id="toGate" style="margin-top:12px;font-size:13px">Ready to start <b class="num" style="color:var(--good)">${toStart.filter((s) => gate(s).ready).length}</b> <span class="muted">of ${toStart.length}${toStart.length < total ? ' not finished' : ''} · CR approved and access clear ›</span></div>` : ''}
       <div class="meter">${dn.map((d) => `<i style="width:${(d.value / total) * 100}%;background:${d.color}" title="${esc(d.label)} ${d.value}"></i>`).join('')}</div>
     </div>
     <div class="card whole" id="toAll"><div class="card-head"><span class="card-title">Overall so far</span><span class="card-sub">all sites, all days ›</span></div>
@@ -600,7 +619,7 @@ function dash(kind) {
   </div>
   <div class="grid g-kpi" style="margin-top:16px">
     ${tile('var(--main)', 'msg', isLive ? 'Reported today' : 'Reported', rep, `${total - rep} ${isLive ? 'waiting' : 'not reported'}`, spark(daily.map((p) => p.value), 'var(--main)'))}
-    ${tile('var(--s4)', 'team', 'On site / working', active, `${cnt.team_on_site || 0} on site · ${cnt.working || 0} working`, spark(series(new Set(['working', 'team_on_site'])).map((p) => p.value), 'var(--s4)'))}
+    ${tile('var(--s4)', 'team', 'In progress', active, busyNote(cnt), spark(series(new Set(['working', 'team_on_site', 'integration'])).map((p) => p.value), 'var(--s4)'))}
     ${tile('var(--good)', 'ok', isLive ? 'Done today' : 'Done', done, `${Math.round((done / total) * 100)}% of the plan`, spark(series(new Set(['done'])).map((p) => p.value), 'var(--good)'))}
     ${tile('var(--bad)', 'warn', 'Issues', issues, `${cnt.access || 0} access · ${cnt.material || 0} material · ${cnt.hold || 0} hold`, spark(series(ISSUE).map((p) => p.value), 'var(--bad)'))}
   </div>
@@ -635,6 +654,7 @@ function dash(kind) {
   $('chDays').innerHTML = capsules(daily, { w: Math.max($('chDays').clientWidth, 240) });
   $('chDone').innerHTML = area(win.map((d) => ({ label: dayLabel(d), value: P.byDay[d] })), { w: Math.max($('chDone').clientWidth, 240), mean: false, color: 'var(--good)' });
   $('toAll').onclick = () => go(view, 'all');
+  if ($('toGate')) $('toGate').onclick = () => { reqTab = 'gate'; go('req'); };
   if ($('moreLog')) $('moreLog').onclick = () => { allLog = true; dash(kind); };
   wireDash();
 }
@@ -654,14 +674,14 @@ function sitesView() {
     <div class="chips" style="display:flex;gap:8px">${chips.filter(([k]) => k === 'all' || k === siteFilter.st || S.some((s) => (k === 'flag' ? s.flags.length : stOf(s) === k))).map(([k, l]) => `<button class="chip ${siteFilter.st === k ? 'on' : ''}" data-st="${k}">${esc(l)}</button>`).join('')}</div></div>
     <div class="cards">${list.map((s) => { const f = s.last;
       return `<div class="sc" data-k="${esc(s.site_key)}"><div class="r1">${sidHtml(s.site_id)}${pillSt(stOf(s))}</div>
-        <div class="r2">${[supName(s.supplier), tabLabel(s), region(s)].filter(Boolean).map(esc).join(' · ')}${s.flags.length ? ' · <span class="flag">⚠ check row</span>' : ''}${askMark(s)}</div>
+        <div class="r2">${[supName(s.supplier), tabLabel(s), region(s)].filter(Boolean).map(esc).join(' · ')}${s.flags.length ? ' · <span class="flag">⚠ check row</span>' : ''}${askMark(s)}</div>${gateMark(s)}
         <div class="r3">${esc(action(s))}</div>
         ${f ? `<div class="r4">${esc(f.text || STATUS[f.status]?.label)} <span class="muted">· ${esc(stamp(f))}</span></div>` : ''}${s.days ? `<div class="r2">${s.days.length ? plural(s.days.length, 'day') + ' in the plan · ' + plural(s.reports, 'report') : 'not planned yet'}</div>` : ''}</div>`; }).join('') || '<div class="muted" style="text-align:center;padding:26px">No site matches</div>'}</div>
     <div class="card tablecard" style="padding:0;overflow:hidden"><div class="scroll-x" style="max-height:70vh;overflow-y:auto"><table class="list">
     <tr><th>Site</th><th>Tab</th><th>Supplier</th><th>Region</th><th>Action</th><th>Status</th><th>Feedback</th><th>When</th></tr>
     ${list.map((s) => { const f = s.last;
-      return `<tr data-k="${esc(s.site_key)}"><td>${sidHtml(s.site_id)}${s.flags.length ? '<div class="flag">⚠ check row</div>' : ''}${askMark(s, '')}</td><td>${esc(tabLabel(s))}</td><td>${esc(supName(s.supplier))}</td>
-      <td>${esc(region(s))}</td><td style="max-width:260px">${esc(action(s))}</td><td>${pillSt(stOf(s))}</td>
+      return `<tr data-k="${esc(s.site_key)}"><td>${sidHtml(s.site_id)}${s.flags.length ? '<div class="flag">⚠ check row</div>' : ''}${askMark(s, '<br>')}</td><td style="white-space:nowrap">${esc(tabLabel(s))}</td><td>${esc(supName(s.supplier))}</td>
+      <td>${esc(region(s))}</td><td style="max-width:260px">${esc(action(s))}</td><td>${pillSt(stOf(s))}${gateMark(s)}</td>
       <td style="max-width:280px">${f ? esc(f.text) + (today(s) ? '' : ' <span class="muted">(earlier day)</span>') : '<span class="muted">-</span>'}</td><td class="muted" style="white-space:nowrap">${f ? esc(stamp(f)) : ''}${s.days ? `<div>${plural(s.days.length, 'day')} in the plan</div>` : ''}</td></tr>`; }).join('')}
     </table></div></div><div class="muted" style="margin-top:10px;font-size:12.5px">${list.length} of ${S.length} sites</div>`;
   $('sq').oninput = (e) => { siteFilter.q = e.target.value; const p = e.target.selectionStart; sitesView(); $('sq').focus(); $('sq').setSelectionRange(p, p); };
@@ -680,6 +700,7 @@ async function openSite(key) {
     <div style="margin-top:6px;display:flex;gap:8px;flex-wrap:wrap">${pillSt(stOf(s))}<span class="pill" style="--c:var(--ink2)">${esc(tabLabel(s))}</span><span class="pill" style="--c:var(--s3)">${esc(supName(s.supplier))}</span>${s.excel_row ? `<span class="pill" style="--c:var(--ink2)">Row ${s.excel_row}</span>` : ''}</div>
     ${s.flags.length ? `<div class="flag" style="margin-top:10px">⚠ ${esc(flagText(s.flags))}</div>` : ''}
     ${mine.length ? `<div class="sec">Requests</div><div class="rqs">${mine.map((r) => reqHtml(r, true)).join('')}</div>` : ''}
+    <div id="dtodo"></div><div class="sec">CR and access</div><div id="dg"></div>
     <div class="sec">${cur ? 'Add feedback (from a call)' : planned ? `Correct the report of ${dayLabel(planned)}` : 'Update this site'}</div>
     <div class="st-grid">${Object.entries(STATUS).map(([k, v]) => `<button class="st ${k === st ? 'on' : ''}" data-s="${k}" style="--c:${v.c}"><span class="dot"></span>${v.label}</button>`).join('')}</div>
     <textarea class="input" id="ftxt" style="margin-top:10px;min-height:80px" dir="auto" placeholder="What happened on site">${esc(last?.text || '')}</textarea>
@@ -689,6 +710,10 @@ async function openSite(key) {
   $('drawer').scrollTop = 0; openOver($('drawer'));
   $('dx').onclick = closeOver;
   wireReqs($('drawer'), closeOver);
+  const job = todoAll(), wi = job.int.find((x) => jobKey(x.s) === jobKey(s)), wc = job.close.find((x) => jobKey(x) === jobKey(s));
+  $('dtodo').innerHTML = wi ? `<div class="sec">To do</div>${intHtml(wi, true)}` : wc ? `<div class="sec">To do</div>${closeHtml(wc, true)}` : '';
+  wireTodo($('dtodo'), closeOver);
+  gatePick($('dg'), s);
   $('drawer').querySelectorAll('.st').forEach((b) => b.onclick = () => { st = b.dataset.s; $('drawer').querySelectorAll('.st').forEach((x) => x.classList.toggle('on', x === b)); });
   $('fsend').onclick = async () => {
     if (!st) return toast('Pick a status', true);
@@ -718,7 +743,7 @@ async function openSite(key) {
 // ---------- requests from suppliers ----------
 // The admin login is shared by several people, each implementation manager following some suppliers. A request belongs to
 // the manager in the owner column of the plan; each person picks a name once on their device, and the count and alerts there are about their own requests.
-let reqs = [], reqTab = 'open', newest = null, iAm = localStorage.getItem('lte_owner') || '';
+let reqs = [], clr = {}, fid = 0, reqSig = '', reqTab = 'req', newest = 0, iAm = localStorage.getItem('lte_owner') || '';
 function setMe(name) { iAm = name; localStorage.setItem('lte_owner', name); render(); }
 // everyone named in the plans so far, with the suppliers each one follows now
 function team() {
@@ -731,9 +756,9 @@ function team() {
 }
 // asked once on each device
 function askWho() {
-  $('whoBox').innerHTML = `<h3 style="margin:0 0 4px;font-size:18px">Who are you? · إنت مين؟</h3><div class="muted" style="font-size:13px;margin-bottom:12px">Everyone signs in here as admin. Pick your name to get the requests of your suppliers.</div>
+  $('whoBox').innerHTML = `<h3 style="margin:0 0 4px;font-size:18px">Who are you? · إنت مين؟</h3><div class="muted" style="font-size:13px;margin-bottom:12px">Everyone signs in here as admin. Pick your name to get the requests and sites of your suppliers.</div>
     <div class="who-list">${team().map((t) => `<button class="btn ghost ${t.name === iAm ? 'on' : ''}" data-me="${esc(t.name)}"><b>${esc(t.name)}</b><span class="muted">${esc([...t.sups].join(', '))}</span></button>`).join('')}
-    <button class="btn ghost" data-me=""><b>I follow everyone</b><span class="muted">all requests</span></button>
+    <button class="btn ghost" data-me=""><b>I follow everyone</b><span class="muted">all suppliers</span></button>
     <button class="btn ghost" id="notHere"><b>My name is not here</b><span class="muted">write it next to your supplier</span></button></div>`;
   $('notHere').onclick = () => { go('sup'); toast('Write your name in "Manager" under each supplier you follow'); };
   $('whoBox').querySelectorAll('[data-me]').forEach((b) => b.onclick = () => { setMe(b.dataset.me); closeOver(); });
@@ -762,32 +787,123 @@ function wireReqs(el, after) {
     } catch (e) { toast(e.message, true); b.disabled = false; }
   });
 }
+// ---------- what waits for the admin: requests, sites for the integration team, CRs to close, and CR / access before work ----------
+const byJob = () => (memo.live === live && memo.map ? memo.map : (memo = { ...memo, live, map: new Map(live.sites.map((s) => [jobKey(s), s])), all: null }).map);
+let memo = {};
+// CR and access of a site as they stand now, wherever the site is shown
+function gate(s) { const now = byJob().get(jobKey(s)); return gateOf((now || s).data, clr[jobKey(s)], now ? live.plan.day : s.days?.at(-1) || ov.plan.day); }
+// made of the last word on every site; text that came out of an uploaded sheet is history, not work to do
+function todoAll() {
+  if (!live?.plan || !hist) return { int: [], close: [], gate: [] };
+  byJob(); if (memo.all && memo.hist === hist && memo.clr === clr) return memo.all;
+  const J = together().sites.filter((s) => s.last?.day && s.last.author !== SHEET), c = (s) => clr[jobKey(s)] || {}, late = (a, b) => (a.last.created_at < b.last.created_at ? 1 : -1);
+  memo.hist = hist; memo.clr = clr;
+  return (memo.all = {
+    int: J.filter((s) => s.last.status === 'integration').sort(late).map((s) => ({ s, sent: c(s).sent === s.last.id })),
+    close: J.filter((s) => s.last.status === 'done' && !(c(s).cr === 'closed' && c(s).cr_day >= s.last.day)).sort(late),
+    gate: live.sites.filter((s) => !(s.last?.plan_id === live.plan.baseId && ['done', 'integration'].includes(s.last.status))),
+  });
+}
+const forMySite = (s) => !iAm || !owner(s) || owns(owner(s), iAm);
+function todo() {
+  const T = todoAll(), out = { req: live ? openReqs() : [], int: T.int.filter((x) => forMySite(x.s)), close: T.close.filter(forMySite), gate: T.gate.filter(forMySite) };
+  return { ...out, n: out.req.length + out.int.filter((x) => !x.sent).length + out.close.length };
+}
+const siteLine = (s) => [supName(s.supplier), tabLabel(s), region(s)].filter(Boolean).map(esc).join(' · ');
+const intHtml = ({ s, sent }, inSite) => `<div class="rq" style="--c:${STATUS.integration.c}"><div class="r1">${inSite ? '<span>Need integration</span>' : `<span data-site="${esc(s.site_key)}">${sidHtml(s.site_id)}</span>`}
+    <span class="pill" style="--c:${sent ? 'var(--main)' : 'var(--warn)'}"><span class="dot"></span>${sent ? 'With the integration team' : 'Not sent yet'}</span></div>
+    <div class="r2">${siteLine(s)} · ${esc(stamp(s.last, live.plan.day))}</div>${s.last.text ? `<p dir="auto">${esc(s.last.text)}</p>` : ''}
+    <div class="go two"><button class="btn ${sent ? 'ghost' : ''}" data-copy="${esc(jobKey(s))}">${sent ? 'Copy again' : 'Copy for the team'}</button><button class="btn good" data-done="${esc(jobKey(s))}">✓ Mark Done</button></div></div>`;
+const closeHtml = (s, inSite) => `<div class="rq" style="--c:${STATUS.done.c}"><div class="r1">${inSite ? '<span>Close the CR</span>' : `<span data-site="${esc(s.site_key)}">${sidHtml(s.site_id)}</span>`}${pillSt('done')}</div>
+    <div class="r2">${siteLine(s)} · done ${esc(stamp(s.last, live.plan.day))}</div><div class="go one"><button class="btn good" data-close="${esc(jobKey(s))}">✓ CR closed</button></div></div>`;
+const gateHtml = (s) => { const g = gate(s), said = [g.crText && `CR: ${g.crText}`, g.accessText && `Access: ${g.accessText}`].filter(Boolean).join(' · ');
+  return `<div class="rq" style="--c:${g.ready ? 'var(--good)' : 'var(--warn)'}"><div class="r1"><span data-site="${esc(s.site_key)}">${sidHtml(s.site_id)}</span><span class="pill" style="--c:${g.ready ? 'var(--good)' : 'var(--ink2)'}"><span class="dot"></span>${g.ready ? 'Ready to start' : 'Not ready'}</span></div>
+    <div class="r2">${siteLine(s)}${said ? ` · in the sheet: ${esc(said)}` : ''}</div>${g.note ? `<p class="ans" dir="auto">${esc(g.note)}</p>` : ''}
+    <div class="go two"><button class="tg" style="--c:${CR[g.cr].c}" data-gate="${esc(jobKey(s))}" data-set="cr" data-v="${g.cr === 'approved' ? 'wait' : 'approved'}">${g.cr === 'approved' ? '✓ ' : ''}${CR[g.cr].label}</button>
+      <button class="tg" style="--c:${ACCESS[g.access].c}" data-gate="${esc(jobKey(s))}" data-set="access" data-v="${g.access === 'clear' ? 'wait' : 'clear'}">${g.access === 'clear' ? '✓ ' : ''}${ACCESS[g.access].label}</button></div></div>`; };
+const gateMark = (s) => { if (!byJob().has(jobKey(s))) return ''; const g = gate(s), i = (x, m) => `<span style="--c:${m[x].c}">${['approved', 'clear'].includes(x) ? '✓' : '●'} ${m[x].label}</span>`; return `<div class="gt">${i(g.cr, CR)}${i(g.access, ACCESS)}</div>`; };
+async function setClear(items) { await api('/api/admin/clearance', { method: 'POST', body: { items, by: iAm } }); await loadReqs(); render(); }
+// CR, access and a note to the supplier, inside the site
+function gatePick(el, s) {
+  const g = gate(s), key = jobKey(s), said = [g.crText && `CR: ${g.crText}`, g.accessText && `Access: ${g.accessText}`].filter(Boolean).join(' · ');
+  const row = (name, f, m) => `<div class="pickrow"><b>${name}</b>${Object.entries(m).map(([k, v]) => `<button class="${g[f] === k ? 'on' : ''}" style="--c:${v.c}" data-f="${f}" data-v="${k}">${v.short}</button>`).join('')}</div>`;
+  el.innerHTML = `${row('CR', 'cr', CR)}${row('Access', 'access', ACCESS)}${said ? `<div class="muted" style="font-size:12.5px;margin-bottom:8px">In the sheet: ${esc(said)}</div>` : ''}
+    <input class="input" id="gnote" dir="auto" maxlength="300" placeholder="Note to the supplier (optional)" value="${esc(g.note)}">`;
+  const save = async (x) => { try { await setClear([{ key, ...x }]); toast('Saved ✓ The supplier sees it in the app'); if (el.isConnected) gatePick(el, s); } catch (e) { toast(e.message, true); } };
+  el.querySelectorAll('[data-f]').forEach((b) => b.onclick = () => { if (!b.classList.contains('on')) save({ [b.dataset.f]: b.dataset.v, ...(b.dataset.v === 'closed' ? { day: todoAll().close.find((x) => jobKey(x) === key)?.last.day } : {}) }); });
+  $('gnote').onchange = () => save({ note: $('gnote').value });
+}
+async function copyText(t) {
+  try { await navigator.clipboard.writeText(t); } catch { // older phones
+    const a = document.createElement('textarea'); a.value = t; a.style.cssText = 'position:fixed;opacity:0'; document.body.appendChild(a); a.select(); const ok = document.execCommand('copy'); a.remove(); if (!ok) throw new Error('Could not copy the text');
+  }
+}
+// what the integration team gets
+const forTeam = (list) => `Need integration${list.length > 1 ? ` (${list.length} sites)` : ''}:\n` + list.map(({ s }) => `${s.site_id} - ${tabLabel(s)}${region(s) ? ' - ' + region(s) : ''} - ${supName(s.supplier)}${action(s) ? ' - ' + action(s) : ''}${s.last.text ? `\n  ${s.last.text}` : ''}`).join('\n');
+function wireTodo(el, after) {
+  const job = (k) => todoAll().int.find((x) => jobKey(x.s) === k);
+  const run = (b, f) => async () => { b.disabled = true; try { await f(); } catch (e) { toast(e.message, true); } b.disabled = false; };
+  el.querySelectorAll('[data-site]').forEach((b) => b.onclick = () => openSite(b.dataset.site));
+  const send = async (list) => { await copyText(forTeam(list)); toast('Copied ✓ Paste it to the integration team'); await setClear(list.map(({ s }) => ({ key: jobKey(s), sent: s.last.id }))); };
+  el.querySelectorAll('[data-copy]').forEach((b) => b.onclick = run(b, async () => { await send([job(b.dataset.copy)]); after(); }));
+  el.querySelectorAll('[data-copyall]').forEach((b) => b.onclick = run(b, () => send(todo().int.filter((x) => !x.sent))));
+  el.querySelectorAll('[data-done]').forEach((b) => b.onclick = run(b, async () => {
+    const { s } = job(b.dataset.done);
+    await api('/api/my/feedback', { method: 'POST', body: { key: s.planKey, day: s.days.at(-1), status: 'done', text: 'Integrated' } });
+    toast(`${s.site_id} is Done ✓ Its CR is now waiting to be closed`); after(); await load(); await loadReqs(); render();
+  }));
+  el.querySelectorAll('[data-close]').forEach((b) => b.onclick = run(b, async () => { await setClear([{ key: b.dataset.close, cr: 'closed', day: todoAll().close.find((s) => jobKey(s) === b.dataset.close)?.last.day }]); toast('CR closed ✓'); after(); }));
+  el.querySelectorAll('[data-gate]').forEach((b) => b.onclick = run(b, () => setClear([{ key: b.dataset.gate, [b.dataset.set]: b.dataset.v }])));
+  el.querySelectorAll('[data-every]').forEach((b) => b.onclick = run(b, async () => {
+    const [f, v] = b.dataset.every.split(':'), list = todo().gate.filter((s) => fitsNow(s) && gate(s)[f] !== v);
+    if (confirm(`${f === 'cr' ? 'Mark the CR approved' : 'Mark the access clear'} for ${plural(list.length, 'site')}?`)) await setClear(list.map((s) => ({ key: jobKey(s), [f]: v })));
+  }));
+}
+const fitsNow = (s) => (!F.sup || s.supplier === F.sup) && (!F.reg || region(s) === F.reg) && (!F.own || owns(owner(s), F.own));
 function reqView() {
-  const wait = (o) => allOpen().filter((r) => owns(reqOwner(r), o)).length;
-  const mine = reqs.filter(forMe), list = mine.filter((r) => r.state === reqTab), ask = 'Notification' in window && Notification.permission === 'default';
-  const groups = new Map(); for (const r of list) { const k = reqOwner(r); if (!groups.has(k)) groups.set(k, []); groups.get(k).push(r); }
-  $('view').innerHTML = `<label class="who"><span>Implementation manager</span><select class="input" id="iAm"><option value="">Everyone (${allOpen().length} waiting)</option>${team().map(({ name: o }) => `<option value="${esc(o)}" ${o.toLowerCase() === iAm.toLowerCase() ? 'selected' : ''}>${esc(o)}${wait(o) ? ` (${wait(o)} waiting)` : ''}</option>`).join('')}</select></label>
-    <div class="muted" style="font-size:12.5px;margin:-4px 0 14px">${iAm ? `This device counts and alerts for ${esc(iAm)} only, and for requests with no manager in the plan.` : 'Pick your name once: this device then counts and alerts for your requests only.'}</div>
-    <div class="toolbar"><div class="chips" style="display:flex;gap:8px">${Object.entries(REQ).map(([k, v]) => `<button class="chip ${k === reqTab ? 'on' : ''}" data-rt="${k}">${v.label} <span class="num">${mine.filter((r) => r.state === k).length}</span></button>`).join('')}</div>
+  const T = todo(), old = reqs.filter((x) => forMe(x) && x.state !== 'open'), ask = 'Notification' in window && Notification.permission === 'default';
+  const G = T.gate.filter(fitsNow), left = G.filter((s) => !gate(s).ready).length, unsent = T.int.filter((x) => !x.sent).length;
+  const all = todoAll(), load1 = (o) => allOpen().filter((x) => owns(reqOwner(x), o)).length + all.int.filter((x) => !x.sent && owns(owner(x.s), o)).length + all.close.filter((s) => owns(owner(s), o)).length;
+  const every = allOpen().length + all.int.filter((x) => !x.sent).length + all.close.length;
+  const TABS = { req: ['Requests', T.req.length], int: ['Need integration', T.int.length], close: ['Close CR', T.close.length], gate: ['CR & access', left], old: ['Answered', old.length] };
+  const [list, own, html, none] = { req: [T.req, reqOwner, (x) => reqHtml(x), 'No requests waiting ✓'], int: [T.int, (x) => owner(x.s), (x) => intHtml(x), 'No site waits for integration ✓'], close: [T.close, owner, (s) => closeHtml(s), 'No CR to close ✓'],
+    gate: [G, owner, gateHtml, 'No sites here'], old: [old, reqOwner, (x) => reqHtml(x), 'Nothing here yet'] }[reqTab];
+  const groups = new Map(); for (const x of list) { const k = own(x); if (!groups.has(k)) groups.set(k, []); groups.get(k).push(x); }
+  const tip = { int: 'The supplier finished and the site needs integration. Copy it for the integration team; when they confirm, mark it Done.', close: 'These sites are Done. Close the CR of each one, then press the button.',
+    gate: "The supplier sees \"Ready to work\" once the CR is approved and the access is clear. Press a button to change it. The plan's own CR and Access columns are read too." }[reqTab];
+  const cr0 = G.filter((s) => gate(s).cr !== 'approved').length, ac0 = G.filter((s) => gate(s).access !== 'clear').length;
+  $('view').innerHTML = `<label class="who"><span>Implementation manager</span><select class="input" id="iAm"><option value="">Everyone (${every} to do)</option>${team().map(({ name: o }) => `<option value="${esc(o)}" ${o.toLowerCase() === iAm.toLowerCase() ? 'selected' : ''}>${esc(o)}${load1(o) ? ` (${load1(o)} to do)` : ''}</option>`).join('')}</select></label>
+    <div class="muted" style="font-size:12.5px;margin:-4px 0 14px">${iAm ? `This device counts and alerts for ${esc(iAm)} only, and for sites with no manager in the plan.` : 'Pick your name once: this device then counts and alerts for your sites only.'}</div>
+    <div class="toolbar"><div class="chips" style="display:flex;gap:8px">${Object.entries(TABS).map(([k, [l, n]]) => `<button class="chip ${k === reqTab ? 'on' : ''}" data-rt="${k}">${l} <span class="num">${n}</span></button>`).join('')}</div>
     ${ask ? '<button class="btn ghost" id="askN">🔔 Alert me on this computer</button>' : ''}</div>
-    ${[...groups].sort((a, b) => !a[0] - !b[0] || (a[0] < b[0] ? -1 : 1)).map(([k, L]) => `<div class="sec">${k ? `<b>${esc(k)}</b>` : 'No manager in the plan'} · ${L.length}</div><div class="rqs">${L.map((r) => reqHtml(r)).join('')}</div>`).join('')
-      || `<div class="muted" style="padding:26px;text-align:center">${reqTab === 'open' ? 'No requests waiting ✓' : 'Nothing here'}</div>`}`;
+    ${tip ? `<div class="muted" style="font-size:12.5px;margin-bottom:12px">${tip}</div>` : ''}
+    ${reqTab === 'int' && unsent > 1 ? `<div class="bulk"><button class="btn" data-copyall>Copy all ${unsent} for the team</button></div>` : ''}
+    ${reqTab === 'gate' && (cr0 > 1 || ac0 > 1) ? `<div class="bulk">${cr0 > 1 ? `<button class="btn" data-every="cr:approved">CR approved for all ${cr0}</button>` : ''}${ac0 > 1 ? `<button class="btn" data-every="access:clear">Access clear for all ${ac0}</button>` : ''}</div>` : ''}
+    ${[...groups].sort((a, b) => !a[0] - !b[0] || (a[0] < b[0] ? -1 : 1)).map(([k, L]) => `<div class="sec">${k ? `<b>${esc(k)}</b>` : 'No manager in the plan'} · ${L.length}</div><div class="rqs">${L.map(html).join('')}</div>`).join('')
+      || `<div class="muted" style="padding:26px;text-align:center">${none}</div>`}`;
   $('iAm').onchange = () => { $('iAm').blur(); setMe($('iAm').value); };
   $('view').querySelectorAll('[data-rt]').forEach((b) => b.onclick = () => { reqTab = b.dataset.rt; reqView(); });
   if ($('askN')) $('askN').onclick = async () => { await Notification.requestPermission(); reqView(); };
-  wireReqs($('view'), () => {});
+  const on = $('view').querySelector('.chips .on'); on.parentElement.scrollLeft = on.offsetLeft - on.parentElement.clientWidth / 2 + on.offsetWidth / 2;
+  wireReqs($('view'), () => {}); wireTodo($('view'), () => {});
 }
 // asked often and on its own, so a new request shows whatever page is open
 async function loadReqs() {
-  const { requests } = await api('/api/admin/requests'), top = requests[0]?.id || 0, changed = JSON.stringify(requests) !== JSON.stringify(reqs);
-  const fresh = newest === null ? [] : requests.filter((r) => r.id > newest && r.state === 'open' && forMe(r));
-  reqs = requests; newest = top;
-  if (fresh.length && live) {
-    const r = fresh[0], msg = fresh.length > 1 ? `${fresh.length} new requests` : `New request${reqOwner(r) ? ' for ' + reqOwner(r) : ''} · ${supName(r.supplier)} · ${r.site_id}`;
+  const x = await api('/api/admin/requests'), sig = JSON.stringify(x), first = !reqSig, was = { fid, newest };
+  if (sig === reqSig) return false;
+  if (!first && x.fid !== fid) await load('data'); // somebody reported
+  reqSig = sig; reqs = x.requests; fid = x.fid; newest = reqs[0]?.id || 0;
+  clr = Object.fromEntries(x.clearance.map((c) => [c.site_key, c]));
+  if (first || !live) return true;
+  const say = (what, o, sup, id, body) => ({ msg: `${what}${o ? ' for ' + o : ''} · ${supName(sup)} · ${id}`, body });
+  const news = [...openReqs().filter((q) => q.id > was.newest).map((q) => say('New request', reqOwner(q), q.supplier, q.site_id, q.text)),
+    ...todo().int.filter((i) => !i.sent && i.s.last.id > was.fid).map(({ s }) => say('Need integration', owner(s), s.supplier, s.site_id, s.last.text))];
+  if (news.length) {
+    const msg = news.length > 1 ? `${news.length} new things to do` : news[0].msg;
     toast('🔔 ' + msg);
-    if (document.hidden && 'Notification' in window && Notification.permission === 'granted') { const n = new Notification(msg, { body: r.text }); n.onclick = () => { window.focus(); go('req'); }; }
+    if (document.hidden && 'Notification' in window && Notification.permission === 'granted') { const n = new Notification(msg, { body: news.length > 1 ? news.map((y) => y.msg).join('\n') : news[0].body }); n.onclick = () => { window.focus(); go('req'); }; }
   }
-  return changed;
+  return true;
 }
 $('shade').onclick = closeOver;
 
@@ -928,7 +1044,7 @@ function exportAll() {
   const rows = hist.days.flatMap(({ day: d }) => daySites(d, '').map((r) => [d, r.site_id, tab(r), supName(r.supplier), r.region, r.owner, r.action, say(r.last?.status), r.last?.text || '', r.last ? stamp(r.last, d) : '']));
   const perDay = hist.days.map(({ day: d }) => { const r = daySites(d, ''), c = (f) => r.filter((s) => s.last && f(s.last.status)).length; return [d, r.length, c(() => true), c((x) => x === 'done'), c((x) => ISSUE.has(x))]; });
   const sheets = {
-    Sites: [['Site', 'Tab', 'Supplier', 'Region', 'Owner', 'Action', 'Status', 'Last feedback', 'Last report on', 'Days in plan', 'Reports'], ...S.map((s) => [s.site_id, tabLabel(s), supName(s.supplier), region(s), owner(s), action(s), say(s.last?.status), s.last?.text || '', s.last ? s.last.day || 'before the daily plans' : '', s.days.length, s.reports])],
+    Sites: [['Site', 'Tab', 'Supplier', 'Region', 'Owner', 'Action', 'Status', 'Last feedback', 'Last report on', 'CR', 'Access', 'Days in plan', 'Reports'], ...S.map((s) => [s.site_id, tabLabel(s), supName(s.supplier), region(s), owner(s), action(s), say(s.last?.status), s.last?.text || '', s.last ? s.last.day || 'before the daily plans' : '', ...(byJob().has(jobKey(s)) || clr[jobKey(s)] ? [CR[gate(s).cr].short, ACCESS[gate(s).access].short] : ['', '']), s.days.length, s.reports])],
     Days: [['Day', 'Sites', 'Reported', 'Done', 'Issues'], ...perDay],
     'Day by day': [['Day', 'Site', 'Tab', 'Supplier', 'Region', 'Owner', 'Action', 'Status', 'Feedback', 'Time'], ...rows],
     Requests: [['Asked on', 'Site', 'Supplier', 'Owner', 'Request', 'Answer', 'Reply', 'Answered by'], ...reqs.filter((r) => !F.sup || r.supplier === F.sup).map((r) => [cairoDay(r.created_at), r.site_id, supName(r.supplier), reqOwner(r), r.text, REQ[r.state].label, r.reply, r.closed_by])],
@@ -972,7 +1088,7 @@ $('tone').onclick = toggleTone;
 let vw = innerWidth; window.addEventListener('resize', () => { if (innerWidth !== vw) { vw = innerWidth; clearTimeout(window.rz); window.rz = setTimeout(() => { if (!typing()) render(); }, 150); } });
 $('pwGo').onclick = () => { go('set'); $('op').focus(); };
 $('goSet').onclick = () => go('set');
-$('askBanner').lastElementChild.onclick = () => { reqTab = 'open'; go('req'); };
+$('askBanner').lastElementChild.onclick = () => { const T = todo(); reqTab = T.req.length ? 'req' : T.int.some((x) => !x.sent) ? 'int' : 'close'; go('req'); };
 // never redraw under someone who is typing, choosing or reading a site
 const typing = () => /^(INPUT|SELECT|TEXTAREA)$/.test(document.activeElement?.tagName) || $('shade').classList.contains('open') || ['upload', 'set', 'sup'].includes(view);
 $('reload').onclick = async () => { await Promise.all([load(), loadReqs().catch(() => {})]); render(); toast('Updated'); };

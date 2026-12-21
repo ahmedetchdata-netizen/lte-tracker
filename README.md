@@ -34,14 +34,25 @@ sites, with each site counted once and its last report deciding. A past report i
 Sites known from before the first daily plan, with no date, live in the `scope` table (one row a site; `status` is `done` or empty).
 They count in Overall only.
 
-## Requests
-Inside a site a supplier can write a request and submit it. It shows on the admin panel (badge, banner, and an optional browser alert,
-checked every 30 seconds while the panel is open) under the implementation manager of that site, who marks it Solved or Not solved
-with an optional reply. The supplier sees the answer in the app.
+## A site from start to end
+1. Before work the site needs its **CR approved** and its **access clear**. The admin sets both (To do → CR & access, or inside the site), and
+   the plan's own CR / Access columns are read too ("Done", "Approved", "Clear"... count; "Mail ready" does not). The supplier sees
+   "Ready to work" or "Do not start yet". An access issue reported by the supplier turns the access into a problem by itself.
+2. The supplier reports the work. Its last step is **Need integration**; it has no Done button, and the server turns a Done from a supplier into this.
+3. The admin gets an alert, copies the site (or all of them) for the integration team, and marks it **Done** when they confirm.
+4. A Done site waits under **Close CR** until its CR is closed. Planned again on a later day, it needs a new CR.
+
+CR, access, the note and "sent to the team" are kept per site in the `clearance` table, whatever day it is planned on. Text read out of an old sheet
+is history: it never puts a site on the To do page. The rules are in `gateOf` (`public/js/shared.js`) and `todoAll` (`public/admin.html`).
+
+## Requests and the To do page
+Inside a site a supplier can write a request, or send a quick one ("Need to revoke license"; the list is `QUICK` in `public/app.html`). Requests, sites
+that need integration and CRs to close show on the admin panel (badge, banner, and an optional browser alert, checked every 30 seconds while the
+panel is open) under the implementation manager of the site. Requests are answered Solved or Not solved with an optional reply, which the supplier sees.
 
 All implementation managers use the same admin login. Each one picks their name once on their own device; from then on that device counts
 and alerts for their suppliers only. The manager of a site is the one written for its supplier on the Suppliers page, else the plan's
-owner column, else the owner the same supplier has on its other sites. This sorts the requests, it does not hide them: every admin can
+owner column, else the owner the same supplier has on its other sites. This sorts the work, it does not hide it: every admin can
 pick "Everyone".
 
 After 8 wrong passwords for one name from one address, that name waits 10 minutes.

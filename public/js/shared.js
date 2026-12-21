@@ -29,6 +29,8 @@ export function guessDay(text, ref = Date.now()) {
 // "installation ongoing" -> working. The words themselves are always kept next to the status.
 export function guessStatus(text) {
   const t = String(text || '').toLowerCase();
+  // installed, and waiting for the integration team ("need xml on progress with integration")
+  if (/integrat|\bxml\b|انتجريشن|انتيجريشن/.test(t) && (/\bnot\b|لسه/.test(t) || !/\bintegrated\b|integration (is )?(done|ok|completed?|finished)\b|\b(done|completed?|finished) (the )?integration/.test(t))) return 'integration';
   if (/not (yet )?(start|done|finish|complete)|n[o']?t start|did ?n.?t|لم يبد|مبدأ|لسه/.test(t)) return 'not_started';
   if (/access|permission|permit|no key|owner refus|refus|دخول|تصريح|مفتاح/.test(t)) return 'access';
   if (/mat[a-z]{0,3}r[a-z]*al|missing|short|need sf|batt|bett|psu|power|cable|cabel|مواد|خامات|باور|كهرب|بطاري/.test(t)) return 'material';
@@ -37,4 +39,17 @@ export function guessStatus(text) {
   if (/\bdone\b|complet|finish|integrated|on ?air|closed|خلص|تم/.test(t)) return 'done';
   if (/on ?site|arriv|team|في الموقع|في السايت/.test(t)) return 'team_on_site';
   return 'hold';
+}
+
+// Before work starts a site needs its CR approved and its access clear. `row` is what the admin set (table clearance), `data` the
+// site's row in the plan, whose own CR / Access columns count until the admin says otherwise. `day` is the day of that plan.
+const yes = (t) => /\b(done|approved?|clear(ed)?|ok|okay|yes|granted|ready)\b|تم|تمام|جاهز/i.test(t) && !/\b(not|no|mail|pending|waiting|wait|requested?)\b|لسه/i.test(t);
+export function gateOf(data, row, day) {
+  const read = (re) => { for (const [h, v] of Object.entries(data || {})) if (v && re.test(h.trim())) return String(v).trim(); return ''; };
+  const crText = read(/^cr( ?(status|approval))?$/i), accessText = read(/^access( ?(status|approval|permit|permission))?$/i);
+  const crSheet = yes(crText) ? 'approved' : 'wait', accessSheet = yes(accessText) ? 'clear' : /problem|issue|refus|reject|denied|مشكل|رفض/i.test(accessText) ? 'problem' : 'wait';
+  // a closed CR belongs to the work that was finished: the same site planned on a later day needs a new one
+  let cr = row?.cr; if (!cr || (day > row.cr_day && (cr === 'closed' || (cr === 'wait' && crSheet === 'approved')))) cr = crSheet;
+  let access = row?.access; if (!access || (day > row.access_day && access !== 'clear' && accessSheet === 'clear')) access = accessSheet;
+  return { cr, access, crText, accessText, note: row?.note || '', ready: cr === 'approved' && access === 'clear' };
 }

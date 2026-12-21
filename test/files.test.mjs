@@ -6,7 +6,7 @@ import * as XLSX from 'xlsx';
 import { DOMParser, XMLSerializer } from '@xmldom/xmldom';
 import { parseSheet, tabKind } from '../public/js/parser.js';
 import { writeProgress } from '../public/js/export.js';
-import { guessDay, guessStatus } from '../public/js/shared.js';
+import { gateOf, guessDay, guessStatus } from '../public/js/shared.js';
 import { makePlan, parse, cband } from './plan.mjs';
 
 test('tab names', () => {
@@ -48,6 +48,17 @@ test('plan date from a file name or a cell', () => {
     ['Plan 3 Nov 2025', '2025-11-03'], ['plan 27-12', '2026-12-27'], ['plan 31-12', '2025-12-31'], ['plan 12-22', '2026-12-22'], ['LTE plan.xlsx', ''], ['plan 31-02.xlsx', '']]) assert.equal(guessDay(text, ref), day, text);
 });
 test('status from free Progress text', () => {
-  for (const [text, st] of [['Done', 'done'], ['not done yet', 'not_started'], ['installation ongoing', 'working'], ['need xml on progress with integration', 'working'], ['integrated', 'done'],
+  for (const [text, st] of [['Done', 'done'], ['not done yet', 'not_started'], ['installation ongoing', 'working'], ['need xml on progress with integration', 'integration'], ['integration done', 'done'], ['not integrated yet', 'integration'], ['integrated', 'done'],
     ['issue in matreial pass', 'material'], ['no key for the site', 'access'], ['site down', 'hold'], ['تم التركيب', 'done'], ['اتأجل', 'hold']]) assert.equal(guessStatus(text), st, text);
+});
+test('CR and access: from the sheet, over what the admin set', () => {
+  const d = '2026-12-22', later = '2026-12-25', g = (data, row, day = d) => { const x = gateOf(data, row, day); return `${x.cr} ${x.access} ${x.ready}`; };
+  assert.equal(g({}), 'wait wait false');
+  assert.equal(g({ CR: 'Mail Ready', Access: 'need fiber splicing', 'Access Spoc': 'Done' }), 'wait wait false');
+  assert.equal(g({ CR: 'Done', Access: 'Clear' }), 'approved clear true');
+  assert.equal(g({ CR: 'Mail Ready' }, { cr: 'approved', cr_day: d, access: 'clear', access_day: d }, later), 'approved clear true');
+  assert.equal(g({ CR: 'Done' }, { cr: 'closed', cr_day: d }), 'closed wait false');
+  assert.equal(g({ CR: 'Done' }, { cr: 'closed', cr_day: d }, later), 'approved wait false');
+  assert.equal(g({ Access: 'Clear' }, { access: 'problem', access_day: d }), 'wait problem false');
+  assert.equal(g({ Access: 'Clear' }, { access: 'problem', access_day: d }, later), 'wait clear false');
 });

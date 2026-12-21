@@ -1,12 +1,12 @@
 // LTE Site Tracker - Cloudflare Worker (API) + static pages from /public (packed by scripts/embed.mjs)
 import STATIC from './static.js';
-import { cairoDay, guessDay, guessStatus, isDay, SHEET } from '../public/js/shared.js';
+import { cairoDay, gateOf, guessDay, guessStatus, isDay, SHEET } from '../public/js/shared.js';
 const DEFAULT_PASSWORD = '1234';
 const SESSION_DAYS = 30;
 const PART = 900000; // characters of base64 per stored file part
 const MAX_TRIES = 8, LOCK_MIN = 10; // wrong passwords for one name from one address, and the wait after them
 
-export const STATUSES = ['not_started', 'team_on_site', 'working', 'done', 'access', 'material', 'hold'];
+export const STATUSES = ['not_started', 'team_on_site', 'working', 'integration', 'done', 'access', 'material', 'hold'];
 const DEFAULT_HIDDEN = ['owner', 'po', 'du id', 'mno id', 'base line', 'org name', 'sbc', 'progress'];
 
 const json = (data, status = 200, headers = {}) =>
@@ -127,6 +127,16 @@ async function latestFeedback(env, plan, supplier) {
   return map;
 }
 
+// CR, access, note and "sent to the integration team" of some sites; what an item leaves out stays as it was
+async function setClearance(env, items, day, by) {
+  await env.DB.prepare(`INSERT INTO clearance (site_key, cr, cr_day, access, access_day, note, sent, updated_at, updated_by)
+    SELECT value->>'k', value->>'cr', IIF(value->>'cr' IS NULL, NULL, COALESCE(value->>'d', ?2)), value->>'access', IIF(value->>'access' IS NULL, NULL, ?2), value->>'note', value->>'sent', ?3, ?4
+    FROM json_each(?1) WHERE true
+    ON CONFLICT(site_key) DO UPDATE SET cr = COALESCE(excluded.cr, cr), cr_day = COALESCE(excluded.cr_day, cr_day), access = COALESCE(excluded.access, access),
+      access_day = COALESCE(excluded.access_day, access_day), note = COALESCE(excluded.note, note), sent = COALESCE(excluded.sent, sent),
+      updated_at = excluded.updated_at, updated_by = excluded.updated_by`).bind(JSON.stringify(items), day, now(), by).run();
+}
+
 async function handle(req, env) {
   const url = new URL(req.url);
   const path = url.pathname.replace(/\/+$/, '');
@@ -181,12 +191,14 @@ async function handle(req, env) {
       .bind(plan.id, sup).all();
     const hidden = new Set((await hiddenColumns(env)).map(normHead));
     const last = await latestFeedback(env, plan, sup);
+    const { results: cl } = await env.DB.prepare("SELECT * FROM clearance WHERE site_key IN (SELECT kind || ':' || site_id FROM sites WHERE plan_id=? AND supplier=?)").bind(plan.id, sup).all();
+    const clearance = Object.fromEntries(cl.map((c) => [c.site_key, c]));
     const tabs = plan.summary.tabs.map((t) => ({ key: t.key, label: t.label }));
     const sites = results.map((s) => {
       const data = JSON.parse(s.data);
       const fields = Object.entries(data).filter(([h, v]) => v && !hidden.has(normHead(h)) && !/^column [a-z]+$/i.test(h));
       const f = last[s.site_key];
-      return { key: s.site_key, tab: s.tab_key, kind: s.kind, siteId: s.site_id, last4: s.last4, fields, shifted: s.flags.includes('columns_shifted'),
+      return { key: s.site_key, tab: s.tab_key, kind: s.kind, siteId: s.site_id, last4: s.last4, fields, shifted: s.flags.includes('columns_shifted'), gate: gateOf(data, clearance[`${s.kind}:${s.site_id}`], plan.day),
         last: f ? { status: f.status, text: f.text, at: f.created_at, day: f.day, today: isToday(f, plan) } : null };
     });
     const { results: requests } = await env.DB.prepare('SELECT id, kind, site_id, text, created_at, state, reply, closed_at FROM requests WHERE supplier=? ORDER BY id DESC LIMIT 200').bind(sup).all();
@@ -202,17 +214,23 @@ async function handle(req, env) {
   }
 
   if (path === '/api/my/feedback' && method === 'POST') {
-    const { key, status, text, day } = await req.json().catch(() => ({}));
+    const { key, status: said, text, day } = await req.json().catch(() => ({}));
+    // a supplier's work ends at "need integration"; Done is set by the admin once the integration team confirms
+    const status = said === 'done' && me.role !== 'admin' ? 'integration' : said;
     if (!STATUSES.includes(status)) return fail('Pick a status');
     const plan = await planOf(env, me.role === 'admin' ? day : null); // only the admin can correct an earlier day
     if (!plan) return fail('No plan yet');
-    const site = await env.DB.prepare('SELECT site_key, site_id, supplier FROM sites WHERE plan_id=? AND site_key=?').bind(plan.id, String(key || '')).first();
+    const site = await env.DB.prepare('SELECT site_key, site_id, kind, supplier FROM sites WHERE plan_id=? AND site_key=?').bind(plan.id, String(key || '')).first();
     if (!site) return fail('This site is not in today\'s plan', 404);
     if (me.role !== 'admin' && site.supplier !== me.username) return fail('This site is not yours', 403);
     const clean = cleanText(text, 1000);
     await env.DB.prepare('INSERT INTO feedback (site_key, site_id, supplier, plan_id, status, text, author, created_at) VALUES (?,?,?,?,?,?,?,?)')
       .bind(site.site_key, site.site_id, site.supplier, plan.base, status, clean, me.username, now()).run();
-    return json({ ok: true });
+    // the access of the site follows what is reported now: an access issue is a problem until the admin clears it or work goes on
+    const job = `${site.kind}:${site.site_id}`, isLive = !day || plan.id === (await currentPlan(env)).id;
+    if (isLive && status === 'access') await setClearance(env, [{ k: job, access: 'problem' }], plan.day, me.username);
+    else if (isLive && ['working', 'integration', 'done'].includes(status)) await env.DB.prepare("UPDATE clearance SET access='clear', access_day=?, updated_at=?, updated_by=? WHERE site_key=? AND access='problem'").bind(plan.day, now(), me.username, job).run();
+    return json({ ok: true, status });
   }
 
   // the supplier asks the office for something on one of its sites
@@ -224,6 +242,9 @@ async function handle(req, env) {
     const site = plan && await env.DB.prepare('SELECT site_key, site_id, kind, supplier FROM sites WHERE plan_id=? AND site_key=?').bind(plan.id, String(key || '')).first();
     if (!site) return fail('This site is not in today\'s plan', 404);
     if (me.role !== 'admin' && site.supplier !== me.username) return fail('This site is not yours', 403);
+    // the same request pressed twice is one request
+    const twin = await env.DB.prepare("SELECT id FROM requests WHERE site_key=? AND supplier=? AND text=? AND state='open'").bind(site.site_key, site.supplier, clean).first();
+    if (twin) return json({ ok: true, already: true });
     await env.DB.prepare('INSERT INTO requests (site_key, site_id, kind, supplier, plan_id, text, author, created_at) VALUES (?,?,?,?,?,?,?,?)')
       .bind(site.site_key, site.site_id, site.kind, site.supplier, plan.base, clean, me.username, now()).run();
     return json({ ok: true });
@@ -327,7 +348,7 @@ async function handle(req, env) {
         (SELECT j.value FROM json_each(s.data) j WHERE lower(j.key) = 'region' LIMIT 1),
         (SELECT j.value FROM json_each(s.data) j WHERE lower(j.key) = 'owner' LIMIT 1),
         (SELECT j.value FROM json_each(s.data) j WHERE lower(j.key) LIKE '%action%' LIMIT 1),
-        f.status, f.text, f.created_at, f.author)) sites
+        f.status, f.text, f.created_at, f.author, f.id)) sites
       FROM json_each(?) d JOIN sites s ON s.plan_id = d.value->>'id'
       LEFT JOIN feedback f ON f.id = (SELECT MAX(x.id) FROM feedback x WHERE x.site_key = s.site_key AND x.plan_id = d.value->>'base')
       GROUP BY d.key`).bind(JSON.stringify(days.map(({ id, day, base }) => ({ id, day, base })))).all() : { results: [] };
@@ -335,11 +356,25 @@ async function handle(req, env) {
     return json({ scope, days: days.reverse(), sites: Object.fromEntries(results.map((r) => [r.day, r.sites])) });
   }
 
-  // requests from suppliers: every open one, and the latest answered ones
+  // requests from suppliers: every open one, and the latest answered ones; what was set on each site; and the newest report (fid),
+  // so an open page knows when there is something new to read
   if (path === '/api/admin/requests' && method === 'GET') {
     const { results } = await env.DB.prepare(`SELECT r.*, json_extract(p.summary, '$.day') day FROM requests r LEFT JOIN plans p ON p.id = r.plan_id
       WHERE r.state = 'open' OR r.id > (SELECT COALESCE(MAX(id), 0) - 300 FROM requests) ORDER BY r.id DESC`).all();
-    return json({ requests: results });
+    const { results: clearance } = await env.DB.prepare('SELECT * FROM clearance').all();
+    const { fid } = await env.DB.prepare('SELECT COALESCE(MAX(id), 0) fid FROM feedback').first();
+    return json({ requests: results, clearance, fid });
+  }
+  if (path === '/api/admin/clearance' && method === 'POST') {
+    const { items, by } = await req.json().catch(() => ({}));
+    const plan = await currentPlan(env);
+    // `day` with a closed CR: the day of the work it was for
+    const list = !plan ? [] : (Array.isArray(items) ? items : []).slice(0, 2000).filter((x) => /^\w+:\S/.test(x?.key || '')).map((x) => ({ k: String(x.key).slice(0, 120),
+      ...(['wait', 'approved', 'closed'].includes(x.cr) ? { cr: x.cr } : {}), ...(x.cr === 'closed' && isDay(x.day) && x.day <= plan.day ? { d: x.day } : {}), ...(['wait', 'clear', 'problem'].includes(x.access) ? { access: x.access } : {}),
+      ...(typeof x.note === 'string' ? { note: cleanText(x.note, 300) } : {}), ...(Number.isInteger(x.sent) ? { sent: x.sent } : {}) })).filter((x) => ['cr', 'access', 'note', 'sent'].some((f) => f in x));
+    if (!plan || !list.length) return fail('Nothing to change');
+    await setClearance(env, list, plan.day, cleanText(by, 80) || me.username);
+    return json({ ok: true, n: list.length });
   }
   if (path === '/api/admin/request' && method === 'POST') {
     const { id, state, reply, by } = await req.json().catch(() => ({}));

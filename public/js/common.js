@@ -2,6 +2,7 @@ export const STATUS = {
   not_started: { label: 'Not started', ar: 'لم يبدأ', c: 'var(--ink2)' },
   team_on_site: { label: 'Team on site', ar: 'الفريق في السايت', c: 'var(--s4)' },
   working: { label: 'Working', ar: 'شغال', c: 'var(--main)' },
+  integration: { label: 'Need integration', ar: 'محتاج انتجريشن', c: 'var(--s8)' },
   done: { label: 'Done', ar: 'خلص', c: 'var(--good)' },
   access: { label: 'Access issue', ar: 'مشكلة دخول', c: 'var(--bad)' },
   material: { label: 'Material / power issue', ar: 'مشكلة مواد / باور', c: 'var(--warn)' },
@@ -13,6 +14,17 @@ export const REQ = {
   open: { label: 'Waiting', ar: 'مستني الرد', c: 'var(--warn)' },
   solved: { label: 'Solved', ar: 'اتحل', c: 'var(--good)' },
   rejected: { label: 'Not solved', ar: 'ماتحلش', c: 'var(--bad)' },
+};
+// before work: the change request and the access of a site
+export const CR = {
+  wait: { label: 'CR waiting', ar: 'لسه', short: 'Waiting', c: 'var(--warn)' },
+  approved: { label: 'CR approved', ar: 'تمام', short: 'Approved', c: 'var(--good)' },
+  closed: { label: 'CR closed', ar: 'اتقفل', short: 'Closed', c: 'var(--ink2)' },
+};
+export const ACCESS = {
+  wait: { label: 'Access waiting', ar: 'لسه', short: 'Waiting', c: 'var(--warn)' },
+  clear: { label: 'Access clear', ar: 'تمام', short: 'Clear', c: 'var(--good)' },
+  problem: { label: 'Access problem', ar: 'مشكلة', short: 'Problem', c: 'var(--bad)' },
 };
 export const ISSUE = new Set(['access', 'material', 'hold']);
 
@@ -53,7 +65,7 @@ export function when(iso) {
 }
 // typed on an Arabic keyboard: ٠١٢٣ -> 0123
 export const latinDigits = (s) => String(s ?? '').replace(/[٠-٩]/g, (d) => d.charCodeAt(0) - 0x660).replace(/[۰-۹]/g, (d) => d.charCodeAt(0) - 0x6F0);
-export { cairoDay, dayLabel, guessDay, guessStatus, isDay, SHEET } from './shared.js';
+export { cairoDay, dayLabel, gateOf, guessDay, guessStatus, isDay, SHEET } from './shared.js';
 export function progressText(f) {
   if (!f) return '';
   const s = STATUS[f.status]?.label || f.status;
