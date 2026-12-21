@@ -132,7 +132,7 @@
 </main>
 <div class="shade" id="shade"></div>
 <div class="drawer" id="drawer"></div>
-<input type="file" id="file" accept=".xlsx,.xlsm,.xls" hidden>
+<input type="file" id="file" accept=".xlsx,.xlsm,.xls,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet,application/vnd.ms-excel" hidden>
 
 <script src="/vendor/xlsx.full.min.js"></script>
 <script src="/vendor/jszip.min.js"></script>
@@ -448,9 +448,15 @@ async function exportPlan(planId) {
     for (const t of x.summary.tabs) headers[t.sheet] = { headerRow: t.headerRow, col: t.progressCol, add: t.progressAdded };
     const updates = x.rows.filter((r) => r.feedback).map((r) => ({ sheet: r.sheet, row: r.row, text: progressText(r.feedback) }));
     const { bytes, written } = await writeProgress(window.JSZip, DOMParser, XMLSerializer, buf, updates, headers);
-    const a = document.createElement('a');
-    a.href = URL.createObjectURL(new Blob([bytes], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' }));
-    a.download = x.filename.replace(/(\.xlsx?|\.xlsm)?$/i, '') + '_feedback.xlsx'; a.click();
+    const name = x.filename.replace(/(\.xlsx?|\.xlsm)?$/i, '') + '_feedback.xlsx';
+    if (window.AndroidBridge) { // inside the Android app: hand the file to the phone's save dialog
+      let bin = ''; for (let i = 0; i < bytes.length; i += 0x8000) bin += String.fromCharCode.apply(null, bytes.subarray(i, i + 0x8000));
+      window.AndroidBridge.saveFile(name, btoa(bin));
+    } else {
+      const a = document.createElement('a');
+      a.href = URL.createObjectURL(new Blob([bytes], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' }));
+      a.download = name; document.body.appendChild(a); a.click(); a.remove();
+    }
     toast(`Exported · ${written} sites with feedback`);
   } catch (e) { toast('Export failed: ' + e.message, true); }
 }
