@@ -54,3 +54,9 @@ CREATE TABLE IF NOT EXISTS settings (
   k TEXT PRIMARY KEY,
   v TEXT NOT NULL
 );
+CREATE INDEX IF NOT EXISTS feedback_time ON feedback (created_at);
+CREATE TABLE IF NOT EXISTS login_tries (
+  k TEXT PRIMARY KEY,                 -- login name | address
+  n INTEGER NOT NULL,
+  at INTEGER NOT NULL                 -- time of the last wrong try (ms)
+);

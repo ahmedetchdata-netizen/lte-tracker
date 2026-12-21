@@ -17,6 +17,7 @@
   .btn.primary { width: 100%; margin-top: 22px; padding: 13px; font-size: 15px; }
   .err { color: var(--bad); min-height: 20px; margin-top: 12px; font-size: 13px; }
   .top { position: fixed; top: 14px; right: 14px; }
+  @media (max-width: 860px) { .box { padding: 26px 20px; } }
 </style>
 </head>
 <body>
@@ -34,7 +35,7 @@
   <div class="err" id="err"></div>
 </form>
 <script type="module">
-import { api, initTone, toggleTone } from '/js/common.js';
+import { api, initTone, toggleTone, latinDigits } from '/js/common.js';
 initTone();
 document.getElementById('tone').onclick = toggleTone;
 const t = localStorage.getItem('lte_token');
@@ -44,9 +45,9 @@ document.getElementById('f').onsubmit = async (e) => {
   const err = document.getElementById('err'); err.textContent = '';
   const go = document.getElementById('go'); go.disabled = true;
   try {
-    const r = await api('/api/login', { method: 'POST', body: { username: u.value, password: p.value } });
+    const r = await api('/api/login', { method: 'POST', body: { username: u.value, password: latinDigits(p.value) } });
     localStorage.setItem('lte_token', r.token);
-    if (r.mustChange) sessionStorage.setItem('lte_must_change', '1');
+    sessionStorage.removeItem('lte_nagged');
     location.replace(r.role === 'admin' ? '/admin.html' : '/app.html');
   } catch (x) { err.textContent = x.message; go.disabled = false; }
 };

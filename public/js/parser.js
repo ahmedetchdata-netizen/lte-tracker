@@ -4,7 +4,8 @@
 
 export const SITE_RE = /^[A-Z]{3,6}\d{4,7}$/;
 
-const norm = (s) => String(s ?? '').toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
+// letters and digits of any language, so Arabic names and headers survive
+const norm = (s) => String(s ?? '').toLowerCase().replace(/[^\p{L}\p{N}]+/gu, ' ').trim();
 
 const ROLE_TESTS = {
   site: (h) => /^(site|site name|site id|siteid|site code|site no|site number)$/.test(h),
@@ -19,7 +20,7 @@ const ROLE_TESTS = {
 export function tabKind(sheetName, duValues = []) {
   const n = norm(sheetName).replace(/\s/g, '');
   if (/cband/.test(n)) return 'cband';
-  if (/ref[ao]rm|reframe|refarm/.test(n)) return 'refarm';
+  if (/ref(ar|ra|or)m/.test(n)) return 'refarm'; // Refarming, Reframing
   const du = duValues.join(' ').toLowerCase();
   if (/c-?band/.test(du)) return 'cband';
   if (/bbu/.test(du)) return 'refarm';
@@ -45,7 +46,15 @@ function findHeaderRow(rows) {
   return -1;
 }
 
+// what the site column may hold: a code with digits, not "Total" or a note under the table
+function siteCode(v) {
+  const t = cellText(v).replace(/\s+/g, '').toUpperCase();
+  return SITE_RE.test(t) || (/\d{3,}/.test(t) && t.length <= 20 && cellText(v).split(' ').length <= 2) ? t : '';
+}
+
 const BAD_SUPPLIER = new Set(['', '-', 'na', 'n a', 'tbd', 'done', 'no', 'yes']);
+// could this be a company name? In a slid row the SBC cell may hold a DU ID, a date or a phone number
+const isName = (v) => /\p{L}/u.test(v) && v.length <= 40 && !BAD_SUPPLIER.has(norm(v)) && !/[A-Z]{3,6}\d{4,7}/i.test(v) && !/^\d{1,4}[\/.-]/.test(v);
 
 // rows: array of arrays of cell text (row 0 = Excel row 1)
 export function parseSheet(sheetName, rows) {
@@ -55,8 +64,6 @@ export function parseSheet(sheetName, rows) {
   if (hr < 0) { out.notes.push('No header row with a site column - tab ignored'); return out; }
   out.headerRow = hr + 1; // Excel row number
   const head = rows[hr] || [];
-  let width = head.length;
-  for (const r of rows) width = Math.max(width, (r || []).length);
   // trailing empty headers beyond the last named header are dropped
   let lastNamed = -1;
   head.forEach((h, i) => { if (cellText(h)) lastNamed = i; });
@@ -86,9 +93,6 @@ export function parseSheet(sheetName, rows) {
   out.kind = tabKind(sheetName, duVals);
   out.label = out.kind === 'other' ? sheetName : KIND_LABEL[out.kind];
 
-  // owners are people on our side, never a supplier
-  const owners = new Set();
-  if (R.owner !== undefined) rows.slice(hr + 1).forEach((r) => { const v = cellText((r || [])[R.owner]); if (v) owners.add(v.toLowerCase()); });
 
   // first pass: site code and the SBC value of each row
   const pre = [];
@@ -96,32 +100,54 @@ export function parseSheet(sheetName, rows) {
     const row = (rows[r] || []).map(cellText);
     if (!row.some((c) => c)) continue;
     const flags = [];
-    let site = R.site !== undefined ? row[R.site] : '';
-    if (!site || (!SITE_RE.test(site.toUpperCase()) && site.length < 4)) {
-      const hit = row.find((c) => SITE_RE.test(c.toUpperCase()));
-      if (hit) { site = hit; if (R.site !== undefined) flags.push('site_moved'); }
-      else site = '';
+    let site = R.site !== undefined ? siteCode(row[R.site]) : '';
+    if (!site) {
+      // the longest match wins: a site code (LDELE34416) over an operator's short code (DEL0989)
+      const hit = row.filter((c) => SITE_RE.test(c.toUpperCase())).sort((a, b) => b.length - a.length)[0];
+      if (hit) { site = hit.toUpperCase(); if (R.site !== undefined) flags.push('site_moved'); }
     }
     if (!site) { out.skipped++; continue; }
-    site = site.toUpperCase();
-    const sbc = R.sbc !== undefined ? row[R.sbc] : '';
+    const sbc = (R.sbc !== undefined && row[R.sbc]) || '';
     pre.push({ excelRow: r + 1, row, site, sbc, flags });
+  }
+  // owners are people on our side, not suppliers. A slid row can put either name in the other's column,
+  // so a name belongs to the column it stands in most often.
+  const owners = new Set(), tally = {};
+  if (R.owner !== undefined) {
+    for (const p of pre) {
+      const o = (p.row[R.owner] || '').toLowerCase(), s = p.sbc.toLowerCase();
+      if (o) tally[o] = (tally[o] || 0) + 1;
+      if (s) tally[s] = (tally[s] || 0) - 1;
+    }
+    for (const [name, n] of Object.entries(tally)) if (n > 0) owners.add(name);
   }
   // suppliers we trust: SBC values that are not owners and not junk
   const known = new Map();
   for (const p of pre) {
     const v = p.sbc; const k = v.toLowerCase();
-    if (!BAD_SUPPLIER.has(norm(v)) && !owners.has(k) && v.length <= 40 && !SITE_RE.test(v.toUpperCase())) known.set(k, (known.get(k) || 0) + 1);
+    if (isName(v) && !owners.has(k)) known.set(k, (known.get(k) || 0) + 1);
   }
+  const seen2 = {};
   for (const p of pre) {
     let supplier = '';
     const k = p.sbc.toLowerCase();
     if (known.has(k)) supplier = p.sbc;
     else {
-      const hit = p.row.find((c) => known.has(c.toLowerCase()));
-      if (hit) { supplier = hit; p.flags.push('supplier_moved'); }
+      const at = p.row.findIndex((c) => known.has(c.toLowerCase()));
+      if (at >= 0) {
+        supplier = p.row[at]; p.flags.push('supplier_moved');
+        // the row slid left: when the DU ID slid by the same distance, put the cells back under their headers
+        const by = R.sbc - at;
+        if (by > 0 && R.du !== undefined && (p.row[R.du - by] || '').toUpperCase().includes(p.site)) {
+          p.row = [...p.row.slice(0, at), ...Array(by).fill(''), ...p.row.slice(at)];
+          p.flags.push('columns_shifted');
+        }
+      } else if (isName(p.sbc)) supplier = p.sbc; // named like an owner
       else p.flags.push('no_supplier');
     }
+    // the same site on two rows of a tab: both are kept, each with its own feedback and its own Excel row
+    seen2[p.site] = (seen2[p.site] || 0) + 1;
+    if (seen2[p.site] > 1) p.flags.push('duplicate');
     // a DU ID that does not carry the site code is a sign the row slid sideways
     if (R.du !== undefined && p.row[R.du] && !p.row[R.du].toUpperCase().includes(p.site)) {
       if (p.row.some((c) => c.toUpperCase().includes(p.site) && c.length > p.site.length + 4)) p.flags.push('columns_shifted');
@@ -129,8 +155,8 @@ export function parseSheet(sheetName, rows) {
     if (p.flags.includes('supplier_moved') && !p.flags.includes('columns_shifted')) p.flags.push('columns_shifted');
     const data = {};
     headers.forEach((h, i) => { if (!(out.progressAdded && i === out.progressCol)) data[h] = p.row[i] || ''; });
-    const progress = out.progressAdded ? '' : (p.row[out.progressCol] || '');
-    out.sites.push({ excelRow: p.excelRow, siteId: p.site, last4: p.site.slice(-4), supplier: normSupplier(supplier),
+    const progress = p.row[out.progressCol] || '';
+    out.sites.push({ excelRow: p.excelRow, siteId: p.site, key: p.site + (seen2[p.site] > 1 ? `#${seen2[p.site]}` : ''), last4: p.site.slice(-4), supplier: normSupplier(supplier),
       data, progress, flags: [...new Set(p.flags)] });
   }
   return out;

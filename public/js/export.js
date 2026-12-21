@@ -91,7 +91,14 @@ function widenColumn(doc, sd, col, width) {
   if (!cols) { cols = doc.createElementNS(NS, 'cols'); sd.parentNode.insertBefore(cols, sd); }
   const n = col + 1;
   for (const c of Array.from(cols.getElementsByTagNameNS(NS, 'col'))) {
-    if (Number(c.getAttribute('min')) <= n && Number(c.getAttribute('max')) >= n) return;
+    const min = Number(c.getAttribute('min')), max = Number(c.getAttribute('max'));
+    if (min > n || max < n) continue;
+    // one entry covers many columns: cut it around ours so only Progress gets wider
+    if (min < n) { const l = c.cloneNode(true); l.setAttribute('max', String(n - 1)); cols.insertBefore(l, c); }
+    if (max > n) { const r = c.cloneNode(true); r.setAttribute('min', String(n + 1)); cols.insertBefore(r, c.nextSibling); }
+    c.setAttribute('min', String(n)); c.setAttribute('max', String(n)); c.setAttribute('width', String(width)); c.setAttribute('customWidth', '1');
+    c.removeAttribute('hidden');
+    return;
   }
   const c = doc.createElementNS(NS, 'col');
   c.setAttribute('min', String(n)); c.setAttribute('max', String(n)); c.setAttribute('width', String(width)); c.setAttribute('customWidth', '1');

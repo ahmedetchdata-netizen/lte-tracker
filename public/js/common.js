@@ -13,7 +13,9 @@ export const ISSUE = new Set(['access', 'material', 'hold']);
 export function token() { return localStorage.getItem('lte_token') || ''; }
 export async function api(path, opts = {}) {
   const headers = { ...(opts.body ? { 'content-type': 'application/json' } : {}), ...(token() ? { authorization: `Bearer ${token()}` } : {}) };
-  const res = await fetch(path, { ...opts, headers, body: opts.body ? JSON.stringify(opts.body) : undefined, credentials: 'same-origin' });
+  let res;
+  try { res = await fetch(path, { ...opts, headers, body: opts.body ? JSON.stringify(opts.body) : undefined, credentials: 'same-origin' }); }
+  catch { throw new Error('No internet - try again · مفيش نت، جرب تاني'); }
   const data = await res.json().catch(() => ({ error: `Server error (${res.status})` }));
   if (res.status === 401 && !path.includes('/login') && !path.includes('/password')) { localStorage.removeItem('lte_token'); location.href = '/login.html'; }
   if (!res.ok) throw new Error(data.error || `Error ${res.status}`);
@@ -43,6 +45,9 @@ export function when(iso) {
   const today = new Date().toLocaleDateString('en-GB', { ...opts, day: '2-digit', month: 'short' });
   return day === today ? time : `${day} ${time}`;
 }
+// typed on an Arabic keyboard: ٠١٢٣ -> 0123
+export const latinDigits = (s) => String(s ?? '').replace(/[٠-٩]/g, (d) => d.charCodeAt(0) - 0x660).replace(/[۰-۹]/g, (d) => d.charCodeAt(0) - 0x6F0);
+export const cairoDay = (d) => new Date(d).toLocaleDateString('en-CA', { timeZone: 'Africa/Cairo' });
 export function progressText(f) {
   if (!f) return '';
   const s = STATUS[f.status]?.label || f.status;

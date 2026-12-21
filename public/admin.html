@@ -2,7 +2,8 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#060A1A">
 <title>LTE Tracker - Admin</title>
 <link rel="stylesheet" href="/css/theme.css">
 <style>
@@ -35,7 +36,7 @@
   .g-2 { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .g-alerts { grid-template-columns: minmax(0, 1.3fr) minmax(0, 1fr) minmax(0, 1fr); }
   @media (max-width: 1250px) { .g-top, .g-3, .g-alerts { grid-template-columns: 1fr 1fr; } .g-top .hero { grid-column: 1 / -1; } }
-  @media (max-width: 860px) { body { grid-template-columns: 1fr; } aside { position: static; height: auto; } .g-top, .g-kpi, .g-3, .g-2, .g-alerts { grid-template-columns: 1fr; } }
+  @media (max-width: 860px) { .g-top, .g-3, .g-2, .g-alerts { grid-template-columns: minmax(0, 1fr); } }
   /* headline card: deep gradient of the signature colours, two soft lights inside */
   .hero { color: #fff; border: 0; overflow: hidden; min-height: 230px; display: flex; gap: 18px; align-items: center;
     background: linear-gradient(125deg, color-mix(in srgb, var(--sig2) 75%, #0c0a2e), color-mix(in srgb, var(--main) 55%, #140028) 55%, color-mix(in srgb, var(--accent) 70%, #96147a));
@@ -103,6 +104,75 @@
   .sup-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); gap: 16px; }
   .cols-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(200px, 1fr)); gap: 6px 14px; font-size: 13px; }
   .cols-grid label { display: flex; gap: 8px; align-items: center; padding: 5px 0; cursor: pointer; }
+  .bars, .seg, .cards { display: none; }
+  .banner { display: flex; align-items: center; gap: 12px; padding: 11px 14px; margin-bottom: 14px; border-radius: 14px; font-size: 13.5px;
+    background: color-mix(in srgb, var(--warn) 14%, var(--card)); border: 1px solid color-mix(in srgb, var(--warn) 45%, transparent); }
+  .banner span { flex: 1; }
+  .ch { min-height: 190px; }
+  .check { display: flex; gap: 10px; align-items: flex-start; margin-top: 14px; font-size: 13.5px; cursor: pointer; }
+  .check input { width: 20px; height: 20px; flex: none; margin: 0; }
+  .sbtns { display: flex; gap: 8px; margin-top: 14px; flex-wrap: wrap; } .sbtns a { text-decoration: none; }
+  .st:last-child:nth-child(odd) { grid-column: 1 / -1; }
+  .plan-list { display: grid; }
+  .plan-list > div { display: flex; align-items: center; gap: 12px; padding: 9px 0; border-bottom: 1px solid var(--grid); }
+  .plan-list > div:last-child { border: 0; } .plan-list .nm { flex: 1; min-width: 0; }
+
+  /* ---------- phone ---------- */
+  @media (max-width: 860px) {
+    :root { --dock: 64px; }
+    body { display: block; }
+    aside { display: contents; }
+    .brand { display: none; }
+    nav { position: fixed; left: 0; right: 0; bottom: 0; z-index: 30; display: grid; grid-auto-flow: column; grid-auto-columns: 1fr; gap: 0;
+      padding: 5px 6px calc(5px + env(safe-area-inset-bottom)); background: color-mix(in srgb, var(--card2) 94%, transparent); backdrop-filter: blur(12px); border-top: 1px solid var(--edge-a); }
+    nav button { flex-direction: column; justify-content: center; gap: 3px; padding: 6px 2px; min-height: 52px; font-size: 11.5px; text-align: center; }
+    nav button.sub, nav .count { display: none; }
+    nav button.on { background: color-mix(in srgb, var(--main) 18%, transparent); border-color: transparent; }
+    #tools { position: fixed; left: 0; right: 0; bottom: 0; z-index: 41; background: var(--card); border: 1.25px solid var(--edge-a); border-bottom: 0; border-radius: 20px 20px 0 0;
+      padding: 4px 14px calc(18px + env(safe-area-inset-bottom)); transform: translateY(105%); visibility: hidden; transition: transform .22s, visibility .22s; max-height: 86vh; overflow-y: auto; }
+    #tools.open { transform: none; visibility: visible; }
+    .filter select { min-height: 46px; } .filter label { font-size: 13px; margin-top: 4px; }
+    .side-foot .btn { min-width: 48px; }
+    main { padding: 14px 14px calc(var(--dock) + 26px + env(safe-area-inset-bottom)); }
+    .head { gap: 8px; margin-bottom: 14px; flex-wrap: nowrap; }
+    .head .grow { min-width: 0; }
+    .head h1 { font-size: 19px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; } .head .line { font-size: 12px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    .head .btn { padding: 0 12px; } .head .btn .tx, #goUpload { display: none; } .head #export .tx { display: inline; }
+    .bars { display: inline-flex; position: relative; }
+    .bars b { position: absolute; top: -5px; right: -5px; min-width: 19px; height: 19px; border-radius: 10px; background: var(--accent); color: #fff; font-size: 11.5px; line-height: 19px; }
+    .seg { display: grid; grid-auto-flow: column; grid-auto-columns: 1fr; gap: 4px; padding: 4px; margin-bottom: 14px; border-radius: 14px; background: var(--card2); border: 1px solid var(--grid); }
+    .seg button { border: 0; background: none; min-height: 40px; border-radius: 11px; font-weight: 600; font-size: 13.5px; color: var(--ink2); }
+    .seg button.on { background: linear-gradient(120deg, var(--sig1), var(--sig2)); color: #fff; }
+    .grid { gap: 12px; } #view.dash > * { margin-top: 0 !important; }
+    #view.dash { display: flex; flex-direction: column; gap: 12px; } /* issues and who is late come before the charts */
+    #view.dash .g-alerts { order: 1; } #view.dash .g-3 { order: 2; } #view.dash .g-2 { order: 3; } #view.dash .heatc { order: 4; }
+    .g-kpi { grid-template-columns: 1fr 1fr; }
+    .tile .spark, .g-top .donecard { display: none; }
+    .tile .fig { font-size: 30px; } .tile .cap { font-size: 11.5px; letter-spacing: .03em; }
+    .tile .ic { width: 30px; height: 30px; flex: none; }
+    .hero { min-height: 0; padding: 16px; } .hero h2 { font-size: 19px; } .hero .big { font-size: 40px; margin-top: 10px; }
+    .hero .ring { width: 116px; height: 116px; } .eyebrow { letter-spacing: .06em; }
+    .hero .chg { border-radius: 12px; }
+    .alert-list { max-height: none; } .al { padding: 11px 12px; }
+    .heat { font-size: 13px; } .heat th { white-space: nowrap; }
+    .heat th:first-child, .heat td:first-child { position: sticky; left: 0; background: var(--card); z-index: 1; padding-right: 10px; }
+    .toolbar { gap: 8px; } .toolbar .input { width: 100%; }
+    .toolbar .chips { display: flex; gap: 8px; overflow-x: auto; margin: 0 -14px; padding: 0 14px; scrollbar-width: none; width: calc(100% + 28px); }
+    .chip { min-height: 38px; white-space: nowrap; font-size: 13px; flex: none; }
+    .tablecard { display: none; }
+    .cards { display: grid; gap: 10px; }
+    .sc { padding: 13px 14px; border-radius: 15px; background: linear-gradient(180deg, var(--card), var(--card2)); border: 1px solid var(--edge-a); cursor: pointer; font-size: 13.5px; }
+    .sc .r1 { display: flex; align-items: center; justify-content: space-between; gap: 8px; } .sc .sid { font-size: 16px; }
+    .sc .r2 { color: var(--ink2); font-size: 12.5px; margin-top: 4px; } .sc .r3 { margin-top: 7px; }
+    .sc .r4 { margin-top: 8px; padding-top: 8px; border-top: 1px dashed var(--grid); }
+    .drawer { width: 100vw; padding: 14px 14px 26px; border-left: 0; }
+    .drawer .dh { position: sticky; top: -14px; margin: -14px -14px 0; padding: 12px 14px; background: var(--card); z-index: 2; }
+    .fields div { grid-template-columns: 112px 1fr; } .st { min-height: 48px; }
+    .sup-grid, .cols-grid { grid-template-columns: 1fr; } .cols-grid { grid-template-columns: 1fr 1fr; gap: 0 12px; } .cols-grid label { min-height: 42px; }
+    .cols-grid input { width: 20px; height: 20px; flex: none; }
+    .sbtns { display: grid; grid-template-columns: 1fr 1fr; } .sbtns a { grid-column: 1 / -1; }
+    .drop { padding: 30px 16px; }
+  }
   [hidden] { display: none !important; }
 </style>
 </head>
@@ -111,6 +181,7 @@
   <div class="brand"><div class="logo"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="2" stroke-linecap="round"><path d="M12 20V10"/><path d="M8.5 6.5a5 5 0 0 1 7 0"/><path d="M5.5 3.5a9 9 0 0 1 13 0"/><circle cx="12" cy="9" r="1.4" fill="#fff"/><path d="M9 20h6"/></svg></div>
     <div><b>LTE TRACKER</b><span>Admin panel</span></div></div>
   <nav id="nav"></nav>
+  <div id="tools">
   <div class="side-sec">Filters</div>
   <div class="filter">
     <label>Supplier</label><select id="fSup"></select>
@@ -119,15 +190,19 @@
     <button class="btn ghost" id="fClear" style="margin-top:4px">Clear filters</button>
   </div>
   <div class="side-foot"><button class="tone-switch" id="tone" title="Night / day"></button><span class="muted" style="flex:1;font-size:12.5px">Night / day</span>
-    <button class="btn ghost" id="logout" title="Log out">⏻</button></div>
+    <button class="btn ghost" id="logout" title="Log out">⏻ Log out</button></div>
+  </div>
 </aside>
 <main>
   <div class="head">
     <div class="grow"><h1 id="title">Dashboard</h1><div class="line" id="dataline">Loading…</div></div>
-    <button class="btn" id="reload">↻ Refresh</button>
+    <button class="btn bars" id="openTools" aria-label="Filters"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M4 6h16M7 12h10M10 18h4"/></svg><b id="fN" class="num" hidden></b></button>
+    <button class="btn" id="reload" aria-label="Refresh">↻ <span class="tx">Refresh</span></button>
     <button class="btn" id="goUpload">⇪ Upload plan</button>
-    <button class="btn primary" id="export">⇩ Export sheet</button>
+    <button class="btn primary" id="export">⇩ <span class="tx">Export</span></button>
   </div>
+  <div class="banner" id="pwBanner" hidden><span>You still use the default password 1234. Anyone who knows the link can open this panel.</span><button class="btn" id="pwGo">Change it</button></div>
+  <div class="seg" id="seg"></div>
   <section id="view"></section>
 </main>
 <div class="shade" id="shade"></div>
@@ -137,7 +212,7 @@
 <script src="/vendor/xlsx.full.min.js"></script>
 <script src="/vendor/jszip.min.js"></script>
 <script type="module">
-import { api, toast, esc, initTone, toggleTone, STATUS, NO_FB, ISSUE, when, progressText } from '/js/common.js';
+import { api, toast, esc, initTone, toggleTone, STATUS, NO_FB, ISSUE, when, progressText, latinDigits, cairoDay } from '/js/common.js';
 import { ring, donut, rankBars, capsules, area, radar, spark, CHART_CSS } from '/js/charts.js';
 import { parseWorkbook } from '/js/parser.js';
 import { writeProgress } from '/js/export.js';
@@ -161,11 +236,12 @@ const VIEWS = [['dash', 'Dashboard', 'dash'], ['cband', 'C-Band', 'cband'], ['re
 const SERIES = ['var(--main)', 'var(--accent)', 'var(--s3)', 'var(--s4)', 'var(--s5)', 'var(--s7)', 'var(--s8)', 'var(--s6)'];
 
 // ---------- data helpers ----------
+const phone = matchMedia('(max-width: 860px)');
 const pick = (s, re) => { for (const [h, v] of Object.entries(s.data)) if (re.test(h)) return v; return ''; };
 const region = (s) => pick(s, /^region$/i);
 const owner = (s) => pick(s, /^owner$/i);
 const supName = (u) => (ov.users.find((x) => x.username === u) || {}).display || u || '(no supplier)';
-const today = (s) => (s.last && s.last.plan_id === ov.plan.id ? s.last : null);
+const today = (s) => (s.last && s.last.plan_id >= ov.plan.baseId ? s.last : null);
 const stOf = (s) => (today(s) ? today(s).status : 'none');
 const stInfo = (k) => (k === 'none' ? NO_FB : STATUS[k]);
 const tabLabel = (s) => (ov.plan.tabs.find((t) => t.key === s.tab_key) || {}).label || s.tab_key;
@@ -173,13 +249,16 @@ function filtered(kind) {
   return ov.sites.filter((s) => (!kind || s.kind === kind) && (!F.sup || s.supplier === F.sup) && (!F.reg || region(s) === F.reg) && (!F.own || owner(s) === F.own));
 }
 const sidHtml = (id) => `<span class="sid num">${esc(id.slice(0, -4))}<em>${esc(id.slice(-4))}</em></span>`;
-const pillSt = (k) => { const i = stInfo(k); return `<span class="pill" style="--c:${i.c}"><span class="dot"></span>${esc(i.label)}</span>`; };
+const pillSt = (k) => { const i = stInfo(k); return `<span class="pill" style="--c:${k === 'none' ? 'var(--ink2)' : i.c}"><span class="dot"></span>${esc(i.label)}</span>`; };
 
-async function load() {
+let lastSeen = '';
+async function load(quiet) {
   try {
-    ov = await api('/api/admin/overview');
+    const fresh = await api('/api/admin/overview'), sig = JSON.stringify(fresh);
+    if (quiet === true && sig === lastSeen) return;
+    lastSeen = sig; ov = fresh;
     if (!ov.plan) { $('dataline').textContent = 'No plan uploaded yet - upload today\'s plan to start'; if (!['upload', 'set'].includes(view)) view = 'upload'; }
-    else $('dataline').textContent = `Plan: ${ov.plan.filename} · uploaded ${when(ov.plan.uploadedAt)} by ${ov.plan.uploadedBy} · ${ov.sites.length} sites`;
+    else $('dataline').textContent = phone.matches ? `${ov.plan.filename} · ${when(ov.plan.uploadedAt)}` : `Plan: ${ov.plan.filename} · uploaded ${when(ov.plan.uploadedAt)} by ${ov.plan.uploadedBy} · ${ov.sites.length} sites`;
     fillFilters(); render();
   } catch (e) { toast(e.message, true); }
 }
@@ -191,7 +270,15 @@ function fillFilters() {
   $('fOwn').innerHTML = opt(ov.sites.map(owner), F.own);
 }
 ['fSup', 'fReg', 'fOwn'].forEach((id, i) => $(id).onchange = () => { F[['sup', 'reg', 'own'][i]] = $(id).value; render(); });
-$('fClear').onclick = () => { F = { sup: '', reg: '', own: '' }; fillFilters(); render(); };
+$('fClear').onclick = () => { F = { sup: '', reg: '', own: '' }; fillFilters(); render(); closeOver(); };
+
+// ---------- moving around: the phone's back button closes what is open, then goes to the page before ----------
+function go(v) { closeNow(); if (v !== view) { view = v; history.pushState({ v }, ''); } render(); scrollTo(0, 0); }
+function openOver(el) { el.classList.add('open'); $('shade').classList.add('open'); history.pushState({ v: view, over: 1 }, ''); }
+function closeNow() { ['drawer', 'tools', 'shade'].forEach((i) => $(i).classList.remove('open')); }
+function closeOver() { if (history.state?.over) history.back(); else closeNow(); }
+window.addEventListener('popstate', (e) => { closeNow(); const v = e.state?.v || 'dash'; if (v !== view) { view = v; render(); } });
+$('openTools').onclick = () => openOver($('tools'));
 
 function navRender() {
   $('nav').innerHTML = VIEWS.map(([k, l, ic]) => {
@@ -199,31 +286,44 @@ function navRender() {
     if (ov?.plan && (k === 'cband' || k === 'refarm')) n = ov.sites.filter((s) => s.kind === k).length;
     if (ov?.plan && k === 'sites') n = ov.sites.length;
     if ((k === 'cband' || k === 'refarm') && ov?.plan && !n) return '';
-    return `<button class="${k === view ? 'on' : ''}" data-v="${k}">${svg(ic)}<span>${l}</span><span class="count num">${n}</span></button>`;
+    const sub = k === 'cband' || k === 'refarm', on = k === view || (phone.matches && k === 'dash' && ['cband', 'refarm'].includes(view));
+    return `<button class="${on ? 'on' : ''}${sub ? ' sub' : ''}" data-v="${k}">${svg(ic)}<span>${phone.matches ? { sites: 'Sites', upload: 'Upload' }[k] || l : l}</span><span class="count num">${n}</span></button>`;
   }).join('');
-  $('nav').querySelectorAll('button').forEach((b) => b.onclick = () => { view = b.dataset.v; render(); });
+  $('nav').querySelectorAll('button').forEach((b) => b.onclick = () => go(b.dataset.v));
+  const kinds = ov?.plan ? ['cband', 'refarm'].filter((k) => ov.sites.some((s) => s.kind === k)) : [];
+  $('seg').hidden = !kinds.length || !['dash', 'cband', 'refarm'].includes(view);
+  $('seg').innerHTML = [['dash', 'All'], ...kinds.map((k) => [k, k === 'cband' ? 'C-Band' : 'Refarming'])].map(([k, l]) => `<button class="${k === view ? 'on' : ''}" data-s="${k}">${l}</button>`).join('');
+  $('seg').querySelectorAll('button').forEach((b) => b.onclick = () => go(b.dataset.s));
+  const n = [F.sup, F.reg, F.own].filter(Boolean).length; $('fN').hidden = !n; $('fN').textContent = n;
 }
 function render() {
   navRender();
-  $('title').textContent = VIEWS.find((v) => v[0] === view)[1];
+  $('title').textContent = phone.matches && view === 'upload' ? 'Upload' : VIEWS.find((v) => v[0] === view)[1];
   if (!ov) return;
   if (!ov.plan && !['upload', 'set'].includes(view)) view = 'upload';
+  $('view').className = ['dash', 'cband', 'refarm'].includes(view) ? 'dash' : '';
   ({ dash: () => dash(''), cband: () => dash('cband'), refarm: () => dash('refarm'), sites: sitesView, sup: supView, upload: uploadView, set: setView })[view]();
 }
 
 // ---------- dashboard ----------
-function series(statusSet, days = 12) {
-  const out = [];
-  for (let i = days - 1; i >= 0; i--) {
-    const d = new Date(Date.now() - i * 864e5).toLocaleDateString('en-CA', { timeZone: 'Africa/Cairo' });
-    const v = ov.daily.filter((r) => r.d === d && (!statusSet || statusSet.has(r.status))).reduce((a, r) => a + r.n, 0);
-    out.push({ d, label: new Date(d + 'T12:00:00').toLocaleDateString('en-GB', { day: '2-digit', month: 'short' }), value: v, lit: i === 0 });
+// the last word on each site on each Cairo day, for the page's tab and filters: a site counts once a day
+function dayTable(kind) {
+  const info = Object.fromEntries(ov.sites.map((s) => [s.site_key, s])), days = {};
+  for (const r of ov.daily) {
+    if ((kind && !r.site_key.startsWith(kind + ':')) || (F.sup && r.supplier !== F.sup)) continue;
+    const s = info[r.site_key];
+    if ((F.reg && (!s || region(s) !== F.reg)) || (F.own && (!s || owner(s) !== F.own))) continue;
+    (days[cairoDay(r.at)] ||= {})[r.site_key] = r.status;
   }
-  return out;
+  return days;
 }
+const lastDays = (n) => Array.from({ length: n }, (_, k) => { const d = cairoDay(Date.now() - (n - 1 - k) * 864e5);
+  return { d, label: new Date(d + 'T12:00:00').toLocaleDateString('en-GB', { day: '2-digit', month: 'short' }), lit: k === n - 1 }; });
 function dash(kind) {
   const S = filtered(kind);
   if (!S.length) { $('view').innerHTML = `<div class="card"><div class="muted">No sites match these filters.</div></div>`; return; }
+  const days = dayTable(kind);
+  const series = (set, n = 12) => lastDays(n).map((p) => ({ ...p, value: Object.values(days[p.d] || {}).filter((st) => !set || set.has(st)).length }));
   const total = S.length, rep = S.filter(today).length, cnt = {};
   for (const s of S) cnt[stOf(s)] = (cnt[stOf(s)] || 0) + 1;
   const issues = S.filter((s) => ISSUE.has(stOf(s))).length, done = cnt.done || 0, active = (cnt.working || 0) + (cnt.team_on_site || 0);
@@ -235,18 +335,18 @@ function dash(kind) {
   const bySup = {};
   for (const s of S) { const b = (bySup[s.supplier] ||= { n: 0, rep: 0, done: 0, iss: 0 }); b.n++; if (today(s)) b.rep++; if (stOf(s) === 'done') b.done++; if (ISSUE.has(stOf(s))) b.iss++; }
   const supRank = Object.entries(bySup).sort((a, b) => b[1].rep / b[1].n - a[1].rep / a[1].n || b[1].n - a[1].n)
-    .map(([u, b], i) => ({ label: supName(u), value: b.rep, max: b.n, note: `${b.rep} of ${b.n} reported · ${b.done} done${b.iss ? ` · ${b.iss} issues` : ''}`, color: SERIES[i % SERIES.length], click: u }));
+    .map(([u, b], i) => ({ label: supName(u), value: b.rep, max: b.n, note: `${b.rep} of ${b.n} reported · ${b.done} done${b.iss ? `${b.iss > 1 ? ` · ${b.iss} issues` : " · 1 issue"}` : ''}`, color: SERIES[i % SERIES.length], click: u }));
   // radar: coverage by the first useful grouping (region, type, cluster, site type)
   let radarDim = '', axes = [];
   for (const re of [/^region$/i, /^type$/i, /^cluster/i, /^site type$/i, /^structure$/i]) {
     const groups = {};
-    for (const s of S) { const v = pick(s, re); if (!v || v === '-') continue; const g = (groups[v] ||= { n: 0, r: 0 }); g.n++; if (today(s)) g.r++; }
+    for (const s of S) { const v = pick(s, re).replace(/\s*-\s*/g, '-'); if (!v || v === '-') continue; const g = (groups[v] ||= { n: 0, r: 0 }); g.n++; if (today(s)) g.r++; }
     const keys = Object.keys(groups);
     if (keys.length >= 3 && keys.length <= 9) { radarDim = (Object.keys(S[0].data).find((h) => re.test(h)) || ''); axes = keys.map((k) => ({ label: k, value: groups[k].r / groups[k].n })); break; }
   }
   const order = ['working', 'team_on_site', 'done', 'access', 'material', 'hold', 'not_started', 'none'];
   const dn = order.filter((k) => cnt[k]).map((k) => ({ label: stInfo(k).label, value: cnt[k], color: stInfo(k).c }));
-  const daily = series(null, 12), cum = (() => { let a = 0; return series(new Set(['done']), 12).map((p) => ({ ...p, value: (a += p.value) })); })();
+  const daily = series(null, 12), cum = (() => { const all = new Set(); return lastDays(12).map((p) => { for (const [k, st] of Object.entries(days[p.d] || {})) if (st === 'done') all.add(k); return { ...p, value: all.size }; }); })();
   const alerts = S.filter((s) => ISSUE.has(stOf(s))).sort((a, b) => (today(b).created_at > today(a).created_at ? 1 : -1));
   const waiting = Object.entries(bySup).filter(([, b]) => b.rep < b.n).sort((a, b) => (b[1].n - b[1].rep) - (a[1].n - a[1].rep));
   const flagged = S.filter((s) => s.flags.length);
@@ -259,7 +359,7 @@ function dash(kind) {
     <div class="card hero"><span class="bloom1"></span><span class="bloom2"></span>
       <div class="txt"><div class="eyebrow">Today's feedback · ${esc(dayStr)}</div>
         <h2>${rep} of ${total} sites reported${kind ? ` in ${esc(kind === 'cband' ? 'C-Band' : 'Refarming')}` : ''}</h2>
-        <div class="sub">${issues ? `${issues} site${issues > 1 ? 's' : ''} with an issue need attention · ` : 'No open issues · '}${done} done · ${total - rep} still waiting</div>
+        <div class="sub">${issues ? `${issues} site${issues > 1 ? 's' : ''} with an issue ${issues > 1 ? "need" : "needs"} attention · ` : 'No open issues · '}${done} done · ${total - rep} still waiting</div>
         <div class="big num">${Math.round(share * 100)}%</div>
         <span class="chg">${diff === 0 ? 'Same number of reports as yesterday' : `${diff > 0 ? '▲' : '▼'} ${Math.abs(diff)} report${Math.abs(diff) > 1 ? 's' : ''} vs yesterday`}</span></div>
       ${ring(share, { size: 170, stroke: 15, color: '#ffffff', color2: '#7FF3FF', track: '#ffffff', label: `${rep}/${total}`, sub: 'REPORTED', subColor: '#ffffff' })}
@@ -270,7 +370,7 @@ function dash(kind) {
         return `<div><span style="color:${SERIES[i]}">● ${esc((ov.plan.tabs.find((t) => t.key === k) || {}).label || k)}</span><span><b class="num">${n}</b> <span class="muted">· ${r} reported</span></span></div>`; }).join('')}</div>
       <div class="meter">${dn.map((d) => `<i style="width:${(d.value / total) * 100}%;background:${d.color}" title="${esc(d.label)} ${d.value}"></i>`).join('')}</div>
     </div>
-    <div class="card"><div class="card-head"><span class="card-title">Done</span><span class="card-sub">completed sites</span></div>
+    <div class="card donecard"><div class="card-head"><span class="card-title">Done</span><span class="card-sub">completed sites</span></div>
       <div style="display:flex;align-items:center;gap:14px">${ring(done / total, { size: 130, stroke: 12, color: 'var(--good)', color2: 'var(--s4)', label: Math.round((done / total) * 100) + '%' })}
       <div><div class="num" style="font-size:30px">${done}</div><div class="muted" style="font-size:12.5px">of ${total} sites<br>${Object.keys(bySup).length} suppliers</div></div></div>
     </div>
@@ -287,8 +387,8 @@ function dash(kind) {
     <div class="card"><div class="card-head"><span class="card-title">Coverage</span><span class="card-sub">${radarDim ? 'reported by ' + esc(radarDim) : ''}</span></div>${radar(axes)}</div>
   </div>
   <div class="grid g-2" style="margin-top:16px">
-    <div class="card"><div class="card-head"><span class="card-title">Reports per day</span><span class="card-sub">sites with feedback · last 12 days</span></div>${capsules(daily)}</div>
-    <div class="card"><div class="card-head"><span class="card-title">Done - running total</span><span class="card-sub">last 12 days</span></div>${area(cum)}</div>
+    <div class="card"><div class="card-head"><span class="card-title">Reports per day</span><span class="card-sub">sites with feedback · last 12 days</span></div><div class="ch" id="chDays"></div></div>
+    <div class="card"><div class="card-head"><span class="card-title">Done - running total</span><span class="card-sub">last 12 days</span></div><div class="ch" id="chDone"></div></div>
   </div>
   <div class="grid g-alerts" style="margin-top:16px">
     <div class="card"><div class="card-head"><span class="card-title" style="color:var(--bad)">Alerts</span><span class="card-sub">${alerts.length} open issue${alerts.length === 1 ? '' : 's'}</span></div>
@@ -300,30 +400,37 @@ function dash(kind) {
       <div class="alert-list">${flagged.map((s) => `<div class="al" data-k="${esc(s.site_key)}">${sidHtml(s.site_id)}<span class="flag" style="justify-self:end">Row ${s.excel_row} · ${esc(tabLabel(s))}</span>
         <div class="t">${esc(flagText(s.flags))}</div></div>`).join('') || '<div class="muted">All rows read cleanly ✓</div>'}</div></div>
   </div>
-  <div class="card" style="margin-top:16px"><div class="card-head"><span class="card-title">Heat map</span><span class="card-sub">sites by supplier and status · stronger colour = more sites</span></div>
+  <div class="card heatc" style="margin-top:16px"><div class="card-head"><span class="card-title">Heat map</span><span class="card-sub">sites by supplier and status · stronger colour = more sites</span></div>
     <div class="scroll-x"><table class="heat"><tr><th>Supplier</th>${heatCols.map((k) => `<th>${esc(stInfo(k).label)}</th>`).join('')}<th>Total</th></tr>
     ${Object.keys(bySup).sort((a, b) => bySup[b].n - bySup[a].n).map((u) => `<tr><td><b>${esc(supName(u))}</b></td>${heatCols.map((k) => {
       const n = S.filter((s) => s.supplier === u && stOf(s) === k).length, c = stInfo(k).c;
       return `<td class="num" style="background:color-mix(in srgb, ${c} ${n ? 18 + (n / heatMax) * 62 : 4}%, transparent);${n / heatMax > .6 ? 'color:var(--hot-ink)' : ''}">${n || ''}</td>`; }).join('')}<td class="num"><b>${bySup[u].n}</b></td></tr>`).join('')}</table></div></div>`;
+  $('chDays').innerHTML = capsules(daily, { w: Math.max($('chDays').clientWidth, 240) });
+  $('chDone').innerHTML = area(cum, { w: Math.max($('chDone').clientWidth, 240) });
   $('view').querySelectorAll('.al[data-k]').forEach((el) => el.onclick = () => openSite(el.dataset.k));
   $('view').querySelectorAll('[data-click]').forEach((el) => el.onclick = () => { F.sup = el.dataset.click; fillFilters(); render(); });
 }
 function flagText(flags) {
-  const m = { site_moved: 'site code found outside the site column', supplier_moved: 'supplier found outside the SBC column', columns_shifted: 'the row looks shifted - check its columns in the sheet', no_supplier: 'no supplier found - this site goes to nobody' };
+  const m = { site_moved: 'site code found outside the site column', supplier_moved: 'supplier found outside the SBC column', columns_shifted: 'the row was shifted and its cells were put back in place - check it in the sheet', no_supplier: 'no supplier found - this site goes to nobody', duplicate: 'this site is on more than one row of the tab - each row has its own feedback' };
   return flags.map((f) => m[f] || f).join(' · ');
 }
 
 // ---------- sites ----------
 function sitesView() {
   const S = filtered('');
-  const q = siteFilter.q.trim().toUpperCase();
+  const q = latinDigits(siteFilter.q).trim().toUpperCase();
   const list = S.filter((s) => (!q || s.site_id.includes(q) || s.last4.includes(q) || supName(s.supplier).toUpperCase().includes(q))
     && (siteFilter.st === 'all' || (siteFilter.st === 'flag' ? s.flags.length : stOf(s) === siteFilter.st)));
   const chips = [['all', 'All'], ['none', 'No feedback'], ...Object.entries(STATUS).map(([k, v]) => [k, v.label]), ['flag', 'Rows to check']];
   const action = (s) => pick(s, /^(ran action|action)$/i) || pick(s, /action/i);
   $('view').innerHTML = `<div class="toolbar"><input class="input" id="sq" placeholder="Search site, last 4 or supplier" value="${esc(siteFilter.q)}">
-    ${chips.map(([k, l]) => `<button class="chip ${siteFilter.st === k ? 'on' : ''}" data-st="${k}">${esc(l)}</button>`).join('')}</div>
-    <div class="card" style="padding:0;overflow:hidden"><div class="scroll-x" style="max-height:70vh;overflow-y:auto"><table class="list">
+    <div class="chips" style="display:flex;gap:8px">${chips.filter(([k]) => k === 'all' || k === siteFilter.st || S.some((s) => (k === 'flag' ? s.flags.length : stOf(s) === k))).map(([k, l]) => `<button class="chip ${siteFilter.st === k ? 'on' : ''}" data-st="${k}">${esc(l)}</button>`).join('')}</div></div>
+    <div class="cards">${list.map((s) => { const f = s.last;
+      return `<div class="sc" data-k="${esc(s.site_key)}"><div class="r1">${sidHtml(s.site_id)}${pillSt(stOf(s))}</div>
+        <div class="r2">${[supName(s.supplier), tabLabel(s), region(s)].filter(Boolean).map(esc).join(' · ')}${s.flags.length ? ' · <span class="flag">⚠ check row</span>' : ''}</div>
+        <div class="r3">${esc(action(s))}</div>
+        ${f ? `<div class="r4">${esc(f.text || STATUS[f.status]?.label)} <span class="muted">· ${esc(when(f.created_at))}${today(s) ? '' : ' · earlier plan'}</span></div>` : ''}</div>`; }).join('') || '<div class="muted" style="text-align:center;padding:26px">No site matches</div>'}</div>
+    <div class="card tablecard" style="padding:0;overflow:hidden"><div class="scroll-x" style="max-height:70vh;overflow-y:auto"><table class="list">
     <tr><th>Site</th><th>Tab</th><th>Supplier</th><th>Region</th><th>Action</th><th>Status</th><th>Feedback</th><th>When</th></tr>
     ${list.map((s) => { const f = s.last;
       return `<tr data-k="${esc(s.site_key)}"><td>${sidHtml(s.site_id)}${s.flags.length ? '<div class="flag">⚠ check row</div>' : ''}</td><td>${esc(tabLabel(s))}</td><td>${esc(supName(s.supplier))}</td>
@@ -332,29 +439,29 @@ function sitesView() {
     </table></div></div><div class="muted" style="margin-top:10px;font-size:12.5px">${list.length} of ${S.length} sites</div>`;
   $('sq').oninput = (e) => { siteFilter.q = e.target.value; const p = e.target.selectionStart; sitesView(); $('sq').focus(); $('sq').setSelectionRange(p, p); };
   $('view').querySelectorAll('[data-st]').forEach((b) => b.onclick = () => { siteFilter.st = b.dataset.st; sitesView(); });
-  $('view').querySelectorAll('tr[data-k]').forEach((r) => r.onclick = () => openSite(r.dataset.k));
+  $('view').querySelectorAll('tr[data-k], .sc[data-k]').forEach((r) => r.onclick = () => openSite(r.dataset.k));
 }
 
 // ---------- one site: every field, history, and feedback on the supplier's behalf (phone calls) ----------
 async function openSite(key) {
   const s = ov.sites.find((x) => x.site_key === key); if (!s) return;
   let st = today(s)?.status || null;
-  $('drawer').innerHTML = `<div style="display:flex;align-items:center;gap:10px"><h2 style="margin:0;flex:1;font-size:22px">${sidHtml(s.site_id)}</h2><button class="btn ghost" id="dx">✕</button></div>
+  $('drawer').innerHTML = `<div class="dh" style="display:flex;align-items:center;gap:10px"><h2 style="margin:0;flex:1;font-size:22px">${sidHtml(s.site_id)}</h2><button class="btn ghost" id="dx" aria-label="Close">✕</button></div>
     <div style="margin-top:6px;display:flex;gap:8px;flex-wrap:wrap">${pillSt(stOf(s))}<span class="pill" style="--c:var(--ink2)">${esc(tabLabel(s))}</span><span class="pill" style="--c:var(--s3)">${esc(supName(s.supplier))}</span><span class="pill" style="--c:var(--ink2)">Row ${s.excel_row}</span></div>
     ${s.flags.length ? `<div class="flag" style="margin-top:10px">⚠ ${esc(flagText(s.flags))}</div>` : ''}
-    <div class="sec">Plan</div><div class="fields">${Object.entries(s.data).filter(([, v]) => v).map(([h, v]) => `<div><span>${esc(h)}</span><b style="font-weight:500">${esc(v)}</b></div>`).join('')}
-      ${s.progress ? `<div><span>Progress (in sheet)</span><b style="font-weight:500">${esc(s.progress)}</b></div>` : ''}</div>
     <div class="sec">Add feedback (from a call)</div>
     <div class="st-grid">${Object.entries(STATUS).map(([k, v]) => `<button class="st ${k === st ? 'on' : ''}" data-s="${k}" style="--c:${v.c}"><span class="dot"></span>${v.label}</button>`).join('')}</div>
     <textarea class="input" id="ftxt" style="margin-top:10px;min-height:80px" placeholder="What happened on site">${esc(today(s)?.text || '')}</textarea>
     <button class="btn primary" id="fsend" style="margin-top:10px;width:100%">Save feedback</button>
+    <div class="sec">Plan</div><div class="fields">${Object.entries(s.data).filter(([h, v]) => v && !/^progress$/i.test(h)).map(([h, v]) => `<div><span>${esc(h)}</span><b style="font-weight:500">${esc(v)}</b></div>`).join('')}
+      ${s.progress ? `<div><span>Progress (in sheet)</span><b style="font-weight:500">${esc(s.progress)}</b></div>` : ''}</div>
     <div class="sec">History</div><div class="hist" id="fh"><div class="muted">Loading…</div></div>`;
-  $('drawer').classList.add('open'); $('shade').classList.add('open');
-  $('dx').onclick = closeDrawer;
+  $('drawer').scrollTop = 0; openOver($('drawer'));
+  $('dx').onclick = closeOver;
   $('drawer').querySelectorAll('.st').forEach((b) => b.onclick = () => { st = b.dataset.s; $('drawer').querySelectorAll('.st').forEach((x) => x.classList.toggle('on', x === b)); });
   $('fsend').onclick = async () => {
     if (!st) return toast('Pick a status', true);
-    try { await api('/api/my/feedback', { method: 'POST', body: { key, status: st, text: $('ftxt').value } }); toast('Saved ✓'); closeDrawer(); load(); }
+    try { await api('/api/my/feedback', { method: 'POST', body: { key, status: st, text: $('ftxt').value } }); toast('Saved ✓'); closeOver(); load(); }
     catch (e) { toast(e.message, true); }
   };
   try {
@@ -362,8 +469,7 @@ async function openSite(key) {
     $('fh').innerHTML = h.history.map((f) => `<div>${pillSt(f.status)} <span class="muted">${esc(when(f.created_at))} · ${esc(f.author)}</span><div style="margin-top:5px">${esc(f.text)}</div></div>`).join('') || '<div class="muted">No feedback yet</div>';
   } catch { $('fh').innerHTML = ''; }
 }
-function closeDrawer() { $('drawer').classList.remove('open'); $('shade').classList.remove('open'); }
-$('shade').onclick = closeDrawer;
+$('shade').onclick = closeOver;
 
 // ---------- suppliers ----------
 function supView() {
@@ -377,8 +483,8 @@ function supView() {
     return `<div class="card" style="--c:${SERIES[i % SERIES.length]}"><div class="card-head"><span class="card-title" style="color:var(--c)">${esc(u.display)}</span>
       <span class="card-sub">${u.active ? (u.last_login ? 'last login ' + esc(when(u.last_login)) : 'never logged in') : '<b style="color:var(--bad)">disabled</b>'}</span></div>
       ${S.length ? `<div style="display:flex;align-items:center;gap:14px">${ring(rep / S.length, { size: 96, stroke: 10, color: 'var(--c)', label: `${rep}/${S.length}` })}
-        <div style="font-size:13px;line-height:1.7">${S.length} sites today<br><span style="color:var(--good)">${done} done</span> · <span style="color:var(--bad)">${iss} issues</span></div></div>` : '<div class="muted">Not in today\'s plan</div>'}
-      <div style="display:flex;gap:8px;margin-top:14px;flex-wrap:wrap">
+        <div style="font-size:13px;line-height:1.7">${S.length} site${S.length > 1 ? 's' : ''} today<br><span style="color:var(--good)">${done} done</span> · <span style="color:var(--bad)">${iss} issue${iss === 1 ? '' : 's'}</span></div></div>` : '<div class="muted">Not in today\'s plan</div>'}
+      <div class="sbtns">
         ${S.length ? `<a class="btn" href="/app.html?supplier=${encodeURIComponent(u.username)}" target="_blank">Open its app</a>` : ''}
         <button class="btn ghost" data-act="reset" data-u="${esc(u.username)}">Reset password</button>
         <button class="btn ghost ${u.active ? 'danger' : ''}" data-act="${u.active ? 'disable' : 'enable'}" data-u="${esc(u.username)}">${u.active ? 'Disable' : 'Enable'}</button></div></div>`; }).join('')}</div>
@@ -397,7 +503,7 @@ function uploadView() {
   $('view').innerHTML = `<div class="drop" id="drop">${svg('upload', 34)}<h3 style="margin:12px 0 6px">Drop today's plan here</h3>
     <div class="muted">or click to choose the .xlsx file · the tabs and columns are read by their names, in any order</div></div><div id="preview" style="margin-top:16px"></div>
     ${ov.plans?.length ? `<div class="card" style="margin-top:16px"><div class="card-head"><span class="card-title">Earlier plans</span><span class="card-sub">export any of them with its feedback</span></div>
-      <table class="list">${ov.plans.map((p) => `<tr><td>${esc(p.filename)}</td><td class="muted">${esc(when(p.uploaded_at))}</td><td style="text-align:right"><button class="btn ghost" data-exp="${p.id}">⇩ Export</button></td></tr>`).join('')}</table></div>` : ''}`;
+      <div class="plan-list">${ov.plans.map((p) => `<div><div class="nm">${esc(p.filename)}<div class="muted" style="font-size:12.5px">${esc(when(p.uploaded_at))}</div></div><button class="btn ghost" data-exp="${p.id}">⇩ Export</button></div>`).join('')}</div></div>` : ''}`;
   const d = $('drop');
   d.onclick = () => $('file').click();
   d.ondragover = (e) => { e.preventDefault(); d.classList.add('over'); };
@@ -406,17 +512,25 @@ function uploadView() {
   $('view').querySelectorAll('[data-exp]').forEach((b) => b.onclick = () => exportPlan(Number(b.dataset.exp)));
   if (pending) showPreview();
 }
-$('file').onchange = () => { if ($('file').files[0]) { view = 'upload'; render(); readPlan($('file').files[0]); } $('file').value = ''; };
-$('goUpload').onclick = () => { view = 'upload'; render(); $('file').click(); };
+$('file').onchange = () => { if ($('file').files[0]) { go('upload'); readPlan($('file').files[0]); } $('file').value = ''; };
+$('goUpload').onclick = () => { go('upload'); $('file').click(); };
 async function readPlan(file) {
   try {
-    const buf = await file.arrayBuffer();
+    let buf = await file.arrayBuffer(), old = false;
     const parsed = parseWorkbook(window.XLSX, buf);
-    pending = { file, buf, parsed }; showPreview();
+    const b = new Uint8Array(buf, 0, 2);
+    if (b[0] !== 0x50 || b[1] !== 0x4B) { // an old .xls (or .csv): keep a copy in the new format, so Export can write into it
+      buf = window.XLSX.write(window.XLSX.read(buf, { type: 'array', cellDates: true }), { type: 'array', bookType: 'xlsx' }); old = true;
+    }
+    pending = { file: { name: old ? file.name.replace(/\.\w+$/, '') + '.xlsx' : file.name }, buf, parsed, old };
+    ov = await api('/api/admin/overview').catch(() => ov); // feedback may have come in since the page was loaded
+    showPreview();
   } catch (e) { toast('Could not read this file: ' + e.message, true); }
 }
 function showPreview() {
-  const { file, parsed } = pending;
+  const { file, parsed, old } = pending;
+  const same = (s) => s.toLowerCase().replace(/\.\w+$/, '').replace(/\(\d+\)|copy/g, '').replace(/[^\p{L}\p{N}]+/gu, '');
+  const given = ov.plan ? ov.sites.filter(today).length : 0;
   const n = parsed.tabs.reduce((a, t) => a + t.sites.length, 0);
   const sups = [...new Set(parsed.tabs.flatMap((t) => t.sites.map((s) => s.supplier)).filter(Boolean))];
   $('preview').innerHTML = `<div class="card"><div class="card-head"><span class="card-title">${esc(file.name)}</span><span class="card-sub">${n} sites · ${sups.length} suppliers</span></div>
@@ -424,6 +538,8 @@ function showPreview() {
       ${t.notes.map((x) => `<div class="muted" style="font-size:12.5px">• ${esc(x)}</div>`).join('')}
       ${t.sites.filter((s) => s.flags.length).map((s) => `<div class="flag">⚠ Row ${s.excelRow} ${esc(s.siteId)}: ${esc(flagText(s.flags))}${s.supplier ? ` (supplier read: ${esc(s.supplier)})` : ''}</div>`).join('')}</div>`).join('') || '<div class="muted">No tab with a site column was found in this file.</div>'}
     <div class="muted" style="font-size:12.5px">Suppliers: ${sups.map(esc).join(', ') || '-'}</div>
+    ${old ? '<div class="flag" style="margin-top:8px">This is an old Excel file: the export will be a new .xlsx without its colours. Save the plan as .xlsx to keep them.</div>' : ''}
+    ${given ? `<label class="check"><input type="checkbox" id="sameDay" ${same(file.name) === same(ov.plan.filename) ? 'checked' : ''}><span><b>This is a corrected copy of the current plan</b><br><span class="muted">Keeps today's feedback (${given} site${given > 1 ? 's' : ''}). Leave it off for a new day: every site starts waiting for new feedback.</span></span></label>` : ''}
     <div style="display:flex;gap:10px;margin-top:14px"><button class="btn primary" id="doUp" ${n ? '' : 'disabled'}>Make this today's plan</button><button class="btn ghost" id="noUp">Cancel</button></div></div>`;
   $('noUp').onclick = () => { pending = null; $('preview').innerHTML = ''; };
   $('doUp').onclick = async () => {
@@ -431,9 +547,9 @@ function showPreview() {
     try {
       const bytes = new Uint8Array(pending.buf); let bin = '';
       for (let i = 0; i < bytes.length; i += 0x8000) bin += String.fromCharCode.apply(null, bytes.subarray(i, i + 0x8000));
-      const r = await api('/api/admin/plan', { method: 'POST', body: { filename: file.name, fileB64: btoa(bin), tabs: parsed.tabs } });
+      const r = await api('/api/admin/plan', { method: 'POST', body: { filename: file.name, fileB64: btoa(bin), tabs: parsed.tabs, sameDay: !!$('sameDay')?.checked } });
       toast(`Plan uploaded: ${r.sites} sites${r.newSuppliers.length ? ` · new logins: ${r.newSuppliers.join(', ')}` : ''}`);
-      pending = null; view = 'dash'; await load();
+      pending = null; history.replaceState({ v: 'dash' }, ''); view = 'dash'; await load(); scrollTo(0, 0);
     } catch (e) { toast(e.message, true); $('doUp').disabled = false; }
   };
 }
@@ -448,7 +564,7 @@ async function exportPlan(planId) {
     for (const t of x.summary.tabs) headers[t.sheet] = { headerRow: t.headerRow, col: t.progressCol, add: t.progressAdded };
     const updates = x.rows.filter((r) => r.feedback).map((r) => ({ sheet: r.sheet, row: r.row, text: progressText(r.feedback) }));
     const { bytes, written } = await writeProgress(window.JSZip, DOMParser, XMLSerializer, buf, updates, headers);
-    const name = x.filename.replace(/(\.xlsx?|\.xlsm)?$/i, '') + '_feedback.xlsx';
+    const name = x.filename.replace(/(\.xlsx?|\.xlsm)?$/i, '') + '_feedback' + (/\.xlsm$/i.test(x.filename) ? '.xlsm' : '.xlsx');
     if (window.AndroidBridge) { // inside the Android app: hand the file to the phone's save dialog
       let bin = ''; for (let i = 0; i < bytes.length; i += 0x8000) bin += String.fromCharCode.apply(null, bytes.subarray(i, i + 0x8000));
       window.AndroidBridge.saveFile(name, btoa(bin));
@@ -481,17 +597,20 @@ function setView() {
     try { await api('/api/admin/settings', { method: 'POST', body: { hidden: [...keepOther, ...off] } }); toast('Saved ✓'); load(); } catch (e) { toast(e.message, true); }
   };
   $('savePw').onclick = async () => {
-    try { const r = await api('/api/password', { method: 'POST', body: { oldPassword: $('op').value, newPassword: $('np').value } }); localStorage.setItem('lte_token', r.token); toast('Password changed ✓'); }
+    try { const r = await api('/api/password', { method: 'POST', body: { oldPassword: latinDigits($('op').value), newPassword: latinDigits($('np').value) } }); localStorage.setItem('lte_token', r.token); $('pwBanner').hidden = true; $('op').value = $('np').value = ''; toast('Password changed ✓'); }
     catch (e) { toast(e.message, true); }
   };
 }
 
 $('tone').onclick = toggleTone;
-window.addEventListener('tone', render);
+let vw = innerWidth; window.addEventListener('resize', () => { if (innerWidth !== vw) { vw = innerWidth; clearTimeout(window.rz); window.rz = setTimeout(() => { if (!typing()) render(); }, 150); } });
+$('pwGo').onclick = () => { go('set'); $('op').focus(); };
+// never redraw under someone who is typing, choosing or reading a site
+const typing = () => /^(INPUT|SELECT|TEXTAREA)$/.test(document.activeElement?.tagName) || $('shade').classList.contains('open') || ['upload', 'set', 'sup'].includes(view);
 $('reload').onclick = () => { load(); toast('Updated'); };
 $('logout').onclick = async () => { await api('/api/logout').catch(() => {}); localStorage.removeItem('lte_token'); location.replace('/login.html'); };
-api('/api/me').then((m) => { if (m.role !== 'admin') location.replace('/app.html'); else load(); }).catch(() => {});
-setInterval(() => { if (!document.hidden && !$('drawer').classList.contains('open') && view !== 'upload') load(); }, 60000);
+api('/api/me').then((m) => { if (m.role !== 'admin') location.replace('/app.html'); else { $('pwBanner').hidden = !m.defaultPassword; load(); } }).catch(() => {});
+setInterval(() => { if (!document.hidden && !typing()) load(true); }, 60000);
 </script>
 </body>
 </html>

@@ -9,56 +9,70 @@
 <style>
   body { padding-bottom: 40px; }
   header { position: sticky; top: 0; z-index: 10; padding: 14px 14px 10px; background: color-mix(in srgb, var(--canvas) 88%, transparent); backdrop-filter: blur(10px); }
+  .wrap { max-width: 720px; margin: 0 auto; }
   .bar { display: flex; align-items: center; gap: 10px; }
   .who { flex: 1; min-width: 0; }
   .who b { font-size: 18px; letter-spacing: .03em; display: block; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-  .who span { font-size: 12px; color: var(--ink2); }
-  .icon-btn { width: 38px; height: 38px; border-radius: 12px; border: 1px solid var(--edge-a); background: var(--surface); display: grid; place-items: center; cursor: pointer; flex: none; }
+  .who span { font-size: 12.5px; color: var(--ink2); display: block; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .icon-btn { width: 44px; height: 44px; border-radius: 12px; border: 1px solid var(--edge-a); background: var(--surface); display: grid; place-items: center; cursor: pointer; flex: none; }
   .search { position: relative; margin-top: 12px; }
-  .search input { padding-left: 42px; font-size: 18px; letter-spacing: .12em; }
+  .search .input { padding-left: 42px; height: 50px; font-size: 18px; letter-spacing: .1em; }
+  .search .input::placeholder { font-size: 15px; font-weight: 400; }
   .search svg { position: absolute; left: 13px; top: 50%; transform: translateY(-50%); color: var(--ink2); }
   .chips { display: flex; gap: 8px; margin-top: 10px; overflow-x: auto; scrollbar-width: none; }
-  .chip { border: 1px solid var(--edge-a); background: var(--card2); border-radius: 999px; padding: 7px 13px; font-size: 13px; font-weight: 600; white-space: nowrap; cursor: pointer; }
+  .chip { border: 1px solid var(--edge-a); background: var(--card2); border-radius: 999px; padding: 0 14px; min-height: 40px; font-size: 13.5px; font-weight: 600; white-space: nowrap; cursor: pointer; flex: none; }
   .chip.on { background: linear-gradient(120deg, var(--sig1), var(--sig2)); color: #fff; border-color: transparent; }
-  .stats { display: grid; grid-template-columns: repeat(3, 1fr); gap: 10px; padding: 4px 14px 0; }
-  .stat { padding: 12px; border-radius: 14px; background: var(--card); border: 1px solid var(--edge-a); }
-  .stat b { font-size: 22px; display: block; } .stat span { font-size: 11.5px; color: var(--ink2); }
+  .stats { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; padding: 4px 14px 0; }
+  .stat { padding: 9px 12px; border-radius: 14px; background: var(--card); border: 1px solid var(--edge-a); text-align: left; cursor: pointer; }
+  .stat.on { border-color: var(--main); box-shadow: inset 0 0 0 1px var(--main); }
+  .stat b { font-size: 22px; line-height: 1.2; display: block; } .stat span { font-size: 12.5px; color: var(--ink2); }
   main { padding: 12px 14px; display: grid; gap: 12px; }
   .site { padding: 14px 16px; cursor: pointer; }
   .site .top { display: flex; align-items: center; gap: 10px; }
   .sid { font-size: 17px; letter-spacing: .03em; flex: 1; }
+  .site::after { display: none; }
+  .sid { font-weight: 600; }
   .sid em { font-style: normal; color: var(--main-l); text-shadow: 0 0 calc(10px * var(--glow)) var(--main); }
   [data-tone="day"] .sid em { color: var(--main); }
   .kind { font-size: 11px; color: var(--ink2); border: 1px solid var(--line); border-radius: 8px; padding: 2px 7px; }
   .acts { margin-top: 9px; display: grid; gap: 4px; font-size: 13px; }
-  .acts div { display: flex; gap: 8px; } .acts span { color: var(--ink2); min-width: 92px; flex: none; }
-  .lastfb { margin-top: 10px; display: flex; align-items: center; gap: 8px; flex-wrap: wrap; font-size: 12.5px; }
-  .need { color: var(--warn); font-weight: 600; font-size: 12.5px; margin-top: 10px; }
+  .acts { font-size: 13.5px; line-height: 1.35; } .acts div { display: grid; grid-template-columns: 96px minmax(0, 1fr); gap: 8px; } .acts span { color: var(--ink2); }
+  .lastfb { margin-top: 11px; padding-top: 10px; border-top: 1px dashed var(--grid); font-size: 13.5px; }
+  .lastfb .l1 { display: flex; align-items: center; gap: 8px; } .lastfb p { margin: 6px 0 0; }
+  .need { color: var(--warn); font-weight: 600; font-size: 13px; margin-top: 11px; display: flex; align-items: center; gap: 7px; }
+  .need::before { content: ""; width: 8px; height: 8px; border-radius: 50%; background: var(--warn); flex: none; }
   .empty { text-align: center; color: var(--ink2); padding: 40px 10px; }
   /* sheet */
   .shade { position: fixed; inset: 0; background: rgba(0,0,0,.55); z-index: 40; display: none; }
-  .sheet { position: fixed; left: 0; right: 0; bottom: 0; z-index: 41; max-height: 92vh; overflow-y: auto; border-radius: 22px 22px 0 0;
-    background: var(--card); border: 1.25px solid var(--edge-a); border-bottom: 0; padding: 18px 16px calc(20px + env(safe-area-inset-bottom)); transform: translateY(105%); transition: transform .25s; }
-  .sheet.open { transform: none; } .shade.open { display: block; }
-  .grab { width: 44px; height: 5px; border-radius: 9px; background: var(--line); margin: -6px auto 12px; }
+  .sheet { position: fixed; left: 0; right: 0; bottom: 0; z-index: 41; max-width: 720px; margin: 0 auto; max-height: 94vh; max-height: 94dvh; visibility: hidden; overscroll-behavior: contain; overflow-y: auto; border-radius: 22px 22px 0 0;
+    background: var(--card); border: 1.25px solid var(--edge-a); border-bottom: 0; padding: 18px 16px calc(20px + env(safe-area-inset-bottom)); transform: translateY(105%); transition: transform .22s, visibility .22s; }
+  .sheet.open { transform: none; visibility: visible; } .shade.open { display: block; }
+  .grab { width: 44px; height: 5px; border-radius: 9px; background: var(--line); margin: -6px auto 10px; }
+  .sh { display: flex; align-items: center; gap: 10px; }
+  .x { width: 44px; height: 44px; margin: -6px -8px -6px 0; border: 0; background: none; color: var(--ink2); font-size: 18px; cursor: pointer; }
+  details { margin-top: 16px; border-top: 1px solid var(--grid); } summary { min-height: 46px; display: flex; align-items: center; gap: 8px; cursor: pointer; font-weight: 600; font-size: 14px; list-style: none; }
+  summary::-webkit-details-marker { display: none; } summary::after { content: "▾"; margin-left: auto; color: var(--ink2); } details[open] summary::after { content: "▴"; }
+  .st:last-child:nth-child(odd) { grid-column: 1 / -1; }
+  .note { padding: 10px 12px; border-radius: 12px; font-size: 13.5px; margin-top: 12px; background: color-mix(in srgb, var(--warn) 14%, var(--card2)); border: 1px solid color-mix(in srgb, var(--warn) 40%, transparent); }
   .fields { display: grid; gap: 6px; margin: 10px 0 14px; font-size: 13.5px; }
   .fields div { display: grid; grid-template-columns: 110px 1fr; gap: 8px; padding: 6px 0; border-bottom: 1px dashed var(--grid); }
   .fields span { color: var(--ink2); }
   .st-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
-  .st { border: 1.25px solid var(--line); border-radius: 13px; padding: 11px 10px; background: var(--card2); cursor: pointer; text-align: left; display: flex; gap: 9px; align-items: center; }
+  .st { border: 1.25px solid var(--line); border-radius: 13px; padding: 8px 10px; min-height: 52px; background: var(--card2); cursor: pointer; text-align: left; display: flex; gap: 9px; align-items: center; font-size: 13.5px; line-height: 1.25; }
   .st .dot { width: 11px; height: 11px; border-radius: 50%; background: var(--c); flex: none; box-shadow: 0 0 calc(9px * var(--glow)) var(--c); }
-  .st small { display: block; color: var(--ink2); font-size: 11.5px; }
+  .st small { display: block; color: var(--ink2); font-size: 12.5px; }
   .st.on { border-color: var(--c); background: color-mix(in srgb, var(--c) 16%, var(--card2)); }
-  textarea.input { min-height: 90px; resize: vertical; margin-top: 12px; }
+  textarea.input { min-height: 84px; resize: vertical; margin-top: 10px; display: block; }
   .send { width: 100%; margin-top: 12px; padding: 14px; font-size: 15px; }
   .hist { margin-top: 16px; display: grid; gap: 8px; font-size: 12.5px; }
   .hist div { padding: 8px 10px; border-radius: 10px; background: var(--card2); }
   h3 { margin: 0; font-size: 19px; }
+  h3 em { font-style: normal; color: var(--main-l); } [data-tone="day"] h3 em { color: var(--main); }
   .sec { margin-top: 14px; font-size: 12px; color: var(--ink2); letter-spacing: .06em; text-transform: uppercase; }
 </style>
 </head>
 <body>
-<header>
+<header><div class="wrap">
   <div class="bar">
     <div class="who"><b id="who">…</b><span id="planline">Loading plan…</span></div>
     <button class="icon-btn" id="refresh" aria-label="Refresh"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M21 12a9 9 0 1 1-3-6.7L21 8"/><path d="M21 3v5h-5"/></svg></button>
@@ -69,19 +83,21 @@
     <input class="input num" id="q" inputmode="numeric" maxlength="10" placeholder="Last 4 digits · آخر 4 أرقام" autocomplete="off">
   </div>
   <div class="chips" id="chips"></div>
-</header>
+</div></header>
+<div class="wrap">
 <div class="stats">
-  <div class="stat"><b class="num" id="sAll">0</b><span>My sites</span></div>
-  <div class="stat"><b class="num" id="sDone" style="color:var(--good)">0</b><span>Reported today</span></div>
-  <div class="stat"><b class="num" id="sLeft" style="color:var(--warn)">0</b><span>Waiting</span></div>
+  <button class="stat" data-k="all"><b class="num" id="sAll">0</b><span>My sites</span></button>
+  <button class="stat" data-k="rep"><b class="num" id="sDone" style="color:var(--good)">0</b><span>Reported</span></button>
+  <button class="stat" data-k="todo"><b class="num" id="sLeft" style="color:var(--warn)">0</b><span>Waiting</span></button>
 </div>
 <main id="list"></main>
+</div>
 
 <div class="shade" id="shade"></div>
 <div class="sheet" id="sheet"></div>
 
 <script type="module">
-import { api, toast, esc, initTone, toggleTone, STATUS, when } from '/js/common.js';
+import { api, toast, esc, initTone, toggleTone, STATUS, when, latinDigits } from '/js/common.js';
 initTone();
 let data = { sites: [], tabs: [] }, tab = 'all', me = null;
 const $ = (id) => document.getElementById(id);
@@ -93,63 +109,78 @@ async function load() {
     const sup = new URLSearchParams(location.search).get('supplier');
     data = await api('/api/my/sites' + (sup ? `?supplier=${encodeURIComponent(sup)}` : ''));
     $('who').textContent = sup || me.display;
-    $('planline').textContent = data.plan ? `Plan: ${data.plan.filename} · ${when(data.plan.uploadedAt)}` : 'No plan uploaded yet';
-    chips(); render();
-  } catch (e) { toast(e.message, true); }
+    $('planline').textContent = data.plan ? `${data.plan.filename} · ${when(data.plan.uploadedAt)}` : 'No plan uploaded yet';
+    chips(); render(); return true;
+  } catch (e) { toast(e.message, true); if (!data.plan) $('planline').textContent = 'Not loaded - press ↻'; }
 }
 function chips() {
   const kinds = [...new Map(data.sites.map((s) => [s.tab, (data.tabs.find((t) => t.key === s.tab) || {}).label || s.tab]))];
-  const list = [['all', 'All'], ...kinds, ['todo', 'Waiting'], ['issue', 'Issues']];
+  const list = [['all', 'All'], ...(kinds.length > 1 ? kinds : []), ['issue', 'Issues']];
   $('chips').innerHTML = list.map(([k, l]) => `<button class="chip ${k === tab ? 'on' : ''}" data-k="${esc(k)}">${esc(l)}</button>`).join('');
-  $('chips').querySelectorAll('.chip').forEach((b) => b.onclick = () => { tab = b.dataset.k; chips(); render(); });
+  document.querySelectorAll('.chip, .stat').forEach((b) => b.onclick = () => { tab = b.dataset.k; chips(); render(); });
+  document.querySelectorAll('.stat').forEach((b) => b.classList.toggle('on', b.dataset.k === tab && tab !== 'all'));
 }
+const digits = () => latinDigits($('q').value).replace(/\D/g, '');
 function shown() {
-  const q = $('q').value.replace(/\D/g, '');
+  const q = digits();
   return data.sites.filter((s) => {
+    if (q) return s.siteId.replace(/\D/g, '').endsWith(q) || s.last4.includes(q); // a search looks in all sites, whatever is picked above
     if (tab === 'todo' && s.last?.today) return false;
-    if (tab === 'issue' && !(s.last && ['access', 'material', 'hold'].includes(s.last.status))) return false;
-    if (!['all', 'todo', 'issue'].includes(tab) && s.tab !== tab) return false;
-    if (q && !s.siteId.replace(/\D/g, '').endsWith(q) && !s.last4.includes(q)) return false;
+    if (tab === 'rep' && !s.last?.today) return false;
+    if (tab === 'issue' && !(s.last?.today && ['access', 'material', 'hold'].includes(s.last.status))) return false;
+    if (!['all', 'todo', 'rep', 'issue'].includes(tab) && s.tab !== tab) return false;
     return true;
   });
 }
 const label = (s) => (data.tabs.find((t) => t.key === s.tab) || {}).label || s.tab;
 function siteName(id) { return `${esc(id.slice(0, -4))}<em>${esc(id.slice(-4))}</em>`; }
+// what to do on the site: the action columns (else the comment)
+function keyFields(s) { const a = s.fields.filter(([h, v]) => /action/i.test(h) && !/^not? need/i.test(v)); return a.length ? a : s.fields.filter(([h]) => /action|comment/i.test(h)); }
 function render() {
   $('sAll').textContent = data.sites.length;
   const rep = data.sites.filter((s) => s.last?.today).length;
   $('sDone').textContent = rep; $('sLeft').textContent = data.sites.length - rep;
   const list = shown();
-  if (!data.plan) { $('list').innerHTML = '<div class="empty">No plan yet. Pull to refresh later.</div>'; return; }
-  if (!list.length) { $('list').innerHTML = `<div class="empty">${$('q').value ? 'No site ends with these digits' : 'Nothing here'}</div>`; return; }
+  if (!data.plan) { $('list').innerHTML = '<div class="empty">No plan yet. Press ↻ later · لسه مفيش بلان</div>'; return; }
+  if (!list.length) { $('list').innerHTML = `<div class="empty">${$('q').value ? 'No site with these digits · مفيش سايت بالرقم ده' : tab === 'todo' ? 'All your sites are reported ✓ · كله تمام' : 'Nothing here · مفيش حاجة هنا'}</div>`; return; }
   $('list').innerHTML = list.map((s) => {
-    const acts = s.fields.filter(([h]) => /action|comment/i.test(h)).slice(0, 4);
+    const acts = keyFields(s);
     const st = s.last ? STATUS[s.last.status] : null;
     return `<article class="card site" data-k="${esc(s.key)}">
       <div class="top"><div class="sid num">${siteName(s.siteId)}</div><span class="kind">${esc(label(s))}</span></div>
       <div class="acts">${acts.map(([h, v]) => `<div><span>${esc(h)}</span><b style="font-weight:500">${esc(v)}</b></div>`).join('')}</div>
-      ${s.last ? `<div class="lastfb"><span class="pill" style="--c:${st?.c}"><span class="dot"></span>${esc(st?.label || s.last.status)}</span>
-        <span class="muted">${s.last.today ? 'today' : 'last'} ${esc(when(s.last.at))}</span><span>${esc(s.last.text)}</span></div>` : ''}
-      ${!s.last?.today ? '<div class="need">● Waiting for today\'s feedback · محتاج فيدباك النهارده</div>' : ''}
+      ${s.last ? `<div class="lastfb"><div class="l1"><span class="pill" style="--c:${st?.c}"><span class="dot"></span>${esc(st?.label || s.last.status)}</span>
+        <span class="muted">${s.last.today ? '' : 'last plan · '}${esc(when(s.last.at))}</span></div>${s.last.text ? `<p dir="auto">${esc(s.last.text)}</p>` : ''}</div>` : ''}
+      ${!s.last?.today ? '<div class="need">Waiting for feedback · محتاج فيدباك</div>' : ''}
     </article>`;
   }).join('');
   $('list').querySelectorAll('.site').forEach((el) => el.onclick = () => openSite(el.dataset.k));
 }
 let pick = null;
-function openSheet(html) { $('sheet').innerHTML = '<div class="grab"></div>' + html; $('sheet').classList.add('open'); $('shade').classList.add('open'); }
-function closeSheet() { $('sheet').classList.remove('open'); $('shade').classList.remove('open'); }
+// the phone's back button closes the sheet instead of leaving the app
+function openSheet(title, html) {
+  $('sheet').innerHTML = `<div class="grab"></div><div class="sh">${title}<button class="x" aria-label="Close">✕</button></div>` + html;
+  $('sheet').querySelector('.x').onclick = closeSheet; $('sheet').scrollTop = 0;
+  $('sheet').classList.add('open'); $('shade').classList.add('open'); document.body.style.overflow = 'hidden'; history.pushState({ sheet: 1 }, '');
+}
+function hideSheet() { $('sheet').classList.remove('open'); $('shade').classList.remove('open'); document.body.style.overflow = ''; }
+function closeSheet() { if (history.state?.sheet) history.back(); else hideSheet(); }
+window.addEventListener('popstate', hideSheet);
 $('shade').onclick = closeSheet;
 async function openSite(key) {
   const s = data.sites.find((x) => x.key === key); if (!s) return;
   pick = s.last?.today ? s.last.status : null;
-  openSheet(`<div style="display:flex;align-items:center;gap:10px"><h3 class="num" style="flex:1">${siteName(s.siteId)}</h3><span class="kind">${esc(label(s))}</span></div>
-    <div class="fields">${s.fields.map(([h, v]) => `<div><span>${esc(h)}</span><b style="font-weight:500">${esc(v)}</b></div>`).join('')}</div>
+  openSheet(`<h3 class="num" style="flex:1">${siteName(s.siteId)}</h3><span class="kind">${esc(label(s))}</span>`, `
+    <div class="acts">${keyFields(s).map(([h, v]) => `<div><span>${esc(h)}</span><b style="font-weight:500">${esc(v)}</b></div>`).join('')}</div>
     <div class="sec">What happened today? · إيه اللي حصل؟</div>
     <div class="st-grid" style="margin-top:8px">${Object.entries(STATUS).map(([k, v]) =>
       `<button class="st ${k === pick ? 'on' : ''}" data-s="${k}" style="--c:${v.c}"><span class="dot"></span><span><b>${v.label}</b><small>${v.ar}</small></span></button>`).join('')}</div>
-    <textarea class="input" id="txt" placeholder="Write the details… اكتب التفاصيل">${esc(s.last?.today ? s.last.text : '')}</textarea>
+    <textarea class="input" id="txt" dir="auto" maxlength="1000" placeholder="Write the details… اكتب التفاصيل">${esc(s.last?.today ? s.last.text : '')}</textarea>
     <button class="btn primary send" id="send">Send feedback · ابعت</button>
-    <div class="sec">History</div><div class="hist" id="hist"><div class="muted">Loading…</div></div>`);
+    <details><summary>All plan details · كل التفاصيل</summary>
+      ${s.shifted ? '<div class="note">This row was out of order in the plan sheet. If something looks wrong, ask the project office.</div>' : ''}
+      <div class="fields">${s.fields.map(([h, v]) => `<div><span>${esc(h)}</span><b style="font-weight:500">${esc(v)}</b></div>`).join('')}</div></details>
+    <details><summary>Earlier feedback · الفيدباك السابق</summary><div class="hist" id="hist" style="margin-top:0"><div class="muted">Loading…</div></div></details>`);
   $('sheet').querySelectorAll('.st').forEach((b) => b.onclick = () => {
     pick = b.dataset.s; $('sheet').querySelectorAll('.st').forEach((x) => x.classList.toggle('on', x === b));
   });
@@ -164,31 +195,36 @@ async function openSite(key) {
   try {
     const h = await api('/api/my/history?key=' + encodeURIComponent(key));
     $('hist').innerHTML = h.history.length ? h.history.map((f) => `<div><span class="pill" style="--c:${STATUS[f.status]?.c}"><span class="dot"></span>${esc(STATUS[f.status]?.label || f.status)}</span>
-      <span class="muted"> ${esc(when(f.created_at))}</span><div style="margin-top:5px">${esc(f.text)}</div></div>`).join('') : '<div class="muted">No feedback yet</div>';
+      <span class="muted"> ${esc(when(f.created_at))}</span><p dir="auto" style="margin:5px 0 0">${esc(f.text)}</p></div>`).join('') : '<div class="muted">No feedback yet</div>';
   } catch { $('hist').innerHTML = ''; }
 }
-function openMenu() {
-  openSheet(`<h3>${esc(me.display)}</h3>
+function openMenu(nag) {
+  if (me.role === 'admin') { // the admin looking at a supplier's app
+    openSheet(`<h3 style="flex:1">${esc($('who').textContent)}</h3>`, '<div class="note">You are the admin, seeing this supplier\'s app. What you send is saved for this supplier.</div><a class="btn primary send" href="/admin.html" style="text-decoration:none">Back to the admin panel</a>');
+    return;
+  }
+  openSheet(`<h3 style="flex:1">${esc(me.display)}</h3>`, `
+    ${nag ? '<div class="note">You still use the default password 1234. Please choose your own.<br>لسه الباسورد 1234، اختار باسورد خاص بيك.</div>' : ''}
     <div style="display:flex;align-items:center;gap:12px;margin:16px 0"><span style="flex:1">Night / day</span><button class="tone-switch" id="t2"></button></div>
     <div class="sec">Change password · غير الباسورد</div>
-    <input class="input" id="op" type="password" placeholder="Current password" style="margin-top:8px">
-    <input class="input" id="np" type="password" placeholder="New password" style="margin-top:8px">
+    <input class="input" id="op" type="password" placeholder="Current password · الحالي" style="margin-top:8px">
+    <input class="input" id="np" type="password" placeholder="New password · الجديد" style="margin-top:8px">
     <button class="btn primary send" id="cp">Save password</button>
     <button class="btn ghost danger send" id="lo">Log out</button>`);
   $('t2').onclick = toggleTone;
   $('cp').onclick = async () => {
-    try { const r = await api('/api/password', { method: 'POST', body: { oldPassword: $('op').value, newPassword: $('np').value } });
-      localStorage.setItem('lte_token', r.token); sessionStorage.removeItem('lte_must_change'); toast('Password changed ✓'); closeSheet();
+    try { const r = await api('/api/password', { method: 'POST', body: { oldPassword: latinDigits($('op').value), newPassword: latinDigits($('np').value) } });
+      localStorage.setItem('lte_token', r.token); toast('Password changed ✓'); closeSheet();
     } catch (e) { toast(e.message, true); }
   };
   $('lo').onclick = async () => { await api('/api/logout').catch(() => {}); localStorage.removeItem('lte_token'); location.replace('/login.html'); };
 }
-$('menu').onclick = openMenu;
-$('refresh').onclick = () => { load(); toast('Updated'); };
+$('menu').onclick = () => openMenu(false);
+$('refresh').onclick = async () => { if (await load()) toast('Updated ✓'); };
 $('q').oninput = render;
 document.addEventListener('visibilitychange', () => { if (!document.hidden) load(); });
 await load();
-if (sessionStorage.getItem('lte_must_change') && me?.role !== 'admin') { openMenu(); toast('Please change the default password · غير الباسورد'); }
+if (me?.defaultPassword && me.role !== 'admin' && !sessionStorage.getItem('lte_nagged')) { sessionStorage.setItem('lte_nagged', '1'); openMenu(true); }
 </script>
 </body>
 </html>

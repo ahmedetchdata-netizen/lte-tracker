@@ -55,26 +55,26 @@ export function rankBars(items, { unit = '%' } = {}) {
 }
 
 // capsule columns (rounded bars) with the value over each; points [{label, value, lit}]
-export function capsules(points, { h = 190, color = 'var(--main)', color2 = 'var(--accent)' } = {}) {
+export function capsules(points, { w = 640, h = 190, color = 'var(--main)', color2 = 'var(--accent)' } = {}) {
   if (!points.length) return '<div class="muted empty-chart">No data yet</div>';
-  const W = 640, top = 26, base = h - 26, max = Math.max(...points.map((p) => p.value), 1);
-  const step = W / points.length, bw = Math.min(30, step * 0.56), id = 'c' + (++uid);
+  const W = w, top = 26, base = h - 26, max = Math.max(...points.map((p) => p.value), 1);
+  const step = W / points.length, bw = Math.min(30, step * 0.56), id = 'c' + (++uid), nth = Math.ceil(44 / step), li = points.length - 1;
   const bars = points.map((p, i) => {
     const x = i * step + (step - bw) / 2, bh = Math.max((p.value / max) * (base - top), p.value ? bw : 3), y = base - bh;
     return `<rect x="${x}" y="${top}" width="${bw}" height="${base - top}" rx="${bw / 2}" fill="var(--line)" opacity=".28"/>
       <rect x="${x}" y="${y}" width="${bw}" height="${bh}" rx="${bw / 2}" fill="${p.lit ? `url(#${id}l)` : `url(#${id})`}" style="filter:drop-shadow(0 0 calc(7px * var(--glow)) ${p.lit ? color2 : color})"><title>${esc(p.label)}: ${p.value}</title></rect>
       <text x="${x + bw / 2}" y="${y - 7}" text-anchor="middle" font-size="12" class="num" fill="currentColor">${p.value ? fmt(p.value) : ''}</text>
-      <text x="${x + bw / 2}" y="${h - 8}" text-anchor="middle" font-size="11" fill="var(--ink2)">${esc(p.label)}</text>`;
+      <text x="${Math.min(x + bw / 2, W - 18)}" y="${h - 8}" text-anchor="middle" font-size="11" fill="var(--ink2)">${(li - i) % nth === 0 ? esc(p.label) : ''}</text>`;
   }).join('');
-  return `<svg viewBox="0 0 ${W} ${h}" width="100%" preserveAspectRatio="none" style="height:${h}px">
+  return `<svg viewBox="0 0 ${W} ${h}" width="${W}" height="${h}" style="display:block;max-width:100%">
     <defs><linearGradient id="${id}" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="${color}"/><stop offset="1" stop-color="${color}" stop-opacity=".25"/></linearGradient>
     <linearGradient id="${id}l" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="${color2}"/><stop offset="1" stop-color="${color}"/></linearGradient></defs>${bars}</svg>`;
 }
 
 // glowing area under a smooth line, with the average (dashed) and the last value marked
-export function area(points, { h = 190, color = 'var(--s4)' } = {}) {
+export function area(points, { w = 640, h = 190, color = 'var(--s4)' } = {}) {
   if (points.length < 2) return '<div class="muted empty-chart">The trend shows after two days of feedback</div>';
-  const W = 640, top = 22, base = h - 26, L = 8, Rr = W - 30, max = Math.max(...points.map((p) => p.value), 1);
+  const W = w, top = 22, base = h - 26, L = 18, Rr = W - 22, nth = Math.ceil((44 * (points.length - 1)) / (Rr - L)), max = Math.max(...points.map((p) => p.value), 1);
   const xs = points.map((_, i) => L + (i * (Rr - L)) / (points.length - 1));
   const ys = points.map((p) => base - (p.value / max) * (base - top));
   let d = `M${xs[0]},${ys[0]}`;
@@ -82,13 +82,13 @@ export function area(points, { h = 190, color = 'var(--s4)' } = {}) {
   const id = 'a' + (++uid), avg = points.reduce((a, b) => a + b.value, 0) / points.length, ay = base - (avg / max) * (base - top);
   const li = xs.length - 1;
   const grid = [0.25, 0.5, 0.75].map((f) => `<line x1="0" x2="${W}" y1="${base - f * (base - top)}" y2="${base - f * (base - top)}" stroke="var(--grid)"/>`).join('');
-  const labels = points.map((p, i) => (i % Math.ceil(points.length / 8) === 0 || i === li) ? `<text x="${xs[i]}" y="${h - 8}" text-anchor="middle" font-size="11" fill="var(--ink2)">${esc(p.label)}</text>` : '').join('');
-  return `<svg viewBox="0 0 ${W} ${h}" width="100%" preserveAspectRatio="none" style="height:${h}px">
+  const labels = points.map((p, i) => (li - i) % nth === 0 ? `<text x="${xs[i]}" y="${h - 8}" text-anchor="middle" font-size="11" fill="var(--ink2)">${esc(p.label)}</text>` : '').join('');
+  return `<svg viewBox="0 0 ${W} ${h}" width="${W}" height="${h}" style="display:block;max-width:100%">
     <defs><linearGradient id="${id}" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="${color}" stop-opacity=".45"/><stop offset="1" stop-color="${color}" stop-opacity="0"/></linearGradient></defs>
     ${grid}<path d="${d} L${xs[li]},${base} L${xs[0]},${base} Z" fill="url(#${id})"/>
     <path d="${d}" fill="none" stroke="${color}" stroke-width="3" style="filter:drop-shadow(0 0 calc(8px * var(--glow)) ${color})"/>
-    <line x1="0" x2="${W}" y1="${ay}" y2="${ay}" stroke="var(--accent)" stroke-dasharray="5 6" opacity=".7"/>
-    <text x="${W - 4}" y="${ay - 6}" text-anchor="end" font-size="11" fill="var(--accent)">avg ${fmt(avg)}</text>
+    ${avg < 0.5 ? '' : `<line x1="0" x2="${W}" y1="${ay}" y2="${ay}" stroke="var(--accent)" stroke-dasharray="5 6" opacity=".7"/>
+    <text x="4" y="${ay - 6}" font-size="11" fill="var(--accent)">avg ${fmt(avg)}</text>`}
     <circle cx="${xs[li]}" cy="${ys[li]}" r="5.5" fill="${color}" stroke="var(--card)" stroke-width="2"/>
     <text x="${xs[li]}" y="${ys[li] - 11}" text-anchor="middle" font-size="12.5" class="num" fill="currentColor">${fmt(points[li].value)}</text>${labels}</svg>`;
 }
@@ -111,16 +111,16 @@ export function radar(axes, { size = 230, color = 'var(--accent)' } = {}) {
 export function spark(values, color = 'var(--main)') {
   if (values.length < 2) return '';
   const W = 120, H = 34, max = Math.max(...values, 1);
-  const xs = values.map((_, i) => (i * W) / (values.length - 1)), ys = values.map((v) => H - 3 - (v / max) * (H - 8));
+  const xs = values.map((_, i) => 3 + (i * (W - 6)) / (values.length - 1)), ys = values.map((v) => H - 3 - (v / max) * (H - 8));
   const d = xs.map((x, i) => `${i ? 'L' : 'M'}${x},${ys[i]}`).join(' '); const id = 's' + (++uid);
   return `<svg viewBox="0 0 ${W} ${H}" width="${W}" height="${H}" class="spark"><defs><linearGradient id="${id}" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="${color}" stop-opacity=".4"/><stop offset="1" stop-color="${color}" stop-opacity="0"/></linearGradient></defs>
     <path d="${d} L${W},${H} L0,${H} Z" fill="url(#${id})"/><path d="${d}" fill="none" stroke="${color}" stroke-width="2"/><circle cx="${xs.at(-1)}" cy="${ys.at(-1)}" r="3" fill="${color}"/></svg>`;
 }
 
 export const CHART_CSS = `
-.donut { display: flex; align-items: center; gap: 16px; } .donut svg { flex: none; }
-.legend { flex: 1; display: grid; gap: 7px; min-width: 0; }
-.lg-row { display: grid; grid-template-columns: 10px minmax(70px, 1.3fr) 1fr 28px 36px; align-items: center; gap: 8px; font-size: 12.5px; }
+.donut { display: flex; align-items: center; justify-content: center; flex-wrap: wrap; gap: 16px; } .donut svg { flex: none; }
+.legend { flex: 1 1 230px; display: grid; gap: 8px; min-width: 0; }
+.lg-row { display: grid; grid-template-columns: 10px minmax(0, 3fr) minmax(20px, 1fr) 24px 36px; align-items: center; gap: 8px; font-size: 12.5px; }
 .lg-dot { width: 9px; height: 9px; border-radius: 50%; } .lg-name { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .lg-bar { height: 5px; background: color-mix(in srgb, var(--line) 50%, transparent); border-radius: 9px; overflow: hidden; } .lg-bar i { display: block; height: 100%; border-radius: 9px; }
 .lg-p { color: var(--ink2); text-align: right; }
