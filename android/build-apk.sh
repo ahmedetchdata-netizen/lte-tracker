@@ -15,8 +15,8 @@ XML
 aapt package -f -m -J build/gen -M AndroidManifest.xml -S res -I "$SDK"
 javac -source 8 -target 8 -nowarn -Xlint:-options -bootclasspath "$SDK" -d build/classes build/gen/com/lte/tracker/R.java src/com/lte/tracker/MainActivity.java
 dalvik-exchange --dex --output=build/dex/classes.dex build/classes
-aapt package -f -M AndroidManifest.xml -S res -I "$SDK" -F build/unsigned.apk build/dex
+aapt package -f -0 arsc -M AndroidManifest.xml -S res -I "$SDK" -F build/unsigned.apk build/dex
 zipalign -f -p 4 build/unsigned.apk build/aligned.apk
 [ -f lte.keystore ] || keytool -genkeypair -keystore lte.keystore -storepass lte-tracker -keypass lte-tracker -alias lte -keyalg RSA -keysize 2048 -validity 10000 -dname "CN=LTE Tracker" >/dev/null 2>&1
 apksigner sign --ks lte.keystore --ks-pass pass:lte-tracker --key-pass pass:lte-tracker --out ../LTE-Tracker.apk build/aligned.apk
-apksigner verify ../LTE-Tracker.apk && echo "APK ready: $(cd .. && pwd)/LTE-Tracker.apk -> $URL"
+zipalign -c -p 4 ../LTE-Tracker.apk && apksigner verify ../LTE-Tracker.apk && echo "APK ready: $(cd .. && pwd)/LTE-Tracker.apk -> $URL"
