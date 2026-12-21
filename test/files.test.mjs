@@ -6,6 +6,7 @@ import * as XLSX from 'xlsx';
 import { DOMParser, XMLSerializer } from '@xmldom/xmldom';
 import { parseSheet, tabKind } from '../public/js/parser.js';
 import { writeProgress } from '../public/js/export.js';
+import { guessDay, guessStatus } from '../public/js/shared.js';
 import { makePlan, parse, cband } from './plan.mjs';
 
 test('tab names', () => {
@@ -40,4 +41,13 @@ test('export fills only the reported rows', async () => {
   const wb = XLSX.read(bytes), c = wb.Sheets['C-Band'], r = wb.Sheets.Reframing;
   assert.equal(c.J1.v, 'Progress'); assert.equal(c.J2.v, 'Done - <ok> & "تمام"'); assert.ok(!c.J3?.v);
   assert.equal(r.D3.v, 'as sent'); assert.equal(r.D4.v, 'Working'); assert.equal(r.E4.v, 'Delta');
+});
+test('plan date from a file name or a cell', () => {
+  const ref = Date.parse('2026-12-22T08:00Z');
+  for (const [text, day] of [['plan 22-12.xlsx', '2026-12-22'], ['plan 22-12 (1).xlsx', '2026-12-22'], ['21/Dec', '2026-12-21'], ['plan 2026-12-05.xlsx', '2026-12-05'],
+    ['Plan 3 Nov 2025', '2025-11-03'], ['plan 27-12', '2026-12-27'], ['plan 31-12', '2025-12-31'], ['plan 12-22', '2026-12-22'], ['LTE plan.xlsx', ''], ['plan 31-02.xlsx', '']]) assert.equal(guessDay(text, ref), day, text);
+});
+test('status from free Progress text', () => {
+  for (const [text, st] of [['Done', 'done'], ['not done yet', 'not_started'], ['installation ongoing', 'working'], ['need xml on progress with integration', 'working'], ['integrated', 'done'],
+    ['issue in matreial pass', 'material'], ['no key for the site', 'access'], ['site down', 'hold'], ['تم التركيب', 'done'], ['اتأجل', 'hold']]) assert.equal(guessStatus(text), st, text);
 });

@@ -8,6 +8,12 @@ export const STATUS = {
   hold: { label: 'On hold / other', ar: 'متوقف / أخرى', c: 'var(--accent)' },
 };
 export const NO_FB = { label: 'No feedback', ar: 'مفيش فيدباك', c: 'var(--line)' };
+// a supplier's request and the admin's answer
+export const REQ = {
+  open: { label: 'Waiting', ar: 'مستني الرد', c: 'var(--warn)' },
+  solved: { label: 'Solved', ar: 'اتحل', c: 'var(--good)' },
+  rejected: { label: 'Not solved', ar: 'ماتحلش', c: 'var(--bad)' },
+};
 export const ISSUE = new Set(['access', 'material', 'hold']);
 
 export function token() { return localStorage.getItem('lte_token') || ''; }
@@ -47,7 +53,7 @@ export function when(iso) {
 }
 // typed on an Arabic keyboard: ٠١٢٣ -> 0123
 export const latinDigits = (s) => String(s ?? '').replace(/[٠-٩]/g, (d) => d.charCodeAt(0) - 0x660).replace(/[۰-۹]/g, (d) => d.charCodeAt(0) - 0x6F0);
-export const cairoDay = (d) => new Date(d).toLocaleDateString('en-CA', { timeZone: 'Africa/Cairo' });
+export { cairoDay, dayLabel, guessDay, guessStatus, isDay, SHEET } from './shared.js';
 export function progressText(f) {
   if (!f) return '';
   const s = STATUS[f.status]?.label || f.status;

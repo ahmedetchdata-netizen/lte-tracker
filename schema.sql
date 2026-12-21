@@ -60,3 +60,37 @@ CREATE TABLE IF NOT EXISTS login_tries (
   n INTEGER NOT NULL,
   at INTEGER NOT NULL                 -- time of the last wrong try (ms)
 );
+CREATE INDEX IF NOT EXISTS plans_day ON plans (json_extract(summary, '$.day'));
+CREATE INDEX IF NOT EXISTS feedback_site_plan ON feedback (site_key, plan_id);
+-- sites known from outside the daily plans: the whole job as it stood before the first plan (no dates).
+-- A report given in a daily plan counts over the status here.
+CREATE TABLE IF NOT EXISTS scope (
+  site_key TEXT PRIMARY KEY,          -- kind + ':' + site code
+  kind TEXT NOT NULL,                 -- cband | refarm
+  site_id TEXT NOT NULL,
+  supplier TEXT NOT NULL DEFAULT '',  -- lower-case
+  region TEXT NOT NULL DEFAULT '',
+  owner TEXT NOT NULL DEFAULT '',
+  action TEXT NOT NULL DEFAULT '',
+  status TEXT NOT NULL DEFAULT '',    -- '' = nothing known yet
+  text TEXT NOT NULL DEFAULT '',
+  updated_at TEXT NOT NULL
+);
+-- what a supplier asks the office for on a site; the admin answers it
+CREATE TABLE IF NOT EXISTS requests (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  site_key TEXT NOT NULL,
+  site_id TEXT NOT NULL,
+  kind TEXT NOT NULL,
+  supplier TEXT NOT NULL,
+  plan_id INTEGER NOT NULL,           -- first upload of the day it was asked on, like feedback
+  text TEXT NOT NULL,
+  author TEXT NOT NULL,
+  created_at TEXT NOT NULL,
+  state TEXT NOT NULL DEFAULT 'open', -- open | solved | rejected
+  reply TEXT NOT NULL DEFAULT '',
+  closed_at TEXT,
+  closed_by TEXT NOT NULL DEFAULT ''  -- the admin login is shared: the owner name picked on that device
+);
+CREATE INDEX IF NOT EXISTS requests_state ON requests (state);
+CREATE INDEX IF NOT EXISTS requests_supplier ON requests (supplier);

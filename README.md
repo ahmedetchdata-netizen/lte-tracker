@@ -18,13 +18,31 @@ Daily site feedback from suppliers (C-Band / Refarming), with a Cyber Notch admi
 - Everyone can change their own password; the admin can reset a supplier to `1234`.
 
 ## Daily use
-1. Admin → Upload plan → check the preview (tabs, sites, rows to check) → Make this today's plan.
+1. Admin → Upload plan → check the preview (date, tabs, sites, rows to check) → Make this today's plan.
 2. Suppliers open the app, search a site by its last 4 digits, pick a status and write the details.
-3. Admin → Export: the same file, with today's feedback in Progress. A site nobody reported keeps its Progress cell as it was.
+3. Admin → Export: the same file, with that day's feedback in Progress. A site nobody reported keeps its Progress cell as it was.
 
-A new plan starts a new day: every site waits for new feedback, and the earlier feedback stays in the history. To fix a mistake in
-today's plan, upload it again and tick "This is a corrected copy of the current plan" (ticked by itself when the file name is the same):
-today's feedback is kept. Earlier plans can be exported from the Upload page.
+## Days and history
+Every plan has a date, read from the file name (or a cell) and shown in the preview, where it can be changed.
+- Latest date: the plan suppliers see. Every site waits for new feedback.
+- Same date as an uploaded plan: a correction of it; its feedback is kept.
+- Earlier date: goes into the history only. The text already in its Progress column can be counted as feedback.
+
+The day strip and the calendar on the dashboard open any day as it was. "Overall" puts all days together: sites done out of all
+sites, with each site counted once and its last report deciding. A past report is corrected from the site itself.
+
+Sites known from before the first daily plan, with no date, live in the `scope` table (one row a site; `status` is `done` or empty).
+They count in Overall only.
+
+## Requests
+Inside a site a supplier can write a request and submit it. It shows on the admin panel (badge, banner, and an optional browser alert,
+checked every 30 seconds while the panel is open) under the implementation manager of that site, who marks it Solved or Not solved
+with an optional reply. The supplier sees the answer in the app.
+
+All implementation managers use the same admin login. Each one picks their name once on their own device; from then on that device counts
+and alerts for their suppliers only. The manager of a site is the one written for its supplier on the Suppliers page, else the plan's
+owner column, else the owner the same supplier has on its other sites. This sorts the requests, it does not hide them: every admin can
+pick "Everyone".
 
 After 8 wrong passwords for one name from one address, that name waits 10 minutes.
 

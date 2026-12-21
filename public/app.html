@@ -53,6 +53,8 @@
   details { margin-top: 16px; border-top: 1px solid var(--grid); } summary { min-height: 46px; display: flex; align-items: center; gap: 8px; cursor: pointer; font-weight: 600; font-size: 14px; list-style: none; }
   summary::-webkit-details-marker { display: none; } summary::after { content: "▾"; margin-left: auto; color: var(--ink2); } details[open] summary::after { content: "▴"; }
   .st:last-child:nth-child(odd) { grid-column: 1 / -1; }
+  .btn.ask { width: 100%; margin-top: 14px; border-style: dashed; min-height: 48px; }
+  [hidden] { display: none !important; }
   .note { padding: 10px 12px; border-radius: 12px; font-size: 13.5px; margin-top: 12px; background: color-mix(in srgb, var(--warn) 14%, var(--card2)); border: 1px solid color-mix(in srgb, var(--warn) 40%, transparent); }
   .fields { display: grid; gap: 6px; margin: 10px 0 14px; font-size: 13.5px; }
   .fields div { display: grid; grid-template-columns: 110px 1fr; gap: 8px; padding: 6px 0; border-bottom: 1px dashed var(--grid); }
@@ -97,9 +99,9 @@
 <div class="sheet" id="sheet"></div>
 
 <script type="module">
-import { api, toast, esc, initTone, toggleTone, STATUS, when, latinDigits } from '/js/common.js';
+import { api, toast, esc, initTone, toggleTone, STATUS, REQ, when, latinDigits, dayLabel, SHEET } from '/js/common.js';
 initTone();
-let data = { sites: [], tabs: [] }, tab = 'all', me = null;
+let data = { sites: [], tabs: [], requests: [] }, tab = 'all', me = null;
 const $ = (id) => document.getElementById(id);
 
 async function load() {
@@ -110,7 +112,7 @@ async function load() {
     data = await api('/api/my/sites' + (sup ? `?supplier=${encodeURIComponent(sup)}` : ''));
     $('who').textContent = sup || me.display;
     $('planline').textContent = data.plan ? `${data.plan.filename} · ${when(data.plan.uploadedAt)}` : 'No plan uploaded yet';
-    chips(); render(); return true;
+    chips(); render(); answers(); return true;
   } catch (e) { toast(e.message, true); if (!data.plan) $('planline').textContent = 'Not loaded - press ↻'; }
 }
 function chips() {
@@ -132,6 +134,15 @@ function shown() {
     return true;
   });
 }
+const asked = (s) => data.requests.filter((r) => r.kind === s.kind && r.site_id === s.siteId);
+const reqPill = (r) => `<span class="pill" style="--c:${REQ[r.state].c}"><span class="dot"></span>${REQ[r.state].label} · ${REQ[r.state].ar}</span>`;
+// tell the supplier once when the office answered
+function answers() {
+  if (me.role === 'admin') return;
+  const seen = new Set(JSON.parse(localStorage.getItem('lte_answers') || '[]')), done = data.requests.filter((r) => r.state !== 'open'), fresh = done.filter((r) => !seen.has(`${r.id}:${r.closed_at}`));
+  localStorage.setItem('lte_answers', JSON.stringify(done.map((r) => `${r.id}:${r.closed_at}`)));
+  if (fresh.length) toast(fresh.length > 1 ? `${fresh.length} requests answered · اترد على ${fresh.length} طلبات` : `${fresh[0].site_id}: ${REQ[fresh[0].state].label} · طلبك ${REQ[fresh[0].state].ar}`, fresh[0].state === 'rejected');
+}
 const label = (s) => (data.tabs.find((t) => t.key === s.tab) || {}).label || s.tab;
 function siteName(id) { return `${esc(id.slice(0, -4))}<em>${esc(id.slice(-4))}</em>`; }
 // what to do on the site: the action columns (else the comment)
@@ -150,7 +161,8 @@ function render() {
       <div class="top"><div class="sid num">${siteName(s.siteId)}</div><span class="kind">${esc(label(s))}</span></div>
       <div class="acts">${acts.map(([h, v]) => `<div><span>${esc(h)}</span><b style="font-weight:500">${esc(v)}</b></div>`).join('')}</div>
       ${s.last ? `<div class="lastfb"><div class="l1"><span class="pill" style="--c:${st?.c}"><span class="dot"></span>${esc(st?.label || s.last.status)}</span>
-        <span class="muted">${s.last.today ? '' : 'last plan · '}${esc(when(s.last.at))}</span></div>${s.last.text ? `<p dir="auto">${esc(s.last.text)}</p>` : ''}</div>` : ''}
+        <span class="muted">${s.last.today ? esc(when(s.last.at)) : 'last report · ' + dayLabel(s.last.day)}</span></div>${s.last.text ? `<p dir="auto">${esc(s.last.text)}</p>` : ''}</div>` : ''}
+      ${asked(s)[0] ? `<div class="lastfb"><div class="l1"><b style="font-weight:600">Request · طلب</b>${reqPill(asked(s)[0])}</div><p dir="auto">${esc(asked(s)[0].text)}</p>${asked(s)[0].reply ? `<p class="muted" dir="auto">↳ ${esc(asked(s)[0].reply)}</p>` : ''}</div>` : ''}
       ${!s.last?.today ? '<div class="need">Waiting for feedback · محتاج فيدباك</div>' : ''}
     </article>`;
   }).join('');
@@ -177,6 +189,10 @@ async function openSite(key) {
       `<button class="st ${k === pick ? 'on' : ''}" data-s="${k}" style="--c:${v.c}"><span class="dot"></span><span><b>${v.label}</b><small>${v.ar}</small></span></button>`).join('')}</div>
     <textarea class="input" id="txt" dir="auto" maxlength="1000" placeholder="Write the details… اكتب التفاصيل">${esc(s.last?.today ? s.last.text : '')}</textarea>
     <button class="btn primary send" id="send">Send feedback · ابعت</button>
+    ${asked(s).length ? `<div class="sec">My requests · طلباتي</div><div class="hist">${asked(s).map((r) => `<div>${reqPill(r)} <span class="muted">${esc(when(r.created_at))}</span><p dir="auto" style="margin:5px 0 0">${esc(r.text)}</p>${r.reply ? `<p class="muted" dir="auto" style="margin:4px 0 0">↳ ${esc(r.reply)}</p>` : ''}</div>`).join('')}</div>` : ''}
+    <button class="btn ask" id="ask">＋ Request something · اطلب حاجة للسايت</button>
+    <div id="askBox" hidden><textarea class="input" id="rtxt" dir="auto" maxlength="1000" placeholder="What do you need on this site? محتاج إيه في السايت ده؟"></textarea>
+      <button class="btn primary send" id="rsend">Submit request · ابعت الطلب</button></div>
     <details><summary>All plan details · كل التفاصيل</summary>
       ${s.shifted ? '<div class="note">This row was out of order in the plan sheet. If something looks wrong, ask the project office.</div>' : ''}
       <div class="fields">${s.fields.map(([h, v]) => `<div><span>${esc(h)}</span><b style="font-weight:500">${esc(v)}</b></div>`).join('')}</div></details>
@@ -192,10 +208,17 @@ async function openSite(key) {
       toast('Sent ✓ · اتبعت'); closeSheet(); load();
     } catch (e) { toast(e.message, true); $('send').disabled = false; }
   };
+  $('ask').onclick = () => { $('askBox').hidden = false; $('ask').hidden = true; $('rtxt').focus(); $('askBox').scrollIntoView({ block: 'center', behavior: 'smooth' }); };
+  $('rsend').onclick = async () => {
+    if (!$('rtxt').value.trim()) { toast('Write what you need · اكتب الطلب', true); return; }
+    $('rsend').disabled = true;
+    try { await api('/api/my/request', { method: 'POST', body: { key: s.key, text: $('rtxt').value } }); toast('Request sent ✓ · الطلب اتبعت'); closeSheet(); load(); }
+    catch (e) { toast(e.message, true); $('rsend').disabled = false; }
+  };
   try {
     const h = await api('/api/my/history?key=' + encodeURIComponent(key));
     $('hist').innerHTML = h.history.length ? h.history.map((f) => `<div><span class="pill" style="--c:${STATUS[f.status]?.c}"><span class="dot"></span>${esc(STATUS[f.status]?.label || f.status)}</span>
-      <span class="muted"> ${esc(when(f.created_at))}</span><p dir="auto" style="margin:5px 0 0">${esc(f.text)}</p></div>`).join('') : '<div class="muted">No feedback yet</div>';
+      <span class="muted"> ${f.author === SHEET ? dayLabel(f.day) + ' · from the plan sheet' : esc(when(f.created_at))}</span><p dir="auto" style="margin:5px 0 0">${esc(f.text)}</p></div>`).join('') : '<div class="muted">No feedback yet</div>';
   } catch { $('hist').innerHTML = ''; }
 }
 function openMenu(nag) {
@@ -222,6 +245,7 @@ function openMenu(nag) {
 $('menu').onclick = () => openMenu(false);
 $('refresh').onclick = async () => { if (await load()) toast('Updated ✓'); };
 $('q').oninput = render;
+setInterval(() => { if (!document.hidden && !$('sheet').classList.contains('open')) load(); }, 120000); // answers and a new plan show by themselves
 document.addEventListener('visibilitychange', () => { if (!document.hidden) load(); });
 await load();
 if (me?.defaultPassword && me.role !== 'admin' && !sessionStorage.getItem('lte_nagged')) { sessionStorage.setItem('lte_nagged', '1'); openMenu(true); }

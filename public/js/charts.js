@@ -12,7 +12,7 @@ export function ring(share, { size = 150, stroke = 14, color = 'var(--main)', co
     <circle cx="${size / 2}" cy="${size / 2}" r="${r}" fill="none" stroke="${track}" stroke-opacity=".55" stroke-width="${stroke}"/>
     <circle cx="${size / 2}" cy="${size / 2}" r="${r}" fill="none" stroke="url(#${id})" stroke-width="${stroke}" stroke-linecap="round"
       stroke-dasharray="${c * v} ${c}" transform="rotate(-90 ${size / 2} ${size / 2})" style="filter: drop-shadow(0 0 calc(7px * var(--glow)) ${color})"/>
-    <text x="50%" y="${sub ? '47%' : '53%'}" text-anchor="middle" dominant-baseline="middle" class="num" font-size="${size * 0.22}" fill="currentColor">${esc(label)}</text>
+    <text x="50%" y="${sub ? '47%' : '53%'}" text-anchor="middle" dominant-baseline="middle" class="num" font-size="${size * Math.min(0.22, 1.1 / String(label).length)}" fill="currentColor">${esc(label)}</text>
     ${sub ? `<text x="50%" y="64%" text-anchor="middle" font-size="${size * 0.085}" fill="${subColor}" fill-opacity=".8">${esc(sub)}</text>` : ''}
   </svg>`;
 }
@@ -61,10 +61,10 @@ export function capsules(points, { w = 640, h = 190, color = 'var(--main)', colo
   const step = W / points.length, bw = Math.min(30, step * 0.56), id = 'c' + (++uid), nth = Math.ceil(44 / step), li = points.length - 1;
   const bars = points.map((p, i) => {
     const x = i * step + (step - bw) / 2, bh = Math.max((p.value / max) * (base - top), p.value ? bw : 3), y = base - bh;
-    return `<rect x="${x}" y="${top}" width="${bw}" height="${base - top}" rx="${bw / 2}" fill="var(--line)" opacity=".28"/>
+    return `<g ${p.click ? `data-day="${esc(p.click)}" style="cursor:pointer"` : ''}><rect x="${i * step}" y="0" width="${step}" height="${h}" fill="transparent"/><rect x="${x}" y="${top}" width="${bw}" height="${base - top}" rx="${bw / 2}" fill="var(--line)" opacity=".28"/>
       <rect x="${x}" y="${y}" width="${bw}" height="${bh}" rx="${bw / 2}" fill="${p.lit ? `url(#${id}l)` : `url(#${id})`}" style="filter:drop-shadow(0 0 calc(7px * var(--glow)) ${p.lit ? color2 : color})"><title>${esc(p.label)}: ${p.value}</title></rect>
       <text x="${x + bw / 2}" y="${y - 7}" text-anchor="middle" font-size="12" class="num" fill="currentColor">${p.value ? fmt(p.value) : ''}</text>
-      <text x="${Math.min(x + bw / 2, W - 18)}" y="${h - 8}" text-anchor="middle" font-size="11" fill="var(--ink2)">${(li - i) % nth === 0 ? esc(p.label) : ''}</text>`;
+      <text x="${Math.min(x + bw / 2, W - 18)}" y="${h - 8}" text-anchor="middle" font-size="11" fill="var(--ink2)">${(li - i) % nth === 0 ? esc(p.label) : ''}</text></g>`;
   }).join('');
   return `<svg viewBox="0 0 ${W} ${h}" width="${W}" height="${h}" style="display:block;max-width:100%">
     <defs><linearGradient id="${id}" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="${color}"/><stop offset="1" stop-color="${color}" stop-opacity=".25"/></linearGradient>
@@ -72,8 +72,8 @@ export function capsules(points, { w = 640, h = 190, color = 'var(--main)', colo
 }
 
 // glowing area under a smooth line, with the average (dashed) and the last value marked
-export function area(points, { w = 640, h = 190, color = 'var(--s4)' } = {}) {
-  if (points.length < 2) return '<div class="muted empty-chart">The trend shows after two days of feedback</div>';
+export function area(points, { w = 640, h = 190, color = 'var(--s4)', mean = true } = {}) {
+  if (points.length < 2) return '<div class="muted empty-chart">The line starts from the second day</div>';
   const W = w, top = 22, base = h - 26, L = 18, Rr = W - 22, nth = Math.ceil((44 * (points.length - 1)) / (Rr - L)), max = Math.max(...points.map((p) => p.value), 1);
   const xs = points.map((_, i) => L + (i * (Rr - L)) / (points.length - 1));
   const ys = points.map((p) => base - (p.value / max) * (base - top));
@@ -87,7 +87,7 @@ export function area(points, { w = 640, h = 190, color = 'var(--s4)' } = {}) {
     <defs><linearGradient id="${id}" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="${color}" stop-opacity=".45"/><stop offset="1" stop-color="${color}" stop-opacity="0"/></linearGradient></defs>
     ${grid}<path d="${d} L${xs[li]},${base} L${xs[0]},${base} Z" fill="url(#${id})"/>
     <path d="${d}" fill="none" stroke="${color}" stroke-width="3" style="filter:drop-shadow(0 0 calc(8px * var(--glow)) ${color})"/>
-    ${avg < 0.5 ? '' : `<line x1="0" x2="${W}" y1="${ay}" y2="${ay}" stroke="var(--accent)" stroke-dasharray="5 6" opacity=".7"/>
+    ${!mean || avg < 0.5 ? '' : `<line x1="0" x2="${W}" y1="${ay}" y2="${ay}" stroke="var(--accent)" stroke-dasharray="5 6" opacity=".7"/>
     <text x="4" y="${ay - 6}" font-size="11" fill="var(--accent)">avg ${fmt(avg)}</text>`}
     <circle cx="${xs[li]}" cy="${ys[li]}" r="5.5" fill="${color}" stroke="var(--card)" stroke-width="2"/>
     <text x="${xs[li]}" y="${ys[li] - 11}" text-anchor="middle" font-size="12.5" class="num" fill="currentColor">${fmt(points[li].value)}</text>${labels}</svg>`;
