@@ -1,0 +1,8 @@
+node_modules/
+.wrangler/
+android/build/
+android/*.keystore
+*.keystore
+src/static.js
+.dev.vars
+*.idsig

@@ -1,0 +1,491 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>LTE Tracker - Admin</title>
+<link rel="stylesheet" href="/css/theme.css">
+<style>
+  body { display: grid; grid-template-columns: 236px 1fr; min-height: 100vh; }
+  aside { position: sticky; top: 0; height: 100vh; overflow-y: auto; padding: 20px 14px; border-right: 1px solid var(--edge-a);
+    background: linear-gradient(180deg, color-mix(in srgb, var(--card) 85%, transparent), color-mix(in srgb, var(--card2) 90%, transparent)); }
+  .brand { display: flex; align-items: center; gap: 11px; padding: 0 6px 18px; }
+  .logo { width: 40px; height: 40px; border-radius: 12px; background: linear-gradient(135deg, var(--sig1), var(--accent)); display: grid; place-items: center; flex: none;
+    box-shadow: 0 0 calc(22px * var(--glow)) color-mix(in srgb, var(--main) 60%, transparent); }
+  .brand b { font-size: 16px; letter-spacing: .08em; display: block; } .brand span { font-size: 11.5px; color: var(--ink2); }
+  nav { display: grid; gap: 4px; }
+  nav button { display: flex; align-items: center; gap: 10px; border: 1px solid transparent; background: none; text-align: left; padding: 10px 12px; border-radius: 12px; cursor: pointer; color: var(--ink2); font-weight: 600; }
+  nav button:hover { color: var(--ink); background: color-mix(in srgb, var(--surface) 60%, transparent); }
+  nav button.on { color: var(--ink); background: linear-gradient(90deg, color-mix(in srgb, var(--main) 26%, transparent), transparent); border-color: var(--edge-a); }
+  nav button.on svg { color: var(--main-l); filter: drop-shadow(0 0 calc(6px * var(--glow)) var(--main)); }
+  nav .count { margin-left: auto; font-size: 11px; color: var(--ink2); }
+  .side-sec { margin: 22px 6px 8px; font-size: 11px; letter-spacing: .12em; text-transform: uppercase; color: var(--ink2); }
+  .filter { display: grid; gap: 8px; padding: 0 4px; } .filter label { font-size: 11.5px; color: var(--ink2); }
+  .filter select { width: 100%; background: var(--card2); border: 1px solid var(--line); border-radius: 10px; padding: 8px 10px; }
+  .side-foot { display: flex; align-items: center; gap: 10px; margin: 22px 6px 0; }
+  main { padding: 22px 26px 40px; min-width: 0; }
+  .head { display: flex; align-items: center; gap: 14px; margin-bottom: 18px; flex-wrap: wrap; }
+  .head h1 { margin: 0; font-size: 24px; letter-spacing: .05em; text-transform: uppercase; }
+  .head .line { color: var(--ink2); font-size: 12.5px; margin-top: 3px; }
+  .head .grow { flex: 1; min-width: 200px; }
+  .grid { display: grid; gap: 16px; }
+  .g-top { grid-template-columns: minmax(0, 1.55fr) repeat(2, minmax(0, 1fr)); }
+  .g-kpi { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+  .g-3 { grid-template-columns: minmax(0, 1.2fr) minmax(0, 1fr) minmax(0, .85fr); }
+  .g-2 { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .g-alerts { grid-template-columns: minmax(0, 1.3fr) minmax(0, 1fr) minmax(0, 1fr); }
+  @media (max-width: 1250px) { .g-top, .g-3, .g-alerts { grid-template-columns: 1fr 1fr; } .g-top .hero { grid-column: 1 / -1; } }
+  @media (max-width: 860px) { body { grid-template-columns: 1fr; } aside { position: static; height: auto; } .g-top, .g-kpi, .g-3, .g-2, .g-alerts { grid-template-columns: 1fr; } }
+  /* headline card: deep gradient of the signature colours, two soft lights inside */
+  .hero { color: #fff; border: 0; overflow: hidden; min-height: 230px; display: flex; gap: 18px; align-items: center;
+    background: linear-gradient(125deg, color-mix(in srgb, var(--sig2) 75%, #0c0a2e), color-mix(in srgb, var(--main) 55%, #140028) 55%, color-mix(in srgb, var(--accent) 70%, #96147a));
+    box-shadow: 0 16px 34px color-mix(in srgb, var(--sig2) 45%, transparent); }
+  .hero::before { background: #fff; box-shadow: 0 0 14px #fff; }
+  .hero::after { border-color: rgba(255,255,255,.5); }
+  .hero .bloom1, .hero .bloom2 { position: absolute; border-radius: 50%; filter: blur(40px); pointer-events: none; }
+  .hero .bloom1 { width: 300px; height: 150px; right: 30px; top: -30px; background: rgba(255,255,255,.18); }
+  .hero .bloom2 { width: 300px; height: 110px; left: -20px; bottom: -40px; background: rgba(34,211,238,.25); }
+  .hero .txt { flex: 1; position: relative; min-width: 0; }
+  .eyebrow { font-size: 11.5px; letter-spacing: .16em; text-transform: uppercase; opacity: .8; }
+  .hero h2 { margin: 8px 0 6px; font-size: 22px; line-height: 1.25; }
+  .hero .sub { opacity: .78; font-size: 13px; }
+  .hero .big { font-size: 52px; line-height: 1; margin-top: 14px; }
+  .hero .chg { display: inline-block; margin-top: 10px; background: rgba(255,255,255,.94); color: #0b1a33; border-radius: 999px; padding: 4px 12px; font-size: 12.5px; font-weight: 700; }
+  .hero .ring { position: relative; color: #fff; flex: none; }
+  .tile { display: flex; flex-direction: column; gap: 6px; }
+  .tile .cap { display: flex; align-items: center; gap: 9px; font-size: 12px; letter-spacing: .08em; text-transform: uppercase; color: var(--ink2); }
+  .tile .ic { width: 32px; height: 32px; border-radius: 10px; display: grid; place-items: center; background: color-mix(in srgb, var(--c) 18%, transparent); color: var(--c);
+    box-shadow: 0 0 calc(14px * var(--glow)) color-mix(in srgb, var(--c) 40%, transparent); }
+  .tile .fig { font-size: 34px; line-height: 1.05; }
+  .tile .row { display: flex; align-items: flex-end; justify-content: space-between; gap: 8px; }
+  .tile .note { font-size: 12px; color: var(--ink2); }
+  .tile::before { background: var(--c); box-shadow: 0 0 calc(12px * var(--glow)) var(--c); }
+  .split { display: grid; gap: 9px; margin-top: 4px; }
+  .split div { display: flex; justify-content: space-between; align-items: baseline; font-size: 13.5px; }
+  .split b { font-size: 18px; }
+  .meter { height: 10px; border-radius: 9px; background: color-mix(in srgb, var(--line) 45%, transparent); overflow: hidden; display: flex; margin-top: 8px; }
+  .meter i { display: block; height: 100%; }
+  .alert-list { display: grid; gap: 8px; max-height: 330px; overflow-y: auto; }
+  .al { display: grid; grid-template-columns: auto 1fr; gap: 4px 10px; padding: 9px 11px; border-radius: 12px; background: var(--card2); border: 1px solid var(--grid); cursor: pointer; font-size: 13px; }
+  .al .sid { font-weight: 700; letter-spacing: .02em; } .al .t { grid-column: 1 / -1; color: var(--ink2); font-size: 12.5px; }
+  .heat { width: 100%; border-collapse: separate; border-spacing: 4px; font-size: 12.5px; }
+  .heat th { color: var(--ink2); font-weight: 600; text-align: center; padding: 4px; font-size: 11.5px; }
+  .heat th:first-child, .heat td:first-child { text-align: left; }
+  .heat td { text-align: center; border-radius: 8px; padding: 7px 4px; }
+  /* sites table */
+  .toolbar { display: flex; gap: 10px; flex-wrap: wrap; margin-bottom: 14px; align-items: center; }
+  .toolbar .input { width: 230px; }
+  .chip { border: 1px solid var(--edge-a); background: var(--card2); border-radius: 999px; padding: 6px 12px; font-size: 12.5px; font-weight: 600; cursor: pointer; }
+  .chip.on { background: linear-gradient(120deg, var(--sig1), var(--sig2)); color: #fff; border-color: transparent; }
+  table.list { width: 100%; border-collapse: collapse; font-size: 13px; }
+  table.list th { text-align: left; color: var(--ink2); font-weight: 600; font-size: 11.5px; letter-spacing: .06em; text-transform: uppercase; padding: 10px 10px; border-bottom: 1px solid var(--line); white-space: nowrap; position: sticky; top: 0; background: var(--card); }
+  table.list td { padding: 10px; border-bottom: 1px solid var(--grid); vertical-align: top; }
+  table.list tr:hover td { background: color-mix(in srgb, var(--surface) 45%, transparent); cursor: pointer; }
+  .flag { color: var(--warn); font-size: 11.5px; font-weight: 600; }
+  .sid em { font-style: normal; color: var(--main-l); } [data-tone="day"] .sid em { color: var(--main); }
+  /* drawer */
+  .shade { position: fixed; inset: 0; background: rgba(0,0,0,.5); z-index: 40; display: none; } .shade.open { display: block; }
+  .drawer { position: fixed; top: 0; right: 0; bottom: 0; width: min(520px, 100vw); z-index: 41; background: var(--card); border-left: 1.25px solid var(--edge-a);
+    transform: translateX(105%); transition: transform .25s; overflow-y: auto; padding: 22px; box-shadow: var(--shadow); }
+  .drawer.open { transform: none; }
+  .fields { display: grid; gap: 0; margin: 12px 0; font-size: 13px; }
+  .fields div { display: grid; grid-template-columns: 140px 1fr; gap: 10px; padding: 7px 0; border-bottom: 1px dashed var(--grid); }
+  .fields span { color: var(--ink2); }
+  .st-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 7px; }
+  .st { border: 1.25px solid var(--line); border-radius: 12px; padding: 9px 10px; background: var(--card2); cursor: pointer; text-align: left; display: flex; gap: 8px; align-items: center; font-size: 13px; }
+  .st .dot { width: 10px; height: 10px; border-radius: 50%; background: var(--c); flex: none; }
+  .st.on { border-color: var(--c); background: color-mix(in srgb, var(--c) 16%, var(--card2)); }
+  .hist { display: grid; gap: 7px; font-size: 12.5px; } .hist div { padding: 8px 10px; border-radius: 10px; background: var(--card2); }
+  .sec { margin: 16px 0 8px; font-size: 11.5px; color: var(--ink2); letter-spacing: .1em; text-transform: uppercase; }
+  /* upload */
+  .drop { border: 2px dashed var(--edge-a); border-radius: 18px; padding: 44px 20px; text-align: center; cursor: pointer; background: color-mix(in srgb, var(--card2) 70%, transparent); }
+  .drop.over { border-color: var(--main); background: color-mix(in srgb, var(--main) 10%, var(--card2)); }
+  .sup-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); gap: 16px; }
+  .cols-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(200px, 1fr)); gap: 6px 14px; font-size: 13px; }
+  .cols-grid label { display: flex; gap: 8px; align-items: center; padding: 5px 0; cursor: pointer; }
+  [hidden] { display: none !important; }
+</style>
+</head>
+<body>
+<aside>
+  <div class="brand"><div class="logo"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="2" stroke-linecap="round"><path d="M12 20V10"/><path d="M8.5 6.5a5 5 0 0 1 7 0"/><path d="M5.5 3.5a9 9 0 0 1 13 0"/><circle cx="12" cy="9" r="1.4" fill="#fff"/><path d="M9 20h6"/></svg></div>
+    <div><b>LTE TRACKER</b><span>Admin panel</span></div></div>
+  <nav id="nav"></nav>
+  <div class="side-sec">Filters</div>
+  <div class="filter">
+    <label>Supplier</label><select id="fSup"></select>
+    <label>Region</label><select id="fReg"></select>
+    <label>Owner</label><select id="fOwn"></select>
+    <button class="btn ghost" id="fClear" style="margin-top:4px">Clear filters</button>
+  </div>
+  <div class="side-foot"><button class="tone-switch" id="tone" title="Night / day"></button><span class="muted" style="flex:1;font-size:12.5px">Night / day</span>
+    <button class="btn ghost" id="logout" title="Log out">⏻</button></div>
+</aside>
+<main>
+  <div class="head">
+    <div class="grow"><h1 id="title">Dashboard</h1><div class="line" id="dataline">Loading…</div></div>
+    <button class="btn" id="reload">↻ Refresh</button>
+    <button class="btn" id="goUpload">⇪ Upload plan</button>
+    <button class="btn primary" id="export">⇩ Export sheet</button>
+  </div>
+  <section id="view"></section>
+</main>
+<div class="shade" id="shade"></div>
+<div class="drawer" id="drawer"></div>
+<input type="file" id="file" accept=".xlsx,.xlsm,.xls" hidden>
+
+<script src="/vendor/xlsx.full.min.js"></script>
+<script src="/vendor/jszip.min.js"></script>
+<script type="module">
+import { api, toast, esc, initTone, toggleTone, STATUS, NO_FB, ISSUE, when, progressText } from '/js/common.js';
+import { ring, donut, rankBars, capsules, area, radar, spark, CHART_CSS } from '/js/charts.js';
+import { parseWorkbook } from '/js/parser.js';
+import { writeProgress } from '/js/export.js';
+initTone();
+document.head.insertAdjacentHTML('beforeend', `<style>${CHART_CSS}</style>`);
+const $ = (id) => document.getElementById(id);
+let ov = null, view = 'dash', F = { sup: '', reg: '', own: '' }, siteFilter = { q: '', st: 'all' }, pending = null;
+const ICON = {
+  dash: '<path d="M3 13h8V3H3zM13 21h8V11h-8zM3 21h8v-6H3zM13 3v6h8V3z"/>',
+  cband: '<path d="M12 20V10"/><path d="M8.5 6.5a5 5 0 0 1 7 0"/><path d="M5.5 3.5a9 9 0 0 1 13 0"/>',
+  refarm: '<rect x="4" y="4" width="16" height="16" rx="3"/><path d="M9 9h6v6H9z"/><path d="M9 2v2M15 2v2M9 20v2M15 20v2M2 9h2M2 15h2M20 9h2M20 15h2"/>',
+  sites: '<path d="M8 6h13M8 12h13M8 18h13M3 6h.01M3 12h.01M3 18h.01"/>',
+  sup: '<path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M22 21v-2a4 4 0 0 0-3-3.9M16 3.1a4 4 0 0 1 0 7.8"/>',
+  upload: '<path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><path d="m17 8-5-5-5 5"/><path d="M12 3v12"/>',
+  set: '<circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/>',
+  ok: '<path d="M20 6 9 17l-5-5"/>', warn: '<path d="M12 9v4M12 17h.01"/><path d="M10.3 3.9 1.8 18a2 2 0 0 0 1.7 3h17a2 2 0 0 0 1.7-3L13.7 3.9a2 2 0 0 0-3.4 0z"/>',
+  team: '<path d="M2 20h20M5 20V9l7-5 7 5v11"/><path d="M9 20v-6h6v6"/>', msg: '<path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/>',
+};
+const svg = (k, s = 18) => `<svg width="${s}" height="${s}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">${ICON[k]}</svg>`;
+const VIEWS = [['dash', 'Dashboard', 'dash'], ['cband', 'C-Band', 'cband'], ['refarm', 'Refarming', 'refarm'], ['sites', 'All sites', 'sites'], ['sup', 'Suppliers', 'sup'], ['upload', 'Upload plan', 'upload'], ['set', 'Settings', 'set']];
+const SERIES = ['var(--main)', 'var(--accent)', 'var(--s3)', 'var(--s4)', 'var(--s5)', 'var(--s7)', 'var(--s8)', 'var(--s6)'];
+
+// ---------- data helpers ----------
+const pick = (s, re) => { for (const [h, v] of Object.entries(s.data)) if (re.test(h)) return v; return ''; };
+const region = (s) => pick(s, /^region$/i);
+const owner = (s) => pick(s, /^owner$/i);
+const supName = (u) => (ov.users.find((x) => x.username === u) || {}).display || u || '(no supplier)';
+const today = (s) => (s.last && s.last.plan_id === ov.plan.id ? s.last : null);
+const stOf = (s) => (today(s) ? today(s).status : 'none');
+const stInfo = (k) => (k === 'none' ? NO_FB : STATUS[k]);
+const tabLabel = (s) => (ov.plan.tabs.find((t) => t.key === s.tab_key) || {}).label || s.tab_key;
+function filtered(kind) {
+  return ov.sites.filter((s) => (!kind || s.kind === kind) && (!F.sup || s.supplier === F.sup) && (!F.reg || region(s) === F.reg) && (!F.own || owner(s) === F.own));
+}
+const sidHtml = (id) => `<span class="sid num">${esc(id.slice(0, -4))}<em>${esc(id.slice(-4))}</em></span>`;
+const pillSt = (k) => { const i = stInfo(k); return `<span class="pill" style="--c:${i.c}"><span class="dot"></span>${esc(i.label)}</span>`; };
+
+async function load() {
+  try {
+    ov = await api('/api/admin/overview');
+    if (!ov.plan) { $('dataline').textContent = 'No plan uploaded yet - upload today\'s plan to start'; if (!['upload', 'set'].includes(view)) view = 'upload'; }
+    else $('dataline').textContent = `Plan: ${ov.plan.filename} · uploaded ${when(ov.plan.uploadedAt)} by ${ov.plan.uploadedBy} · ${ov.sites.length} sites`;
+    fillFilters(); render();
+  } catch (e) { toast(e.message, true); }
+}
+function fillFilters() {
+  if (!ov.plan) { ['fSup', 'fReg', 'fOwn'].forEach((i) => $(i).innerHTML = '<option value="">All</option>'); return; }
+  const opt = (vals, cur, lab = (v) => v) => '<option value="">All</option>' + [...new Set(vals)].filter(Boolean).sort().map((v) => `<option value="${esc(v)}" ${v === cur ? 'selected' : ''}>${esc(lab(v))}</option>`).join('');
+  $('fSup').innerHTML = opt(ov.sites.map((s) => s.supplier), F.sup, supName);
+  $('fReg').innerHTML = opt(ov.sites.map(region), F.reg);
+  $('fOwn').innerHTML = opt(ov.sites.map(owner), F.own);
+}
+['fSup', 'fReg', 'fOwn'].forEach((id, i) => $(id).onchange = () => { F[['sup', 'reg', 'own'][i]] = $(id).value; render(); });
+$('fClear').onclick = () => { F = { sup: '', reg: '', own: '' }; fillFilters(); render(); };
+
+function navRender() {
+  $('nav').innerHTML = VIEWS.map(([k, l, ic]) => {
+    let n = '';
+    if (ov?.plan && (k === 'cband' || k === 'refarm')) n = ov.sites.filter((s) => s.kind === k).length;
+    if (ov?.plan && k === 'sites') n = ov.sites.length;
+    if ((k === 'cband' || k === 'refarm') && ov?.plan && !n) return '';
+    return `<button class="${k === view ? 'on' : ''}" data-v="${k}">${svg(ic)}<span>${l}</span><span class="count num">${n}</span></button>`;
+  }).join('');
+  $('nav').querySelectorAll('button').forEach((b) => b.onclick = () => { view = b.dataset.v; render(); });
+}
+function render() {
+  navRender();
+  $('title').textContent = VIEWS.find((v) => v[0] === view)[1];
+  if (!ov) return;
+  if (!ov.plan && !['upload', 'set'].includes(view)) view = 'upload';
+  ({ dash: () => dash(''), cband: () => dash('cband'), refarm: () => dash('refarm'), sites: sitesView, sup: supView, upload: uploadView, set: setView })[view]();
+}
+
+// ---------- dashboard ----------
+function series(statusSet, days = 12) {
+  const out = [];
+  for (let i = days - 1; i >= 0; i--) {
+    const d = new Date(Date.now() - i * 864e5).toLocaleDateString('en-CA', { timeZone: 'Africa/Cairo' });
+    const v = ov.daily.filter((r) => r.d === d && (!statusSet || statusSet.has(r.status))).reduce((a, r) => a + r.n, 0);
+    out.push({ d, label: new Date(d + 'T12:00:00').toLocaleDateString('en-GB', { day: '2-digit', month: 'short' }), value: v, lit: i === 0 });
+  }
+  return out;
+}
+function dash(kind) {
+  const S = filtered(kind);
+  if (!S.length) { $('view').innerHTML = `<div class="card"><div class="muted">No sites match these filters.</div></div>`; return; }
+  const total = S.length, rep = S.filter(today).length, cnt = {};
+  for (const s of S) cnt[stOf(s)] = (cnt[stOf(s)] || 0) + 1;
+  const issues = S.filter((s) => ISSUE.has(stOf(s))).length, done = cnt.done || 0, active = (cnt.working || 0) + (cnt.team_on_site || 0);
+  const share = rep / total, yday = series(null, 2)[0].value, tdy = series(null, 2)[1].value;
+  const diff = tdy - yday;
+  const kinds = [...new Set(S.map((s) => s.tab_key))];
+  const dayStr = new Date().toLocaleDateString('en-GB', { timeZone: 'Africa/Cairo', weekday: 'long', day: '2-digit', month: 'short' });
+  // per supplier
+  const bySup = {};
+  for (const s of S) { const b = (bySup[s.supplier] ||= { n: 0, rep: 0, done: 0, iss: 0 }); b.n++; if (today(s)) b.rep++; if (stOf(s) === 'done') b.done++; if (ISSUE.has(stOf(s))) b.iss++; }
+  const supRank = Object.entries(bySup).sort((a, b) => b[1].rep / b[1].n - a[1].rep / a[1].n || b[1].n - a[1].n)
+    .map(([u, b], i) => ({ label: supName(u), value: b.rep, max: b.n, note: `${b.rep} of ${b.n} reported · ${b.done} done${b.iss ? ` · ${b.iss} issues` : ''}`, color: SERIES[i % SERIES.length], click: u }));
+  // radar: coverage by the first useful grouping (region, type, cluster, site type)
+  let radarDim = '', axes = [];
+  for (const re of [/^region$/i, /^type$/i, /^cluster/i, /^site type$/i, /^structure$/i]) {
+    const groups = {};
+    for (const s of S) { const v = pick(s, re); if (!v || v === '-') continue; const g = (groups[v] ||= { n: 0, r: 0 }); g.n++; if (today(s)) g.r++; }
+    const keys = Object.keys(groups);
+    if (keys.length >= 3 && keys.length <= 9) { radarDim = (Object.keys(S[0].data).find((h) => re.test(h)) || ''); axes = keys.map((k) => ({ label: k, value: groups[k].r / groups[k].n })); break; }
+  }
+  const order = ['working', 'team_on_site', 'done', 'access', 'material', 'hold', 'not_started', 'none'];
+  const dn = order.filter((k) => cnt[k]).map((k) => ({ label: stInfo(k).label, value: cnt[k], color: stInfo(k).c }));
+  const daily = series(null, 12), cum = (() => { let a = 0; return series(new Set(['done']), 12).map((p) => ({ ...p, value: (a += p.value) })); })();
+  const alerts = S.filter((s) => ISSUE.has(stOf(s))).sort((a, b) => (today(b).created_at > today(a).created_at ? 1 : -1));
+  const waiting = Object.entries(bySup).filter(([, b]) => b.rep < b.n).sort((a, b) => (b[1].n - b[1].rep) - (a[1].n - a[1].rep));
+  const flagged = S.filter((s) => s.flags.length);
+  const heatCols = order.filter((k) => cnt[k]);
+  const heatMax = Math.max(1, ...Object.keys(bySup).flatMap((u) => heatCols.map((k) => S.filter((s) => s.supplier === u && stOf(s) === k).length)));
+  const tile = (c, ic, cap, fig, note, sp) => `<div class="card tile" style="--c:${c}"><div class="cap"><span class="ic">${svg(ic, 17)}</span>${cap}</div>
+    <div class="row"><div><div class="fig num">${fig}</div><div class="note">${note}</div></div>${sp}</div></div>`;
+  $('view').innerHTML = `
+  <div class="grid g-top">
+    <div class="card hero"><span class="bloom1"></span><span class="bloom2"></span>
+      <div class="txt"><div class="eyebrow">Today's feedback · ${esc(dayStr)}</div>
+        <h2>${rep} of ${total} sites reported${kind ? ` in ${esc(kind === 'cband' ? 'C-Band' : 'Refarming')}` : ''}</h2>
+        <div class="sub">${issues ? `${issues} site${issues > 1 ? 's' : ''} with an issue need attention · ` : 'No open issues · '}${done} done · ${total - rep} still waiting</div>
+        <div class="big num">${Math.round(share * 100)}%</div>
+        <span class="chg">${diff === 0 ? 'Same number of reports as yesterday' : `${diff > 0 ? '▲' : '▼'} ${Math.abs(diff)} report${Math.abs(diff) > 1 ? 's' : ''} vs yesterday`}</span></div>
+      ${ring(share, { size: 170, stroke: 15, color: '#ffffff', color2: '#7FF3FF', track: '#ffffff', label: `${rep}/${total}`, sub: 'REPORTED', subColor: '#ffffff' })}
+    </div>
+    <div class="card"><div class="card-head"><span class="card-title">Sites in plan</span><span class="card-sub">${esc(ov.plan.filename)}</span></div>
+      <div class="fig num" style="font-size:40px">${total}</div>
+      <div class="split">${kinds.map((k, i) => { const n = S.filter((s) => s.tab_key === k).length, r = S.filter((s) => s.tab_key === k && today(s)).length;
+        return `<div><span style="color:${SERIES[i]}">● ${esc((ov.plan.tabs.find((t) => t.key === k) || {}).label || k)}</span><span><b class="num">${n}</b> <span class="muted">· ${r} reported</span></span></div>`; }).join('')}</div>
+      <div class="meter">${dn.map((d) => `<i style="width:${(d.value / total) * 100}%;background:${d.color}" title="${esc(d.label)} ${d.value}"></i>`).join('')}</div>
+    </div>
+    <div class="card"><div class="card-head"><span class="card-title">Done</span><span class="card-sub">completed sites</span></div>
+      <div style="display:flex;align-items:center;gap:14px">${ring(done / total, { size: 130, stroke: 12, color: 'var(--good)', color2: 'var(--s4)', label: Math.round((done / total) * 100) + '%' })}
+      <div><div class="num" style="font-size:30px">${done}</div><div class="muted" style="font-size:12.5px">of ${total} sites<br>${Object.keys(bySup).length} suppliers</div></div></div>
+    </div>
+  </div>
+  <div class="grid g-kpi" style="margin-top:16px">
+    ${tile('var(--main)', 'msg', 'Reported today', rep, `${total - rep} waiting`, spark(daily.map((p) => p.value), 'var(--main)'))}
+    ${tile('var(--s4)', 'team', 'On site / working', active, `${cnt.team_on_site || 0} on site · ${cnt.working || 0} working`, spark(series(new Set(['working', 'team_on_site'])).map((p) => p.value), 'var(--s4)'))}
+    ${tile('var(--good)', 'ok', 'Done today', done, `${Math.round((done / total) * 100)}% of the plan`, spark(series(new Set(['done'])).map((p) => p.value), 'var(--good)'))}
+    ${tile('var(--bad)', 'warn', 'Issues', issues, `${cnt.access || 0} access · ${cnt.material || 0} material · ${cnt.hold || 0} hold`, spark(series(ISSUE).map((p) => p.value), 'var(--bad)'))}
+  </div>
+  <div class="grid g-3" style="margin-top:16px">
+    <div class="card"><div class="card-head"><span class="card-title">Status split</span><span class="card-sub">today's feedback</span></div>${donut(dn, { center: String(total), centerSub: 'SITES' })}</div>
+    <div class="card"><div class="card-head"><span class="card-title">Supplier rank</span><span class="card-sub">share of sites reported</span></div>${rankBars(supRank.slice(0, 7))}</div>
+    <div class="card"><div class="card-head"><span class="card-title">Coverage</span><span class="card-sub">${radarDim ? 'reported by ' + esc(radarDim) : ''}</span></div>${radar(axes)}</div>
+  </div>
+  <div class="grid g-2" style="margin-top:16px">
+    <div class="card"><div class="card-head"><span class="card-title">Reports per day</span><span class="card-sub">sites with feedback · last 12 days</span></div>${capsules(daily)}</div>
+    <div class="card"><div class="card-head"><span class="card-title">Done - running total</span><span class="card-sub">last 12 days</span></div>${area(cum)}</div>
+  </div>
+  <div class="grid g-alerts" style="margin-top:16px">
+    <div class="card"><div class="card-head"><span class="card-title" style="color:var(--bad)">Alerts</span><span class="card-sub">${alerts.length} open issue${alerts.length === 1 ? '' : 's'}</span></div>
+      <div class="alert-list">${alerts.map((s) => `<div class="al" data-k="${esc(s.site_key)}">${sidHtml(s.site_id)}<span style="justify-self:end">${pillSt(stOf(s))}</span>
+        <div class="t">${esc(supName(s.supplier))} · ${esc(when(today(s).created_at))} · ${esc(today(s).text || '-')}</div></div>`).join('') || '<div class="muted">No issues reported today ✓</div>'}</div></div>
+    <div class="card"><div class="card-head"><span class="card-title" style="color:var(--warn)">Waiting for feedback</span><span class="card-sub">by supplier</span></div>
+      ${rankBars(waiting.map(([u, b], i) => ({ label: supName(u), value: b.n - b.rep, max: b.n, note: `${b.n - b.rep} of ${b.n} sites not reported`, color: 'var(--warn)', click: u })), { unit: 'n' })}</div>
+    <div class="card"><div class="card-head"><span class="card-title">Rows to check</span><span class="card-sub">read from a shifted or broken row</span></div>
+      <div class="alert-list">${flagged.map((s) => `<div class="al" data-k="${esc(s.site_key)}">${sidHtml(s.site_id)}<span class="flag" style="justify-self:end">Row ${s.excel_row} · ${esc(tabLabel(s))}</span>
+        <div class="t">${esc(flagText(s.flags))}</div></div>`).join('') || '<div class="muted">All rows read cleanly ✓</div>'}</div></div>
+  </div>
+  <div class="card" style="margin-top:16px"><div class="card-head"><span class="card-title">Heat map</span><span class="card-sub">sites by supplier and status · stronger colour = more sites</span></div>
+    <div class="scroll-x"><table class="heat"><tr><th>Supplier</th>${heatCols.map((k) => `<th>${esc(stInfo(k).label)}</th>`).join('')}<th>Total</th></tr>
+    ${Object.keys(bySup).sort((a, b) => bySup[b].n - bySup[a].n).map((u) => `<tr><td><b>${esc(supName(u))}</b></td>${heatCols.map((k) => {
+      const n = S.filter((s) => s.supplier === u && stOf(s) === k).length, c = stInfo(k).c;
+      return `<td class="num" style="background:color-mix(in srgb, ${c} ${n ? 18 + (n / heatMax) * 62 : 4}%, transparent);${n / heatMax > .6 ? 'color:var(--hot-ink)' : ''}">${n || ''}</td>`; }).join('')}<td class="num"><b>${bySup[u].n}</b></td></tr>`).join('')}</table></div></div>`;
+  $('view').querySelectorAll('.al[data-k]').forEach((el) => el.onclick = () => openSite(el.dataset.k));
+  $('view').querySelectorAll('[data-click]').forEach((el) => el.onclick = () => { F.sup = el.dataset.click; fillFilters(); render(); });
+}
+function flagText(flags) {
+  const m = { site_moved: 'site code found outside the site column', supplier_moved: 'supplier found outside the SBC column', columns_shifted: 'the row looks shifted - check its columns in the sheet', no_supplier: 'no supplier found - this site goes to nobody' };
+  return flags.map((f) => m[f] || f).join(' · ');
+}
+
+// ---------- sites ----------
+function sitesView() {
+  const S = filtered('');
+  const q = siteFilter.q.trim().toUpperCase();
+  const list = S.filter((s) => (!q || s.site_id.includes(q) || s.last4.includes(q) || supName(s.supplier).toUpperCase().includes(q))
+    && (siteFilter.st === 'all' || (siteFilter.st === 'flag' ? s.flags.length : stOf(s) === siteFilter.st)));
+  const chips = [['all', 'All'], ['none', 'No feedback'], ...Object.entries(STATUS).map(([k, v]) => [k, v.label]), ['flag', 'Rows to check']];
+  const action = (s) => pick(s, /^(ran action|action)$/i) || pick(s, /action/i);
+  $('view').innerHTML = `<div class="toolbar"><input class="input" id="sq" placeholder="Search site, last 4 or supplier" value="${esc(siteFilter.q)}">
+    ${chips.map(([k, l]) => `<button class="chip ${siteFilter.st === k ? 'on' : ''}" data-st="${k}">${esc(l)}</button>`).join('')}</div>
+    <div class="card" style="padding:0;overflow:hidden"><div class="scroll-x" style="max-height:70vh;overflow-y:auto"><table class="list">
+    <tr><th>Site</th><th>Tab</th><th>Supplier</th><th>Region</th><th>Action</th><th>Status</th><th>Feedback</th><th>When</th></tr>
+    ${list.map((s) => { const f = s.last;
+      return `<tr data-k="${esc(s.site_key)}"><td>${sidHtml(s.site_id)}${s.flags.length ? '<div class="flag">⚠ check row</div>' : ''}</td><td>${esc(tabLabel(s))}</td><td>${esc(supName(s.supplier))}</td>
+      <td>${esc(region(s))}</td><td style="max-width:260px">${esc(action(s))}</td><td>${pillSt(stOf(s))}</td>
+      <td style="max-width:280px">${f ? esc(f.text) + (today(s) ? '' : ' <span class="muted">(earlier plan)</span>') : '<span class="muted">-</span>'}</td><td class="muted" style="white-space:nowrap">${f ? esc(when(f.created_at)) : ''}</td></tr>`; }).join('')}
+    </table></div></div><div class="muted" style="margin-top:10px;font-size:12.5px">${list.length} of ${S.length} sites</div>`;
+  $('sq').oninput = (e) => { siteFilter.q = e.target.value; const p = e.target.selectionStart; sitesView(); $('sq').focus(); $('sq').setSelectionRange(p, p); };
+  $('view').querySelectorAll('[data-st]').forEach((b) => b.onclick = () => { siteFilter.st = b.dataset.st; sitesView(); });
+  $('view').querySelectorAll('tr[data-k]').forEach((r) => r.onclick = () => openSite(r.dataset.k));
+}
+
+// ---------- one site: every field, history, and feedback on the supplier's behalf (phone calls) ----------
+async function openSite(key) {
+  const s = ov.sites.find((x) => x.site_key === key); if (!s) return;
+  let st = today(s)?.status || null;
+  $('drawer').innerHTML = `<div style="display:flex;align-items:center;gap:10px"><h2 style="margin:0;flex:1;font-size:22px">${sidHtml(s.site_id)}</h2><button class="btn ghost" id="dx">✕</button></div>
+    <div style="margin-top:6px;display:flex;gap:8px;flex-wrap:wrap">${pillSt(stOf(s))}<span class="pill" style="--c:var(--ink2)">${esc(tabLabel(s))}</span><span class="pill" style="--c:var(--s3)">${esc(supName(s.supplier))}</span><span class="pill" style="--c:var(--ink2)">Row ${s.excel_row}</span></div>
+    ${s.flags.length ? `<div class="flag" style="margin-top:10px">⚠ ${esc(flagText(s.flags))}</div>` : ''}
+    <div class="sec">Plan</div><div class="fields">${Object.entries(s.data).filter(([, v]) => v).map(([h, v]) => `<div><span>${esc(h)}</span><b style="font-weight:500">${esc(v)}</b></div>`).join('')}
+      ${s.progress ? `<div><span>Progress (in sheet)</span><b style="font-weight:500">${esc(s.progress)}</b></div>` : ''}</div>
+    <div class="sec">Add feedback (from a call)</div>
+    <div class="st-grid">${Object.entries(STATUS).map(([k, v]) => `<button class="st ${k === st ? 'on' : ''}" data-s="${k}" style="--c:${v.c}"><span class="dot"></span>${v.label}</button>`).join('')}</div>
+    <textarea class="input" id="ftxt" style="margin-top:10px;min-height:80px" placeholder="What happened on site">${esc(today(s)?.text || '')}</textarea>
+    <button class="btn primary" id="fsend" style="margin-top:10px;width:100%">Save feedback</button>
+    <div class="sec">History</div><div class="hist" id="fh"><div class="muted">Loading…</div></div>`;
+  $('drawer').classList.add('open'); $('shade').classList.add('open');
+  $('dx').onclick = closeDrawer;
+  $('drawer').querySelectorAll('.st').forEach((b) => b.onclick = () => { st = b.dataset.s; $('drawer').querySelectorAll('.st').forEach((x) => x.classList.toggle('on', x === b)); });
+  $('fsend').onclick = async () => {
+    if (!st) return toast('Pick a status', true);
+    try { await api('/api/my/feedback', { method: 'POST', body: { key, status: st, text: $('ftxt').value } }); toast('Saved ✓'); closeDrawer(); load(); }
+    catch (e) { toast(e.message, true); }
+  };
+  try {
+    const h = await api('/api/my/history?key=' + encodeURIComponent(key));
+    $('fh').innerHTML = h.history.map((f) => `<div>${pillSt(f.status)} <span class="muted">${esc(when(f.created_at))} · ${esc(f.author)}</span><div style="margin-top:5px">${esc(f.text)}</div></div>`).join('') || '<div class="muted">No feedback yet</div>';
+  } catch { $('fh').innerHTML = ''; }
+}
+function closeDrawer() { $('drawer').classList.remove('open'); $('shade').classList.remove('open'); }
+$('shade').onclick = closeDrawer;
+
+// ---------- suppliers ----------
+function supView() {
+  const sups = ov.users.filter((u) => u.role === 'supplier');
+  const inPlan = new Set(ov.plan ? ov.sites.map((s) => s.supplier) : []);
+  sups.sort((a, b) => (inPlan.has(b.username) - inPlan.has(a.username)) || a.display.localeCompare(b.display));
+  $('view').innerHTML = `<div class="muted" style="margin-bottom:12px;font-size:13px">A supplier logs in with its name exactly as in the SBC column (any capital letters) and password <b>1234</b> until it changes it.
+    New names in a plan get an account on upload.</div><div class="sup-grid">${sups.map((u, i) => {
+    const S = ov.plan ? ov.sites.filter((s) => s.supplier === u.username) : [];
+    const rep = S.filter(today).length, iss = S.filter((s) => ISSUE.has(stOf(s))).length, done = S.filter((s) => stOf(s) === 'done').length;
+    return `<div class="card" style="--c:${SERIES[i % SERIES.length]}"><div class="card-head"><span class="card-title" style="color:var(--c)">${esc(u.display)}</span>
+      <span class="card-sub">${u.active ? (u.last_login ? 'last login ' + esc(when(u.last_login)) : 'never logged in') : '<b style="color:var(--bad)">disabled</b>'}</span></div>
+      ${S.length ? `<div style="display:flex;align-items:center;gap:14px">${ring(rep / S.length, { size: 96, stroke: 10, color: 'var(--c)', label: `${rep}/${S.length}` })}
+        <div style="font-size:13px;line-height:1.7">${S.length} sites today<br><span style="color:var(--good)">${done} done</span> · <span style="color:var(--bad)">${iss} issues</span></div></div>` : '<div class="muted">Not in today\'s plan</div>'}
+      <div style="display:flex;gap:8px;margin-top:14px;flex-wrap:wrap">
+        ${S.length ? `<a class="btn" href="/app.html?supplier=${encodeURIComponent(u.username)}" target="_blank">Open its app</a>` : ''}
+        <button class="btn ghost" data-act="reset" data-u="${esc(u.username)}">Reset password</button>
+        <button class="btn ghost ${u.active ? 'danger' : ''}" data-act="${u.active ? 'disable' : 'enable'}" data-u="${esc(u.username)}">${u.active ? 'Disable' : 'Enable'}</button></div></div>`; }).join('')}</div>
+    <div class="card" style="margin-top:16px;max-width:520px"><div class="card-head"><span class="card-title">Add a supplier by hand</span></div>
+      <div style="display:flex;gap:10px"><input class="input" id="nsup" placeholder="Name as in the SBC column"><button class="btn primary" id="addsup">Add</button></div></div>`;
+  $('view').querySelectorAll('[data-act]').forEach((b) => b.onclick = async () => {
+    const what = { reset: 'Reset the password to 1234 for', disable: 'Disable the login of', enable: 'Enable the login of' }[b.dataset.act];
+    if (!confirm(`${what} ${supName(b.dataset.u)}?`)) return;
+    try { await api('/api/admin/user', { method: 'POST', body: { username: b.dataset.u, action: b.dataset.act } }); toast('Done ✓'); load(); } catch (e) { toast(e.message, true); }
+  });
+  $('addsup').onclick = async () => { try { await api('/api/admin/user', { method: 'POST', body: { username: $('nsup').value, action: 'add' } }); toast('Added ✓'); load(); } catch (e) { toast(e.message, true); } };
+}
+
+// ---------- upload ----------
+function uploadView() {
+  $('view').innerHTML = `<div class="drop" id="drop">${svg('upload', 34)}<h3 style="margin:12px 0 6px">Drop today's plan here</h3>
+    <div class="muted">or click to choose the .xlsx file · the tabs and columns are read by their names, in any order</div></div><div id="preview" style="margin-top:16px"></div>
+    ${ov.plans?.length ? `<div class="card" style="margin-top:16px"><div class="card-head"><span class="card-title">Earlier plans</span><span class="card-sub">export any of them with its feedback</span></div>
+      <table class="list">${ov.plans.map((p) => `<tr><td>${esc(p.filename)}</td><td class="muted">${esc(when(p.uploaded_at))}</td><td style="text-align:right"><button class="btn ghost" data-exp="${p.id}">⇩ Export</button></td></tr>`).join('')}</table></div>` : ''}`;
+  const d = $('drop');
+  d.onclick = () => $('file').click();
+  d.ondragover = (e) => { e.preventDefault(); d.classList.add('over'); };
+  d.ondragleave = () => d.classList.remove('over');
+  d.ondrop = (e) => { e.preventDefault(); d.classList.remove('over'); if (e.dataTransfer.files[0]) readPlan(e.dataTransfer.files[0]); };
+  $('view').querySelectorAll('[data-exp]').forEach((b) => b.onclick = () => exportPlan(Number(b.dataset.exp)));
+  if (pending) showPreview();
+}
+$('file').onchange = () => { if ($('file').files[0]) { view = 'upload'; render(); readPlan($('file').files[0]); } $('file').value = ''; };
+$('goUpload').onclick = () => { view = 'upload'; render(); $('file').click(); };
+async function readPlan(file) {
+  try {
+    const buf = await file.arrayBuffer();
+    const parsed = parseWorkbook(window.XLSX, buf);
+    pending = { file, buf, parsed }; showPreview();
+  } catch (e) { toast('Could not read this file: ' + e.message, true); }
+}
+function showPreview() {
+  const { file, parsed } = pending;
+  const n = parsed.tabs.reduce((a, t) => a + t.sites.length, 0);
+  const sups = [...new Set(parsed.tabs.flatMap((t) => t.sites.map((s) => s.supplier)).filter(Boolean))];
+  $('preview').innerHTML = `<div class="card"><div class="card-head"><span class="card-title">${esc(file.name)}</span><span class="card-sub">${n} sites · ${sups.length} suppliers</span></div>
+    ${parsed.tabs.map((t) => `<div style="margin:10px 0 14px"><b>${esc(t.sheet)}</b> <span class="muted">→ ${esc(t.label)} · header on row ${t.headerRow} · ${t.sites.length} sites${t.skipped ? ` · ${t.skipped} rows without a site skipped` : ''}</span>
+      ${t.notes.map((x) => `<div class="muted" style="font-size:12.5px">• ${esc(x)}</div>`).join('')}
+      ${t.sites.filter((s) => s.flags.length).map((s) => `<div class="flag">⚠ Row ${s.excelRow} ${esc(s.siteId)}: ${esc(flagText(s.flags))}${s.supplier ? ` (supplier read: ${esc(s.supplier)})` : ''}</div>`).join('')}</div>`).join('') || '<div class="muted">No tab with a site column was found in this file.</div>'}
+    <div class="muted" style="font-size:12.5px">Suppliers: ${sups.map(esc).join(', ') || '-'}</div>
+    <div style="display:flex;gap:10px;margin-top:14px"><button class="btn primary" id="doUp" ${n ? '' : 'disabled'}>Make this today's plan</button><button class="btn ghost" id="noUp">Cancel</button></div></div>`;
+  $('noUp').onclick = () => { pending = null; $('preview').innerHTML = ''; };
+  $('doUp').onclick = async () => {
+    $('doUp').disabled = true;
+    try {
+      const bytes = new Uint8Array(pending.buf); let bin = '';
+      for (let i = 0; i < bytes.length; i += 0x8000) bin += String.fromCharCode.apply(null, bytes.subarray(i, i + 0x8000));
+      const r = await api('/api/admin/plan', { method: 'POST', body: { filename: file.name, fileB64: btoa(bin), tabs: parsed.tabs } });
+      toast(`Plan uploaded: ${r.sites} sites${r.newSuppliers.length ? ` · new logins: ${r.newSuppliers.join(', ')}` : ''}`);
+      pending = null; view = 'dash'; await load();
+    } catch (e) { toast(e.message, true); $('doUp').disabled = false; }
+  };
+}
+
+// ---------- export: the uploaded file with Progress filled in ----------
+async function exportPlan(planId) {
+  try {
+    const x = await api('/api/admin/export' + (planId ? `?plan=${planId}` : ''));
+    const bin = atob(x.fileB64), buf = new Uint8Array(bin.length);
+    for (let i = 0; i < bin.length; i++) buf[i] = bin.charCodeAt(i);
+    const headers = {};
+    for (const t of x.summary.tabs) headers[t.sheet] = { headerRow: t.headerRow, col: t.progressCol, add: t.progressAdded };
+    const updates = x.rows.filter((r) => r.feedback).map((r) => ({ sheet: r.sheet, row: r.row, text: progressText(r.feedback) }));
+    const { bytes, written } = await writeProgress(window.JSZip, DOMParser, XMLSerializer, buf, updates, headers);
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(new Blob([bytes], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' }));
+    a.download = x.filename.replace(/(\.xlsx?|\.xlsm)?$/i, '') + '_feedback.xlsx'; a.click();
+    toast(`Exported · ${written} sites with feedback`);
+  } catch (e) { toast('Export failed: ' + e.message, true); }
+}
+$('export').onclick = () => exportPlan(null);
+
+// ---------- settings ----------
+function setView() {
+  const heads = ov.plan ? [...new Set(ov.plan.tabs.flatMap((t) => t.headers))] : [];
+  const norm = (s) => s.toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
+  const hidden = new Set(ov.hidden.map(norm));
+  $('view').innerHTML = `<div class="grid g-2">
+    <div class="card"><div class="card-head"><span class="card-title">Columns the supplier sees</span><span class="card-sub">untick to hide in the app</span></div>
+      ${heads.length ? `<div class="cols-grid">${heads.map((h) => `<label><input type="checkbox" data-h="${esc(h)}" ${hidden.has(norm(h)) ? '' : 'checked'}> ${esc(h)}</label>`).join('')}</div>
+      <button class="btn primary" id="saveCols" style="margin-top:14px">Save columns</button>` : '<div class="muted">Upload a plan to choose its columns.</div>'}</div>
+    <div class="card"><div class="card-head"><span class="card-title">My password</span></div>
+      <input class="input" id="op" type="password" placeholder="Current password"><input class="input" id="np" type="password" placeholder="New password" style="margin-top:8px">
+      <button class="btn primary" id="savePw" style="margin-top:12px">Change password</button>
+      <div class="muted" style="margin-top:18px;font-size:12.5px;line-height:1.6">Sign-in names: <b>admin</b> for you, the supplier name (as in the SBC column) for each supplier. Default password <b>1234</b>.</div></div></div>`;
+  if ($('saveCols')) $('saveCols').onclick = async () => {
+    const off = [...$('view').querySelectorAll('[data-h]')].filter((c) => !c.checked).map((c) => c.dataset.h);
+    const keepOther = ov.hidden.filter((h) => !heads.some((x) => norm(x) === norm(h)));
+    try { await api('/api/admin/settings', { method: 'POST', body: { hidden: [...keepOther, ...off] } }); toast('Saved ✓'); load(); } catch (e) { toast(e.message, true); }
+  };
+  $('savePw').onclick = async () => {
+    try { const r = await api('/api/password', { method: 'POST', body: { oldPassword: $('op').value, newPassword: $('np').value } }); localStorage.setItem('lte_token', r.token); toast('Password changed ✓'); }
+    catch (e) { toast(e.message, true); }
+  };
+}
+
+$('tone').onclick = toggleTone;
+window.addEventListener('tone', render);
+$('reload').onclick = () => { load(); toast('Updated'); };
+$('logout').onclick = async () => { await api('/api/logout').catch(() => {}); localStorage.removeItem('lte_token'); location.replace('/login.html'); };
+api('/api/me').then((m) => { if (m.role !== 'admin') location.replace('/app.html'); else load(); }).catch(() => {});
+setInterval(() => { if (!document.hidden && !$('drawer').classList.contains('open') && view !== 'upload') load(); }, 60000);
+</script>
+</body>
+</html>

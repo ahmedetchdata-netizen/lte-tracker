@@ -1,0 +1,81 @@
+/* Cyber Notch (design 12) - night and day colours from the V9Spec palette */
+:root, [data-tone="night"] {
+  --canvas: #060A1A; --card: #0C1A3A; --card2: #081229; --surface: #112552; --line: #1D3A6E;
+  --ink: #EAF2FF; --ink2: #7FA6D9; --main: #0198FF; --main-l: #6CC4FF; --accent: #E81CFF;
+  --s3: #FF9A2E; --s4: #22D3EE; --s5: #FF4FD8; --s6: #F59E0B; --s7: #34D399; --s8: #A78BFA;
+  --bad: #FB7185; --bad-l: #FDAAB6; --good: #34D399; --warn: #FF9A2E;
+  --sig1: #00A8FF; --sig2: #0A5CF5; --frame: #0A84FF; --deep: #03060F; --edge: #2B7BFF;
+  --edge-a: rgba(43,123,255,.42); --glass: rgba(12,26,58,.92); --shadow: 0 18px 40px rgba(0,0,0,.55);
+  --glow: 1; --grid: rgba(127,166,217,.12); --hot-ink: #fff;
+  color-scheme: dark;
+}
+[data-tone="day"] {
+  --canvas: #DCEBFA; --card: #FFFFFE; --card2: #F2F8FE; --surface: #E6F5FD; --line: #ADCDED;
+  --ink: #0B1A33; --ink2: #4F6B93; --main: #1E86F5; --main-l: #7CC0FF; --accent: #C026D3;
+  --s3: #C2650E; --s4: #0E8FA8; --s5: #B0287F; --s6: #9F6707; --s7: #228963; --s8: #6D5AA2;
+  --bad: #B04F5D; --bad-l: #D49EA6; --good: #228963; --warn: #B86A12;
+  --sig1: #1EA0FF; --sig2: #0A62E8; --frame: #7CB8F5; --deep: #111827; --edge: #9CC8F2;
+  --edge-a: rgba(156,200,242,.8); --glass: rgba(255,255,254,.96); --shadow: 0 16px 34px rgba(30,70,140,.16);
+  --glow: 0; --grid: rgba(79,107,147,.14); --hot-ink: #0B1A33;
+  color-scheme: light;
+}
+* { box-sizing: border-box; }
+html, body { margin: 0; min-height: 100%; }
+body {
+  background: var(--canvas); color: var(--ink);
+  font-family: Bahnschrift, "Segoe UI", "IBM Plex Sans Arabic", Tajawal, system-ui, -apple-system, Roboto, sans-serif;
+  font-size: 14px; -webkit-font-smoothing: antialiased;
+  background-image:
+    radial-gradient(760px 300px at 38% -40px, color-mix(in srgb, var(--main) 22%, transparent), transparent 70%),
+    radial-gradient(600px 400px at 100% 100%, color-mix(in srgb, var(--accent) 10%, transparent), transparent 70%);
+  background-attachment: fixed;
+}
+button, input, select, textarea { font: inherit; color: inherit; }
+.num { font-family: Bahnschrift, "Segoe UI Semibold", system-ui, sans-serif; font-variant-numeric: tabular-nums; font-weight: 600; }
+.muted { color: var(--ink2); }
+
+/* cards: round corners, hairline lit edge, notch on the top edge, deep shadow */
+.card {
+  position: relative; background: linear-gradient(180deg, var(--card), var(--card2));
+  border: 1.25px solid var(--edge-a); border-radius: 18px; box-shadow: var(--shadow);
+  padding: 16px 18px; min-width: 0;
+}
+.card::before { /* the notch: a short lit bar cut into the top edge */
+  content: ""; position: absolute; top: -1.5px; left: 22px; width: 54px; height: 3px; border-radius: 0 0 4px 4px;
+  background: linear-gradient(90deg, var(--main), var(--accent));
+  box-shadow: 0 0 calc(12px * var(--glow)) var(--main);
+}
+.card::after { /* corner tick */
+  content: ""; position: absolute; top: 10px; right: 12px; width: 10px; height: 10px;
+  border-top: 2px solid var(--edge-a); border-right: 2px solid var(--edge-a); border-radius: 0 4px 0 0; opacity: .7;
+}
+.card-head { display: flex; align-items: baseline; justify-content: space-between; gap: 10px; margin-bottom: 10px; }
+.card-title { font-weight: 600; letter-spacing: .06em; text-transform: uppercase; font-size: 12.5px; color: var(--main-l); }
+[data-tone="day"] .card-title { color: var(--main); }
+.card-sub { font-size: 11.5px; color: var(--ink2); }
+
+.btn {
+  display: inline-flex; align-items: center; justify-content: center; gap: 8px; cursor: pointer;
+  border: 1px solid var(--edge-a); background: var(--surface); color: var(--ink);
+  border-radius: 12px; padding: 9px 14px; font-weight: 600; font-size: 13px; transition: .15s;
+}
+.btn:hover { border-color: var(--main); }
+.btn.primary { background: linear-gradient(120deg, var(--sig1), var(--sig2)); color: #fff; border-color: transparent;
+  box-shadow: 0 6px calc(22px * var(--glow) + 4px) color-mix(in srgb, var(--main) 45%, transparent); }
+.btn.ghost { background: transparent; }
+.btn.danger { color: var(--bad); }
+.btn:disabled { opacity: .5; cursor: default; }
+.pill { display: inline-flex; align-items: center; gap: 6px; border-radius: 999px; padding: 3px 10px; font-size: 12px; font-weight: 600;
+  background: color-mix(in srgb, var(--c, var(--main)) 18%, transparent); color: var(--c, var(--main-l)); border: 1px solid color-mix(in srgb, var(--c, var(--main)) 40%, transparent); white-space: nowrap; }
+.pill .dot { width: 7px; height: 7px; border-radius: 50%; background: var(--c, var(--main)); box-shadow: 0 0 calc(8px * var(--glow)) var(--c, var(--main)); }
+.input { width: 100%; background: var(--card2); border: 1.25px solid var(--line); border-radius: 12px; padding: 11px 13px; outline: none; }
+.input:focus { border-color: var(--main); box-shadow: 0 0 0 3px color-mix(in srgb, var(--main) 25%, transparent); }
+.toast { position: fixed; left: 50%; bottom: 24px; transform: translateX(-50%); background: var(--surface); border: 1px solid var(--edge-a);
+  padding: 11px 18px; border-radius: 12px; box-shadow: var(--shadow); z-index: 100; font-weight: 600; max-width: 90vw; }
+.toast.err { border-color: var(--bad); color: var(--bad); }
+.tone-switch { width: 46px; height: 26px; border-radius: 999px; border: 1px solid var(--edge-a); background: var(--card2); position: relative; cursor: pointer; flex: none; }
+.tone-switch::after { content: ""; position: absolute; top: 3px; left: 3px; width: 18px; height: 18px; border-radius: 50%;
+  background: linear-gradient(135deg, var(--main-l), var(--accent)); transition: .25s; }
+[data-tone="day"] .tone-switch::after { left: 23px; background: linear-gradient(135deg, #FFC94D, var(--s3)); }
+.scroll-x { overflow-x: auto; }
+::-webkit-scrollbar { width: 9px; height: 9px; } ::-webkit-scrollbar-thumb { background: var(--line); border-radius: 9px; }
