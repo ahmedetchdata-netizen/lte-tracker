@@ -111,7 +111,7 @@ const $ = (id) => document.getElementById(id);
 async function load() {
   try {
     me = me || await api('/api/me');
-    if (me.role === 'admin' && !new URLSearchParams(location.search).get('supplier')) { location.replace('/admin.html'); return; }
+    if (me.role === 'owner' || (me.role === 'admin' && !new URLSearchParams(location.search).get('supplier'))) { location.replace('/admin.html'); return; }
     const sup = new URLSearchParams(location.search).get('supplier');
     data = await api('/api/my/sites' + (sup ? `?supplier=${encodeURIComponent(sup)}` : ''));
     $('who').textContent = sup || me.display;

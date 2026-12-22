@@ -38,14 +38,14 @@ t('supplier asks, admin sees it',(await call('/api/my/request',{key:S1,text:'nee
 const rid=(await call('/api/admin/requests')).requests[0].id;
 t('not on another supplier\'s site, not empty',(await raw('/api/my/request',{key:'cband:LCAIE20002',text:'x'},af)).status===403&&(await raw('/api/my/request',{key:S1,text:'  '},af)).status===400);
 t('supplier cannot answer or list all',(await raw('/api/admin/request',{id:rid,state:'solved'},af)).status===403&&(await raw('/api/admin/requests',null,af)).status===403);
-await call('/api/admin/request',{id:rid,state:'solved',reply:'sent today',by:'Owner1'}); my=await call('/api/my/sites',null,af);
+await call('/api/admin/request',{id:rid,state:'solved',reply:'sent today'}); my=await call('/api/my/sites',null,af);
 t('supplier sees the answer',my.requests[0].state==='solved'&&my.requests[0].reply==='sent today'); t('others do not see it',(await call('/api/my/sites',null,(await login('RED')).token)).requests.length===0);
 await call('/api/admin/request',{id:rid,state:'open'}); t('open again clears the answer',(await call('/api/admin/requests')).requests[0].reply==='');
 const mgr=async(name)=>{await call('/api/admin/settings',{manager:{supplier:'Afro',name}});return (await call('/api/admin/overview')).managers;};
 t('manager of a supplier can be set and put back',(await mgr('Ahmed')).afro==='Ahmed'&&!('afro' in await mgr('')));
 t('... by the admin only',(await raw('/api/admin/settings',{manager:{supplier:'Afro',name:'x'}},af)).status===403&&!('afro' in (await call('/api/admin/overview')).managers));
 // ---- CR and access before work, integration and closing the CR after it
-const cl=async(x,k=A)=>raw('/api/admin/clearance',{items:[x],by:'Owner1'},k), site=async(key,k=af)=>(await call('/api/my/sites',null,k)).sites.find(s=>s.key===key), row=async(key)=>(await call('/api/admin/requests')).clearance.find(c=>c.site_key===key);
+const cl=async(x,k=A)=>raw('/api/admin/clearance',{items:[x]},k), site=async(key,k=af)=>(await call('/api/my/sites',null,k)).sites.find(s=>s.key===key), row=async(key)=>(await call('/api/admin/requests')).clearance.find(c=>c.site_key===key);
 await fb('cband:LCAIE20004','not_started','',af);
 const K='cband:LCAIE20004'; t('a site starts as not ready',JSON.stringify((await site(K)).gate).startsWith('{"cr":"wait","access":"wait"'));
 await cl({key:K,cr:'approved'}); let g=(await site(K)).gate; t('CR alone is not enough',g.cr==='approved'&&!g.ready); await cl({key:K,access:'clear',note:'ask for Ali'}); g=(await site(K)).gate;
@@ -53,10 +53,29 @@ t('CR approved + access clear = ready, with a note',g.ready&&g.note==='ask for A
 await fb(K,'access','guard refused',af); g=(await site(K)).gate; t('an access issue makes access a problem',g.access==='problem'&&!g.ready&&g.cr==='approved'); await fb(K,'working','',af); t('... until work goes on',(await site(K)).gate.ready);
 await fb(K,'done','finished',af); t('a supplier cannot set Done: it becomes need integration',(await site(K)).last.status==='integration');
 const f1=(await call('/api/admin/requests')).fid; await cl({key:K,sent:f1}); t('sent to the integration team is kept',(await row(K)).sent===f1&&(await row(K)).cr==='approved');
-await fb(K,'done','Integrated'); t('the admin sets Done',(await site(K)).last.status==='done'); await cl({key:K,cr:'closed'}); t('then closes the CR',(await site(K)).gate.cr==='closed'&&(await row(K)).updated_by==='Owner1');
+await fb(K,'done','Integrated'); t('the admin sets Done',(await site(K)).last.status==='done'); await cl({key:K,cr:'closed'}); t('then closes the CR',(await site(K)).gate.cr==='closed'&&(await row(K)).updated_by==='Admin');
 await fb(K,'done','Integrated'); await cl({key:K,cr:'closed',day:D(-1)}); t('closing the CR of earlier work leaves the new work open',(await row(K)).cr_day===D(-1)&&(await site(K)).gate.cr==='wait');
 t('suppliers cannot change CR or access',(await cl({key:K,cr:'approved'},af)).status===403&&(await cl({key:'x',cr:'approved'})).status===400&&(await cl({key:K,cr:'maybe'})).status===400);
 const q1=await call('/api/my/request',{key:K,text:'Need to revoke license'},af), q2=await call('/api/my/request',{key:K,text:'Need to revoke license'},af); t('the same request twice is one',q1.ok&&q2.already&&(await call('/api/admin/requests')).requests.filter(x=>x.text==='Need to revoke license').length===1);
+// ---- owners: a login for each name in the owner column, with the sites under that name only
+const E='refarm:LDELE30002', ow=(await login('OWNER1')), ok1=ow.token, see=async(k)=>(await call('/api/admin/overview',null,k)).sites, st=async(p,b,k=ok1)=>(await raw(p,b,k)).status;
+let v=await call('/api/admin/overview',null,ok1);
+t('an owner has a login and sees only their sites, of any company',ow.role==='owner'&&v.sites.length===5&&v.sites.every(s=>s.site_key!==E)&&new Set(v.sites.map(s=>s.supplier)).size===2&&v.users.map(u=>u.username).join()==='afro,red');
+t('a site with no owner in the sheet follows the only owner of its company',(await see(A)).find(s=>s.site_key===S2).owner==='Owner1'&&(await see(A)).find(s=>s.site_key===E).owner==='');
+const ec=(await login('ecotel')).token; await call('/api/my/request',{key:E,text:'eco asks'},ec); await fb(E,'integration','eco done',ec); const rq=(await call('/api/admin/requests')).requests.find(x=>x.text==='eco asks').id;
+const q=await call('/api/admin/requests',null,ok1), hh=await call('/api/admin/history',null,ok1);
+t('... in the requests, the history and the updates too',q.requests.length>0&&q.requests.every(x=>x.supplier!=='ecotel')&&!JSON.stringify(hh).includes('LDELE30002')&&JSON.parse(hh.sites[D(0)]).length===5&&!JSON.stringify(await call('/api/admin/overview',null,ok1)).includes('eco done'));
+t('an owner cannot touch a site of somebody else',(await Promise.all([st('/api/my/feedback',{key:E,status:'done'}),st('/api/admin/clearance',{items:[{key:E,cr:'approved'},{key:S1,cr:'approved'}]}),st('/api/admin/request',{id:rq,state:'solved'}),st('/api/my/history?key='+E),st('/api/admin/scope',{key:E,status:'done'})])).join()==='403,403,403,403,403'&&!(await row(E)));
+t('... nor do what is for the admin',(await Promise.all([st('/api/admin/plan',{}),st('/api/admin/export'),st('/api/admin/settings',{hidden:[]}),st('/api/admin/user',{username:'x',action:'add'}),st('/api/admin/owner',{keys:[E],owner:'Owner1'}),st('/api/my/sites?supplier=afro')])).join()==='403,403,403,403,403,403');
+await fb(S1,'done','ok by owner',ok1); await cl({key:S1,cr:'closed'},ok1); t('an owner marks Done and closes the CR of their own',(await site(S1)).last.status==='done'&&(await row(S1)).updated_by==='Owner1'&&(await call('/api/my/history?key='+S1,null,ok1)).history[0].author==='owner1');
+const give=(keys,owner)=>call('/api/admin/owner',{keys,owner}); const g1=await give([E],'Mona Ali'), mo=(await login('mona  ali')).token;
+t('the admin gives a site to an owner, who gets a login',g1.n===1&&g1.newOwners[0]==='Mona Ali'&&(await see(mo)).map(s=>s.site_key).join()===E&&(await call('/api/admin/requests',null,mo)).requests[0].text==='eco asks');
+await give([S1],'Mona Ali'); await up(p.tabs,'again.xlsx',{day:D(0)}); t('the choice stays while the plan says the same',(await see(mo)).length===2&&(await see(ok1)).length===4);
+const other=(name)=>p.tabs.map(x=>x.key!=='cband'?x:{...x,sites:x.sites.map(s=>s.siteId!=='LCAIE20001'?s:{...s,data:{...s.data,owner:name}})}); await up(other('Owner1 / Sara Adel'),'again2.xlsx',{day:D(0)}); const sa=(await login('sara adel')).token;
+t('a new name in the plan moves it; two names, both see it',(await see(mo)).length===1&&(await see(ok1)).some(s=>s.site_key===S1)&&(await see(sa)).map(s=>s.site_key).join()===S1);
+t('... with everything reported before',JSON.parse((await call('/api/admin/history',null,sa)).sites[D(-1)]).length===1); await give([S1],'Mona Ali'); await give([S1],''); t('and back to the plan',(await see(sa)).length===1&&(await see(mo)).length===1);
+await call('/api/admin/settings',{manager:{supplier:'Afro',name:'Nobody Yet'}}); t('the owner set for a company is only for sites the plan gives to nobody',(await see((await login('nobody yet')).token)).map(s=>s.site_id).sort().join()==='LCAIW20003,LDELE30001'); await call('/api/admin/settings',{manager:{supplier:'Afro',name:''}});
+await up(p.tabs,'plan.xlsx',{day:D(0)}); o=await call('/api/admin/overview');
 const live=o.plan.id; const bad={...p.tabs[0],sites:[{siteId:'LCAIE20036',supplier:'Afro',excelRow:null}]}; const e=await up([bad],'bad.xlsx',{day:D(1)}); o=await call('/api/admin/overview');
 t('failed upload leaves the live plan alone',!!e.error&&o.plan.id===live&&o.sites.length===6);
 const big={...p.tabs[0],sites:Array.from({length:700},(_,i)=>({...p.tabs[0].sites[1],siteId:'LCAIE'+(30000+i),key:undefined,supplier:'Sup '+(i%25)}))};

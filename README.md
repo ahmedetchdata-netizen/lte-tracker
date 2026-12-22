@@ -48,12 +48,20 @@ is history: it never puts a site on the To do page. The rules are in `gateOf` (`
 ## Requests and the To do page
 Inside a site a supplier can write a request, or send a quick one ("Need to revoke license"; the list is `QUICK` in `public/app.html`). Requests, sites
 that need integration and CRs to close show on the admin panel (badge, banner, and an optional browser alert, checked every 30 seconds while the
-panel is open) under the implementation manager of the site. Requests are answered Solved or Not solved with an optional reply, which the supplier sees.
+panel is open) to the owner of the site and to the admin. Requests are answered Solved or Not solved with an optional reply, which the supplier sees.
 
-All implementation managers use the same admin login. Each one picks their name once on their own device; from then on that device counts
-and alerts for their suppliers only. The manager of a site is the one written for its supplier on the Suppliers page, else the plan's
-owner column, else the owner the same supplier has on its other sites. This sorts the work, it does not hide it: every admin can
-pick "Everyone".
+## Who sees what
+| Login | Name | Sees |
+|---|---|---|
+| admin | `admin` | everything; picks a company or an owner on top of the page, or all of it. Uploads plans, manages accounts, chooses owners |
+| owner (implementation manager) | the name in the plan's Owner column | the sites under their name only, of any company, with their requests, alerts, history and export |
+| supplier | the name in the SBC column | its own sites, in the supplier app |
+
+New names in a plan get an account on upload (default password 1234). The limit is on the server: an owner's login is never sent another owner's site.
+
+The owner belongs to the site, not to the company, and stays with it over the days (table `site_owner`). In order: the owner the admin chose for the
+site (until a later plan names somebody new), the Owner column of the latest plan that names one ("A / B" is two people, both see it), the owner
+set for its company on the Accounts page, the only owner that company has in the plan. A site that gets none of these shows to the admin only, who is told about it.
 
 After 8 wrong passwords for one name from one address, that name waits 10 minutes.
 

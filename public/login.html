@@ -27,8 +27,8 @@
     <div class="logo"><svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="2" stroke-linecap="round"><path d="M12 20V10"/><path d="M8.5 6.5a5 5 0 0 1 7 0"/><path d="M5.5 3.5a9 9 0 0 1 13 0"/><circle cx="12" cy="9" r="1.4" fill="#fff"/><path d="M9 20h6"/></svg></div>
     <div><h1>LTE TRACKER</h1><div class="muted" style="font-size:12.5px">Site feedback - daily plan</div></div>
   </div>
-  <label for="u">Company name / الاسم</label>
-  <input class="input" id="u" autocomplete="username" autocapitalize="none" required placeholder="e.g. Afro">
+  <label for="u">Name / الاسم</label>
+  <input class="input" id="u" autocomplete="username" autocapitalize="none" required placeholder="Company or owner name">
   <label for="p">Password / الباسورد</label>
   <input class="input" id="p" type="password" autocomplete="current-password" required>
   <button class="btn primary" id="go">Log in</button>
@@ -39,7 +39,7 @@ import { api, initTone, toggleTone, latinDigits } from '/js/common.js';
 initTone();
 document.getElementById('tone').onclick = toggleTone;
 const t = localStorage.getItem('lte_token');
-if (t) api('/api/me').then((m) => location.replace(m.role === 'admin' ? '/admin.html' : '/app.html')).catch(() => {});
+if (t) api('/api/me').then((m) => location.replace(m.role === 'supplier' ? '/app.html' : '/admin.html')).catch(() => {});
 document.getElementById('f').onsubmit = async (e) => {
   e.preventDefault();
   const err = document.getElementById('err'); err.textContent = '';
@@ -48,7 +48,7 @@ document.getElementById('f').onsubmit = async (e) => {
     const r = await api('/api/login', { method: 'POST', body: { username: u.value, password: latinDigits(p.value) } });
     localStorage.setItem('lte_token', r.token);
     sessionStorage.removeItem('lte_nagged');
-    location.replace(r.role === 'admin' ? '/admin.html' : '/app.html');
+    location.replace(r.role === 'supplier' ? '/app.html' : '/admin.html');
   } catch (x) { err.textContent = x.message; go.disabled = false; }
 };
 </script>

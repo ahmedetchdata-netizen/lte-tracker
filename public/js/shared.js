@@ -53,3 +53,16 @@ export function gateOf(data, row, day) {
   let access = row?.access; if (!access || (day > row.access_day && access !== 'clear' && accessSheet === 'clear')) access = accessSheet;
   return { cr, access, crText, accessText, note: row?.note || '', ready: cr === 'approved' && access === 'clear' };
 }
+
+// ---- who follows a site on our side: the owner column of the plan. "Said / Mohamed" is two people, "-" or "N/A" is nobody.
+const plainHead = (h) => String(h || '').toLowerCase().replace(/[^\p{L}\p{N}]+/gu, ' ').trim();
+export const isOwnerHead = (h) => /^((site|plan) )?(owners?( name)?|responsible|implementation managers?|im)$/.test(plainHead(h));
+export function people(text) {
+  const out = new Map();
+  for (const x of String(text || '').replace(/\bn\s*\/\s*a\b/gi, ' ').split(/\s*[/\\&,+;|\n،]\s*|\s+-\s+|\s+and\s+/i)) {
+    const n = x.replace(/\s+/g, ' ').trim();
+    if ((n.match(/\p{L}/gu) || []).length > 1 && !/^(na|none|no|nil|null|tbd|tbc|no owner)$/i.test(n) && !out.has(n.toLowerCase())) out.set(n.toLowerCase(), n);
+  }
+  return [...out.values()];
+}
+export function ownerIn(data) { for (const [h, v] of Object.entries(data || {})) if (v && isOwnerHead(h) && people(v).length) return people(v).join(' / '); return ''; }

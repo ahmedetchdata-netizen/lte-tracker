@@ -2,6 +2,8 @@
 // a header row (the one holding the site column), the site code, the supplier (SBC)
 // and the Progress column. Anything missing is skipped or left blank - never an error.
 
+import { isOwnerHead } from './shared.js';
+
 export const SITE_RE = /^[A-Z]{3,6}\d{4,7}$/;
 
 // letters and digits of any language, so Arabic names and headers survive
@@ -11,7 +13,7 @@ const ROLE_TESTS = {
   site: (h) => /^(site|site name|site id|siteid|site code|site no|site number)$/.test(h),
   sbc: (h) => /^(sbc|supplier|subcontractor|sub contractor|contractor|vendor)$/.test(h),
   progress: (h) => /^(progress|feedback|daily progress)$/.test(h),
-  owner: (h) => /^(owner|responsible)$/.test(h),
+  owner: isOwnerHead,
   region: (h) => /^region$/.test(h),
   type: (h) => /^type$/.test(h),
   du: (h) => /^du id$/.test(h),

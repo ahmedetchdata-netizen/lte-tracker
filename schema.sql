@@ -1,7 +1,7 @@
 CREATE TABLE IF NOT EXISTS users (
   username TEXT PRIMARY KEY,          -- lower-case login name
   display TEXT NOT NULL,              -- supplier name as written in the plan
-  role TEXT NOT NULL,                 -- admin | supplier
+  role TEXT NOT NULL,                 -- admin | owner (implementation manager) | supplier
   salt TEXT NOT NULL,
   hash TEXT NOT NULL,
   active INTEGER NOT NULL DEFAULT 1,
@@ -90,7 +90,7 @@ CREATE TABLE IF NOT EXISTS requests (
   state TEXT NOT NULL DEFAULT 'open', -- open | solved | rejected
   reply TEXT NOT NULL DEFAULT '',
   closed_at TEXT,
-  closed_by TEXT NOT NULL DEFAULT ''  -- the admin login is shared: the owner name picked on that device
+  closed_by TEXT NOT NULL DEFAULT ''  -- who answered
 );
 CREATE INDEX IF NOT EXISTS requests_state ON requests (state);
 CREATE INDEX IF NOT EXISTS requests_supplier ON requests (supplier);
@@ -106,3 +106,18 @@ CREATE TABLE IF NOT EXISTS clearance (
   updated_at TEXT NOT NULL,
   updated_by TEXT NOT NULL DEFAULT ''
 );
+-- who follows a site on our side, whatever day it is planned on: this decides what an owner's login shows
+CREATE TABLE IF NOT EXISTS site_owner (
+  site_key TEXT PRIMARY KEY,          -- kind + ':' + site code
+  supplier TEXT NOT NULL DEFAULT '',  -- of the latest plan it is in
+  plan_owner TEXT NOT NULL DEFAULT '',-- owner column of the latest plan that names one; may be two people: "A / B"
+  plan_day TEXT NOT NULL DEFAULT '',  -- latest plan it is in; '' = only in scope
+  set_owner TEXT,                     -- chosen by the admin; stands until a later plan names somebody new
+  sup_owner TEXT NOT NULL DEFAULT '', -- the owner written for its supplier on the Accounts page
+  guess TEXT NOT NULL DEFAULT '',     -- no owner in the sheet: the one of the same site in another tab, or the only owner of its supplier
+  updated_at TEXT NOT NULL,
+  updated_by TEXT NOT NULL DEFAULT '',
+  owner TEXT GENERATED ALWAYS AS (COALESCE(set_owner, NULLIF(plan_owner, ''), NULLIF(sup_owner, ''), guess)) VIRTUAL
+);
+CREATE INDEX IF NOT EXISTS site_owner_owner ON site_owner (owner);
+CREATE INDEX IF NOT EXISTS site_owner_supplier ON site_owner (supplier);

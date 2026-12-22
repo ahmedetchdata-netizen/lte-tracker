@@ -6,7 +6,7 @@ import * as XLSX from 'xlsx';
 import { DOMParser, XMLSerializer } from '@xmldom/xmldom';
 import { parseSheet, tabKind } from '../public/js/parser.js';
 import { writeProgress } from '../public/js/export.js';
-import { gateOf, guessDay, guessStatus } from '../public/js/shared.js';
+import { gateOf, guessDay, guessStatus, ownerIn, people } from '../public/js/shared.js';
 import { makePlan, parse, cband } from './plan.mjs';
 
 test('tab names', () => {
@@ -61,4 +61,9 @@ test('CR and access: from the sheet, over what the admin set', () => {
   assert.equal(g({ CR: 'Done' }, { cr: 'closed', cr_day: d }, later), 'approved wait false');
   assert.equal(g({ Access: 'Clear' }, { access: 'problem', access_day: d }), 'wait problem false');
   assert.equal(g({ Access: 'Clear' }, { access: 'problem', access_day: d }, later), 'wait clear false');
+});
+test('owner names', () => {
+  assert.deepEqual(people('Said /  Mohamed  Elsayed'), ['Said', 'Mohamed Elsayed']); assert.deepEqual(people('said, Said and Ali'), ['said', 'Ali']);
+  for (const x of ['', '-', 'N/A', 'n / a', 'TBD', '12', null]) assert.deepEqual(people(x), []);
+  assert.equal(ownerIn({ 'Site Name': 'x', 'Site Owner ': 'Hesham' }), 'Hesham'); assert.equal(ownerIn({ Owners: 'A. Ali & هشام' }), 'A. Ali / هشام'); assert.equal(ownerIn({ 'Owner phone': 'Ali' }), '');
 });
