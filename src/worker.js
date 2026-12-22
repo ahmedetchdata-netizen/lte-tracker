@@ -1,6 +1,6 @@
 // LTE Site Tracker - Cloudflare Worker (API) + static pages from /public (packed by scripts/embed.mjs)
 import STATIC from './static.js';
-import { readPhotos, servePhoto, withLinks } from './photos.js';
+import { keepPhoto, servePhoto, takeWaiting, withLinks } from './photos.js';
 import { cairoDay, gateOf, guessDay, guessStatus, isDay, ownerIn, people, SHEET } from '../public/js/shared.js';
 const DEFAULT_PASSWORD = '1234';
 const SESSION_DAYS = 30;
@@ -192,8 +192,8 @@ async function photosOf(env, abouts) {
   for (const { about, ...p } of await withLinks(env, results)) (out[about] ||= []).push(p);
   return out;
 }
-const photoStatements = (env, photos, about, bind, job, supplier, by) => photos.map((p) => env.DB.prepare(`INSERT INTO photos (id, about, site_key, supplier, name, type, created_at, created_by, b64) VALUES (?1, ${about}, ?3, ?4, ?5, ?6, ?7, ?8, ?9)`)
-  .bind(p.id, bind, job, supplier, p.name, p.type, now(), by, p.b64));
+// the uploaded photos become part of an answer; `about` is SQL, with ?2 = `bind` in it
+const photoStatements = (env, photos, about, bind, job, supplier) => photos.map((p) => env.DB.prepare(`UPDATE photos SET about=${about}, site_key=?3, supplier=?4, name=?5, created_at=?6 WHERE id=?1`).bind(p.id, bind, job, supplier, p.name, now()));
 
 async function handle(req, env) {
   const url = new URL(req.url);
@@ -290,12 +290,26 @@ async function handle(req, env) {
     }
     const q = env.DB.prepare(`SELECT f.id, f.status, f.text, f.author, f.created_at, json_extract(p.summary, '$.day') day FROM feedback f JOIN plans p ON p.id = f.plan_id
       WHERE f.site_key = ?1 ${sup ? 'AND f.supplier = ?2' : ''} ORDER BY day DESC, f.id DESC LIMIT 200`).bind(...[key, sup].filter((x) => x != null));
-    const { results: history } = await q.all(), pf = await photosOf(env, history.filter((f) => f.status === 'access_ok').map((f) => 'f:' + f.id));
+    const { results: history } = await q.all(), pf = await photosOf(env, history.map((f) => 'f:' + f.id));
     return json({ history: history.map((f) => ({ ...f, photos: pf['f:' + f.id] || [] })) });
   }
 
+  // a photo that goes with an answer, sent before it
+  if (path === '/api/my/photo' && method === 'POST') {
+    if (me.role === 'supplier') return fail('The office sends photos', 403);
+    const r = await keepPhoto(env, await req.arrayBuffer(), me.username);
+    return r.error ? fail(r.error) : json({ ok: true, id: r.id });
+  }
+  // something between the page and this server answered instead of it: what it was, to find out why (setting `trouble`, the last 20)
+  if (path === '/api/my/trouble' && method === 'POST') {
+    const x = await req.json().catch(() => ({})), list = await setting(env, 'trouble', []);
+    const seen = Object.fromEntries(['what', 'status', 'type', 'server', 'ray', 'size', 'said', 'agent'].map((k) => [k, cleanText(x[k], 300)]));
+    await putSetting(env, 'trouble', [{ at: now(), who: me.username, ...seen }, ...list].slice(0, 20));
+    return json({ ok: true });
+  }
+
   if (path === '/api/my/feedback' && method === 'POST') {
-    const { key, status: said, text, day, photos } = await req.json().catch(() => ({}));
+    const { key, status: said, text, day, photos, mail } = await req.json().catch(() => ({}));
     // a supplier's work ends at "need integration"; Done is set by the office once the integration team confirms
     const office = me.role !== 'supplier', status = said === 'done' && !office ? 'integration' : said;
     if (!STATUSES.includes(status) || (status === 'access_ok' && !office)) return fail('Pick a status');
@@ -307,11 +321,11 @@ async function handle(req, env) {
     const clean = cleanText(text, 1000), job = `${site.kind}:${site.site_id}`;
     const add = env.DB.prepare('INSERT INTO feedback (site_key, site_id, supplier, plan_id, status, text, author, created_at) VALUES (?,?,?,?,?,?,?,?)')
       .bind(site.site_key, site.site_id, site.supplier, plan.base, status, clean, me.username, now());
-    if (status === 'access_ok') { // the access issue is solved: the report, the photo of the e-mail and the clear access go together or not at all
-      const pics = readPhotos(photos, `Access_${site.site_id}_${plan.day.slice(8)}-${plan.day.slice(5, 7)}`);
+    if (office && (status === 'access_ok' || mail)) { // the e-mail that gives access: the report, the photos and the clear access go together or not at all
+      const pics = await takeWaiting(env, photos, me.username, `Access_${site.site_id}_${plan.day.slice(8)}-${plan.day.slice(5, 7)}`);
       if (typeof pics === 'string') return fail(pics);
       const liveNow = await currentPlan(env); // correcting an earlier day says nothing about the access now
-      const r = await env.DB.batch([add, ...photoStatements(env, pics, "'f:' || (SELECT MAX(id) FROM feedback WHERE site_key = ?2)", site.site_key, job, site.supplier, me.username),
+      const r = await env.DB.batch([add, ...photoStatements(env, pics, "'f:' || (SELECT MAX(id) FROM feedback WHERE site_key = ?2)", site.site_key, job, site.supplier),
         ...(plan.id === liveNow.id ? [clearanceStatement(env, [{ k: job, access: 'clear' }], liveNow.day, me.display)] : [])]);
       return json({ ok: true, status, photos: pics.length, full: r.at(-1).meta.size_after > 4e8 }); // the free database holds 500 MB
     }
@@ -476,12 +490,12 @@ async function handle(req, env) {
     const asked = await env.DB.prepare('SELECT id, kind, site_id, supplier FROM requests WHERE id=?').bind(Number(id) || 0).first();
     if (!asked) return fail('Request not found', 404);
     if (!(await allMine([`${asked.kind}:${asked.site_id}`]))) return fail('This site is not yours', 403);
-    const pics = state === 'open' ? [] : readPhotos(photos, `Reply_${asked.site_id}_${cairoDay().slice(8)}-${cairoDay().slice(5, 7)}`);
+    const pics = state === 'open' ? [] : await takeWaiting(env, photos, me.username, `Reply_${asked.site_id}_${cairoDay().slice(8)}-${cairoDay().slice(5, 7)}`);
     if (typeof pics === 'string') return fail(pics);
     const answer = env.DB.prepare('UPDATE requests SET state=?, reply=?, closed_at=?, closed_by=? WHERE id=?')
       .bind(...(state === 'open' ? ['open', '', null, ''] : [state, cleanText(reply, 500), now(), me.display]), asked.id);
     // a new answer takes the place of the one before, with its photos
-    await env.DB.batch([answer, ...(state === 'open' ? [] : [env.DB.prepare('DELETE FROM photos WHERE about=?').bind('r:' + asked.id)]), ...photoStatements(env, pics, '?2', 'r:' + asked.id, `${asked.kind}:${asked.site_id}`, asked.supplier, me.username)]);
+    await env.DB.batch([answer, ...(state === 'open' ? [] : [env.DB.prepare('DELETE FROM photos WHERE about=?').bind('r:' + asked.id)]), ...photoStatements(env, pics, '?2', 'r:' + asked.id, `${asked.kind}:${asked.site_id}`, asked.supplier)]);
     return json({ ok: true });
   }
 

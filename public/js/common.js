@@ -43,7 +43,7 @@ export async function api(path, opts = {}) {
 export function toast(msg, err = false) {
   const t = document.createElement('div');
   t.className = 'toast' + (err ? ' err' : ''); t.textContent = msg;
-  document.body.appendChild(t); setTimeout(() => t.remove(), 3200);
+  document.body.appendChild(t); setTimeout(() => t.remove(), err ? Math.max(3200, msg.length * 55) : 3200); // a long problem needs time to read
 }
 export const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 export function initTone() {

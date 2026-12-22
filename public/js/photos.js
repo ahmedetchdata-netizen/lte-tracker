@@ -1,39 +1,61 @@
 // Photos that go with an answer (the e-mail that gives access): picking, pasting or dropping them, showing them, saving them on the phone.
-import { esc, toast } from './common.js';
+import { api, esc, toast, token } from './common.js';
 const MAX = 5, kept = new Map(), words = new Map(); // kept outside the page's html, so a redraw never loses a photo or a half-written message
 let into = '', input = null;
 
 // a photo from a phone or a screenshot -> a JPEG of a few hundred KB; a long e-mail keeps its height and stays readable
-async function shrink(file) {
-  const src = URL.createObjectURL(file), img = new Image();
-  try {
-    img.src = src;
-    try { await img.decode(); } catch { throw new Error('This file is not a photo · الملف ده مش صورة'); }
-    const w = img.naturalWidth || 1, h = img.naturalHeight || 1;
-    for (let area = 3.2e6, q = .85; ; area *= .7, q = Math.max(.6, q - .07)) {
-      const k = Math.min(1, Math.sqrt(area / (w * h)), 8000 / Math.max(w, h)), c = document.createElement('canvas');
-      c.width = Math.max(1, Math.round(w * k)); c.height = Math.max(1, Math.round(h * k));
-      const x = c.getContext('2d'); x.fillStyle = '#fff'; x.fillRect(0, 0, c.width, c.height); x.imageSmoothingQuality = 'high'; x.drawImage(img, 0, 0, c.width, c.height);
-      const b64 = c.toDataURL('image/jpeg', q).split(',')[1] || '';
-      if (b64 && (b64.length < 700000 || area < 5e5)) return b64;
-      if (!b64) throw new Error('Could not read this photo · الصورة مش بتتقري');
-    }
-  } finally { URL.revokeObjectURL(src); }
+async function shrink(src, area = 3.2e6, q = .85, most = 700000) {
+  const img = new Image(); img.src = src;
+  try { await img.decode(); } catch { throw new Error('This file is not a photo · الملف ده مش صورة'); }
+  const w = img.naturalWidth || 1, h = img.naturalHeight || 1;
+  for (; ; area *= .7, q = Math.max(.5, q - .07)) {
+    const k = Math.min(1, Math.sqrt(area / (w * h)), 8000 / Math.max(w, h)), c = document.createElement('canvas');
+    c.width = Math.max(1, Math.round(w * k)); c.height = Math.max(1, Math.round(h * k));
+    const x = c.getContext('2d'); x.fillStyle = '#fff'; x.fillRect(0, 0, c.width, c.height); x.imageSmoothingQuality = 'high'; x.drawImage(img, 0, 0, c.width, c.height);
+    const b64 = c.toDataURL('image/jpeg', q).split(',')[1] || '';
+    if (!b64) throw new Error('Could not read this photo · الصورة مش بتتقري');
+    if (b64.length < most || area < 5e5) return b64;
+  }
+}
+const bytes = (b64) => { const bin = atob(b64), u = new Uint8Array(bin.length); for (let i = 0; i < bin.length; i++) u[i] = bin.charCodeAt(i); return u; };
+// One photo to the server -> its id. Some networks answer instead of our server (their answer is not JSON) or cut the line. Then the
+// photo goes once more, much smaller; if that is refused too, the message says it is the network. What answered is kept on the server.
+async function upload(b64) {
+  let status = 0;
+  for (const small of localStorage.getItem('lte_small') ? [true] : [false, true]) {
+    const body = bytes(small ? await shrink('data:image/jpeg;base64,' + b64, 1.1e6, .6, 170000) : b64), seen = { what: small ? 'small photo' : 'photo', size: String(body.length), agent: navigator.userAgent };
+    try {
+      const res = await fetch('/api/my/photo', { method: 'POST', headers: { 'content-type': 'image/jpeg', authorization: `Bearer ${token()}` }, body, credentials: 'same-origin' }), said = await res.text();
+      let data = null; try { data = JSON.parse(said); } catch { /* not our server */ }
+      if (data?.id) { if (small) localStorage.setItem('lte_small', '1'); return data.id; }
+      if (data?.error) throw Object.assign(new Error(data.error), { ours: true });
+      status = res.status; Object.assign(seen, { status: String(status), type: res.headers.get('content-type'), server: res.headers.get('server'), ray: res.headers.get('cf-ray'), said: said.replace(/<style[^]*?<\/style>|<script[^]*?<\/script>|<[^>]+>/gi, ' ') });
+    } catch (e) { if (e.ours) throw e; Object.assign(seen, { status: 'no answer', said: e.message }); }
+    await api('/api/my/trouble', { method: 'POST', body: seen }).catch(() => {});
+  }
+  throw new Error(`The network you are on does not let photos through${status ? ` (${status})` : ''}. Send it from the phone on mobile data · الشبكة دي مش بتعدي الصور، ابعتها من الموبايل على نت الخط`);
+}
+// all photos of an answer -> their ids; what already went up is not sent twice
+const gone = new Map();
+export async function uploadFor(key) {
+  const ids = []; for (const b of photosFor(key)) { if (!gone.has(b)) gone.set(b, await upload(b)); ids.push(gone.get(b)); }
+  return ids;
 }
 
 export const photosFor = (key) => kept.get(key) || [];
 export const wordsFor = (key) => words.get(key) || '';
-export const sent = (key) => { kept.delete(key); words.delete(key); };
+export const sent = (key) => { photosFor(key).forEach((b) => gone.delete(b)); kept.delete(key); words.delete(key); };
 export const unsent = () => [...kept.values()].some((l) => l.length) || [...words.values()].some(Boolean);
 const inside = (key, label) => `${photosFor(key).map((b, i) => `<span class="ph"><img src="data:image/jpeg;base64,${b}" alt="Photo ${i + 1}"><button type="button" data-delpic="${i}" aria-label="Remove the photo">✕</button></span>`).join('')}
   ${photosFor(key).length < MAX ? `<button type="button" class="btn addpic" data-addpic>${photosFor(key).length ? '＋ Another photo' : '📷 ' + esc(label)}</button>` : ''}`;
 export const photoBox = (key, label) => `<div class="pics" data-pics="${esc(key)}" data-label="${esc(label)}">${inside(key, label)}</div>`;
-const redraw = (key) => document.querySelectorAll('[data-pics]').forEach((b) => { if (b.dataset.pics === key) b.innerHTML = inside(key, b.dataset.label); });
+const redraw = (key) => document.querySelectorAll('[data-pics]').forEach((b) => { if (b.dataset.pics !== key) return; b.innerHTML = inside(key, b.dataset.label); if (photosFor(key).length) b.closest('details')?.setAttribute('open', ''); });
 
 async function add(key, files) {
   for (const f of files) {
     if (photosFor(key).length >= MAX) { toast(`At most ${MAX} photos`, true); break; }
-    try { const b = await shrink(f); kept.set(key, [...photosFor(key), b]); redraw(key); } catch (e) { toast(e.message, true); }
+    const src = URL.createObjectURL(f);
+    try { const b = await shrink(src); kept.set(key, [...photosFor(key), b]); redraw(key); } catch (e) { toast(e.message, true); } finally { URL.revokeObjectURL(src); }
   }
 }
 // for the pages where the office answers

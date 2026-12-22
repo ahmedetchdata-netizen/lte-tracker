@@ -48,7 +48,12 @@ is history: it never puts a site on the To do page. The rules are in `gateOf` (`
 ## Access issues
 An access issue from a supplier shows under To do → **Access issues** and inside the site. The owner or the admin adds the photo of the e-mail that gives
 access (picked, dropped or pasted, up to 5) and sends it: the site is reported **Access solved**, its access turns clear, and the supplier opens and
-downloads the photo in the app. A request can be answered with a photo in the same way.
+downloads the photo in the app. A request can be answered with a photo in the same way, and every site has "Send the access e-mail" inside it for
+when there is no issue yet (the day's report then stays as it is).
+
+A photo is uploaded on its own as an image (`/api/my/photo`) before the answer it belongs to. Some office networks answer in place of the server
+(a 404 page) or cut the line: the page then tries a much smaller photo, and if that is refused too it says so. What answered is kept in the
+setting `trouble` (the last 20).
 
 The page shrinks a photo to a few hundred KB; it is kept in the `photos` table (a free D1 database holds 500 MB: the panel says so when it gets near).
 Photos open through signed links that run out after a day or two (`src/photos.js`). The Android app cannot save a file from its own address, so

@@ -3,7 +3,7 @@
 const enc = new TextEncoder();
 const hex = (buf) => [...new Uint8Array(buf)].map((b) => b.toString(16).padStart(2, '0')).join('');
 const EXT = { 'image/jpeg': 'jpg', 'image/png': 'png', 'image/webp': 'webp' };
-const MAX = 5, MAX_B64 = 1400000; // the database takes 2 MB a row; the page makes the photos smaller than this
+const MAX = 5, MAX_BYTES = 1050000; // the database takes 2 MB a row; the page makes the photos smaller than this
 
 async function signer(env) {
   const secret = env.SESSION_SECRET || JSON.parse((await env.DB.prepare("SELECT v FROM settings WHERE k='session_secret'").first())?.v || 'null');
@@ -12,18 +12,32 @@ async function signer(env) {
   return async (id, until) => hex(await crypto.subtle.sign('HMAC', key, enc.encode(`photo|${id}|${until}`)));
 }
 
-// what a page sent -> rows to store; a text when something is wrong with it. The type is read from the bytes, not believed.
-export function readPhotos(list, prefix) {
-  if (!Array.isArray(list) || !list.length) return [];
-  if (list.length > MAX) return `At most ${MAX} photos`;
-  const out = [];
-  for (const [i, p] of list.entries()) {
-    const b64 = String(p || ''), type = b64.startsWith('/9j/') ? 'image/jpeg' : b64.startsWith('iVBORw0KGgo') ? 'image/png' : /^UklGR[A-Za-z0-9+/]{11}/.test(b64) && atob(b64.slice(0, 16)).slice(8) === 'WEBP' ? 'image/webp' : '';
-    if (!type || !/^[A-Za-z0-9+/]+={0,2}$/.test(b64)) return 'This file is not a photo';
-    if (b64.length > MAX_B64) return 'This photo is too big';
-    out.push({ id: hex(crypto.getRandomValues(new Uint8Array(16))), type, b64, name: `${prefix}${i ? '_' + (i + 1) : ''}.${EXT[type]}` });
-  }
-  return out;
+// The bytes a page sent -> { type, b64 }; a text when something is wrong with them. The type is read from the bytes, not believed.
+export function readPhoto(buf) {
+  const u = new Uint8Array(buf), head = String.fromCharCode(...u.subarray(0, 12));
+  const type = head.startsWith('\xff\xd8\xff') ? 'image/jpeg' : head.startsWith('\x89PNG\r\n') ? 'image/png' : /^RIFF[^]{4}WEBP/.test(head) ? 'image/webp' : '';
+  if (!type) return 'This file is not a photo';
+  if (u.length > MAX_BYTES) return 'This photo is too big';
+  let bin = ''; for (let i = 0; i < u.length; i += 0x8000) bin += String.fromCharCode.apply(null, u.subarray(i, i + 0x8000));
+  return { type, b64: btoa(bin) };
+}
+// A photo is uploaded first, on its own, and waits (about = 'new') until the answer it belongs to is sent.
+export async function keepPhoto(env, buf, by) {
+  const p = readPhoto(buf); if (typeof p === 'string') return { error: p };
+  const id = hex(crypto.getRandomValues(new Uint8Array(16))), at = new Date();
+  await env.DB.batch([env.DB.prepare("DELETE FROM photos WHERE about='new' AND created_at < ?").bind(new Date(at - 864e5).toISOString()), // uploaded, never sent
+    env.DB.prepare("INSERT INTO photos (id, about, site_key, supplier, name, type, created_at, created_by, b64) VALUES (?,'new','','','',?,?,?,?)").bind(id, p.type, at.toISOString(), by, p.b64)]);
+  return { id };
+}
+// the uploaded photos that go with an answer, named after the site; a text when one is not there
+export async function takeWaiting(env, ids, by, prefix) {
+  if (!Array.isArray(ids) || !ids.length) return [];
+  if (ids.length > MAX) return `At most ${MAX} photos`;
+  if (!ids.every((x) => /^[0-9a-f]{32}$/.test(x))) return 'The page is old: refresh it and send again · اعمل ريفريش للصفحة وابعت تاني';
+  const { results } = await env.DB.prepare("SELECT id, type FROM photos WHERE about='new' AND created_by=? AND id IN (SELECT value FROM json_each(?))").bind(by, JSON.stringify(ids)).all();
+  const type = Object.fromEntries(results.map((r) => [r.id, r.type]));
+  if (!ids.every((x) => type[x])) return 'A photo did not arrive, add it again · الصورة موصلتش، ضيفها تاني';
+  return ids.map((id, i) => ({ id, name: `${prefix}${i ? '_' + (i + 1) : ''}.${EXT[type[id]]}` }));
 }
 
 // [{ id, name, ... }] -> the same with `url` instead of `id`. The link works until the end of tomorrow, and stays the same all day so a phone keeps the picture.

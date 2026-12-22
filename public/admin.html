@@ -137,6 +137,7 @@
   table.list .sid { white-space: nowrap; }
   .nb { white-space: nowrap; min-width: 20px; height: 20px; padding: 0 5px; border-radius: 10px; background: var(--bad); color: #fff; font-size: 11.5px; line-height: 20px; text-align: center; margin-left: auto; } .nb + .count { display: none; }
   .who { display: flex; align-items: center; gap: 12px; margin-bottom: 14px; font-weight: 600; } .who select { width: auto; min-width: 210px; flex: 0 1 320px; }
+  .mailbox { margin: 10px 0 4px; } .mailbox summary { cursor: pointer; min-height: 46px; display: flex; align-items: center; justify-content: center; border: 1px dashed var(--edge-a); border-radius: 12px; font-weight: 600; font-size: 13.5px; list-style: none; background: var(--card2); } .mailbox summary::-webkit-details-marker { display: none; } .mailbox .rq { margin-top: 8px; padding-top: 4px; }
   .rq .pics { grid-column: 1 / -1; } .rq .pics.sent { margin-top: 9px; } .rq .addpic { padding: 8px 10px; }
   /* whose sites the page is about */
   .pickbar { display: flex; gap: 10px; margin-bottom: 14px; } .pickbar label { display: flex; align-items: center; gap: 9px; font-size: 13px; font-weight: 600; min-width: 0; flex: 0 1 330px; }
@@ -272,7 +273,7 @@ import { api, toast, esc, initTone, toggleTone, STATUS, NO_FB, ISSUE, REQ, CR, A
 import { ring, donut, rankBars, capsules, area, radar, spark, CHART_CSS } from '/js/charts.js';
 import { parseWorkbook } from '/js/parser.js';
 import { writeProgress } from '/js/export.js';
-import { closePhoto, photoBox, photosFor, sent as sentOff, takePhotos, thumbs, unsent, wordsFor } from '/js/photos.js';
+import { closePhoto, photoBox, photosFor, sent as sentOff, takePhotos, thumbs, unsent, uploadFor, wordsFor } from '/js/photos.js';
 initTone();
 document.head.insertAdjacentHTML('beforeend', `<style>${CHART_CSS}</style>`);
 const $ = (id) => document.getElementById(id);
@@ -714,7 +715,7 @@ async function openSite(key) {
     ${s.flags.length ? `<div class="flag" style="margin-top:10px">⚠ ${esc(flagText(s.flags))}</div>` : ''}
     <div id="dtodo"></div>
     ${mine.length ? `<div class="sec">Requests</div><div class="rqs">${mine.map((r) => reqHtml(r, true)).join('')}</div>` : ''}
-    <div id="down"></div><div class="sec">CR and access</div><div id="dg"></div>
+    <div id="down"></div><div class="sec">CR and access</div><div id="dg"></div><div id="dmail"></div>
     <div class="sec">${cur ? 'Add feedback (from a call)' : planned ? `Correct the report of ${dayLabel(planned)}` : 'Update this site'}</div>
     <div class="st-grid">${Object.entries(STATUS).map(([k, v]) => `<button class="st ${k === st ? 'on' : ''}" data-s="${k}" style="--c:${v.c}"><span class="dot"></span>${v.label}</button>`).join('')}</div>
     <textarea class="input" id="ftxt" style="margin-top:10px;min-height:80px" dir="auto" placeholder="What happened on site">${esc(last?.text || '')}</textarea>
@@ -728,6 +729,8 @@ async function openSite(key) {
   const bad = job.acc.find((x) => jobKey(x) === jobKey(s));
   $('dtodo').innerHTML = bad ? `<div class="sec">To do</div>${accHtml(bad, true)}` : wi ? `<div class="sec">To do</div>${intHtml(wi, true)}` : wc ? `<div class="sec">To do</div>${closeHtml(wc, true)}` : '';
   wireTodo($('dtodo'), closeOver);
+  // any site can get its e-mail before there is an issue
+  if (!bad && byJob().has(jobKey(s))) { $('dmail').innerHTML = `<details class="mailbox" ${photosFor('a:' + jobKey(s)).length ? 'open' : ''}><summary>📷 Send the access e-mail</summary><div class="rq" style="--c:var(--good)">${mailForm(jobKey(s), gate(s))}</div></details>`; wireTodo($('dmail'), closeOver); }
   gatePick($('dg'), s); if (boss) ownerPick($('down'), s);
   $('drawer').querySelectorAll('.st').forEach((b) => b.onclick = () => { st = b.dataset.s; $('drawer').querySelectorAll('.st').forEach((x) => x.classList.toggle('on', x === b)); });
   $('fsend').onclick = async () => {
@@ -788,7 +791,7 @@ function wireReqs(el, after) {
   el.querySelectorAll('[data-ans]').forEach((b) => b.onclick = async () => {
     b.disabled = true;
     try {
-      await api('/api/admin/request', { method: 'POST', body: { id: Number(b.dataset.id), state: b.dataset.ans, reply: el.querySelector(`[data-reply="${b.dataset.id}"]`)?.value || '', photos: photosFor('r:' + b.dataset.id) } });
+      await api('/api/admin/request', { method: 'POST', body: { id: Number(b.dataset.id), state: b.dataset.ans, reply: el.querySelector(`[data-reply="${b.dataset.id}"]`)?.value || '', photos: b.dataset.ans === 'open' ? [] : await uploadFor('r:' + b.dataset.id) } });
       sentOff('r:' + b.dataset.id); toast('Saved ✓ The supplier sees it in the app'); await loadReqs(); after(); render();
     } catch (e) { toast(e.message, true); b.disabled = false; }
   });
@@ -820,8 +823,10 @@ const siteLine = (s) => [`<span class="co">${esc(supName(s.supplier))}</span>`, 
 const accHtml = (s, inSite) => { const g = gate(s), k = jobKey(s), f = s.last;
   return `<div class="rq" style="--c:${ACCESS.problem.c}"><div class="r1">${inSite ? '<span>Solve the access</span>' : `<span data-site="${esc(s.site_key)}">${sidHtml(s.site_id)}</span>`}<span class="pill" style="--c:${STATUS.access.c}"><span class="dot"></span>${STATUS.access.label}</span></div>
     <div class="r2">${siteLine(s)}${f ? ` · ${esc(stamp(f, live.plan.day))}` : ''}</div>${f?.text ? `<p dir="auto">${f.status === 'access' ? '' : `${esc(STATUS[f.status]?.label || '')}: `}${esc(f.text)}</p>` : ''}
-    <div class="go">${photoBox('a:' + k, 'Add the e-mail photo')}<input class="input" data-say="a:${esc(k)}" dir="auto" maxlength="1000" placeholder="Message (optional)" value="${esc(wordsFor('a:' + k))}">
-      <button class="tg" style="--c:${CR[g.cr].c}" data-gate="${esc(k)}" data-set="cr" data-v="${g.cr === 'approved' ? 'wait' : 'approved'}">${g.cr === 'approved' ? '✓ ' : ''}${CR[g.cr].label}</button><button class="btn good" data-acc="${esc(k)}">✓ Send, access clear</button></div></div>`; };
+    ${mailForm(k, g)}</div>`; };
+// the photo of the access e-mail, a message, and the CR in the same place
+const mailForm = (k, g) => `<div class="go">${photoBox('a:' + k, 'Add the e-mail photo')}<input class="input" data-say="a:${esc(k)}" dir="auto" maxlength="1000" placeholder="Message (optional)" value="${esc(wordsFor('a:' + k))}">
+      <button class="tg" style="--c:${CR[g.cr].c}" data-gate="${esc(k)}" data-set="cr" data-v="${g.cr === 'approved' ? 'wait' : 'approved'}">${g.cr === 'approved' ? '✓ ' : ''}${CR[g.cr].label}</button><button class="btn good" data-acc="${esc(k)}">✓ Send, access clear</button></div>`;
 const intHtml = ({ s, sent }, inSite) => `<div class="rq" style="--c:${STATUS.integration.c}"><div class="r1">${inSite ? '<span>Need integration</span>' : `<span data-site="${esc(s.site_key)}">${sidHtml(s.site_id)}</span>`}
     <span class="pill" style="--c:${sent ? 'var(--main)' : 'var(--warn)'}"><span class="dot"></span>${sent ? 'With the integration team' : 'Not sent yet'}</span></div>
     <div class="r2">${siteLine(s)} · ${esc(stamp(s.last, live.plan.day))}</div>${s.last.text ? `<p dir="auto">${esc(s.last.text)}</p>` : ''}
@@ -865,13 +870,20 @@ function wireTodo(el, after) {
     toast(`${s.site_id} is Done ✓ Its CR is now waiting to be closed`); after(); await load(); await loadReqs(); render();
   }));
   el.querySelectorAll('[data-acc]').forEach((b) => b.onclick = run(b, async () => {
-    const k = b.dataset.acc, s = byJob().get(k), photos = photosFor('a:' + k);
-    if (!photos.length && !confirm(`Send to ${supName(s.supplier)} without a photo?`)) return;
-    const r = await api('/api/my/feedback', { method: 'POST', body: { key: s.site_key, status: 'access_ok', text: wordsFor('a:' + k), photos } });
-    sentOff('a:' + k); toast(r.full ? 'Sent ✓ The storage for photos is almost full' : `${s.site_id}: solved ✓ ${supName(s.supplier)} gets it in the app`); after(); await load(); await loadReqs(); render();
+    const k = b.dataset.acc, s = byJob().get(k), f = s.last?.plan_id === live.plan.baseId ? s.last : null;
+    // an e-mail sent when there is no issue leaves the report of the day as it is
+    const keep = f && gate(s).access !== 'problem' && !['access', 'access_ok', 'not_started'].includes(f.status);
+    if (!photosFor('a:' + k).length && !confirm(`Send to ${supName(s.supplier)} without a photo?`)) return;
+    const r = await api('/api/my/feedback', { method: 'POST', body: { key: s.site_key, status: keep ? f.status : 'access_ok', text: wordsFor('a:' + k) || (keep ? f.text : ''), photos: await uploadFor('a:' + k), mail: true } });
+    sentOff('a:' + k); toast(r.full ? 'Sent ✓ The storage for photos is almost full' : `${s.site_id}: access clear ✓ ${supName(s.supplier)} gets it in the app`); after(); await load(); await loadReqs(); render();
   }));
   el.querySelectorAll('[data-close]').forEach((b) => b.onclick = run(b, async () => { await setClear([{ key: b.dataset.close, cr: 'closed', day: todoAll().close.find((s) => jobKey(s) === b.dataset.close)?.last.day }]); toast('CR closed ✓'); after(); }));
-  el.querySelectorAll('[data-gate]').forEach((b) => b.onclick = run(b, () => setClear([{ key: b.dataset.gate, [b.dataset.set]: b.dataset.v }])));
+  el.querySelectorAll('[data-gate]').forEach((b) => b.onclick = run(b, async () => {
+    await setClear([{ key: b.dataset.gate, [b.dataset.set]: b.dataset.v }]);
+    if (!b.isConnected) return; // inside an open site nothing is redrawn: show the new state on the button itself
+    const s = byJob().get(b.dataset.gate), v = gate(s)[b.dataset.set], on = ['approved', 'clear'].includes(v), m = (b.dataset.set === 'cr' ? CR : ACCESS)[v];
+    b.textContent = (on ? '✓ ' : '') + m.label; b.style.setProperty('--c', m.c); b.dataset.v = on ? 'wait' : b.dataset.set === 'cr' ? 'approved' : 'clear'; if ($('dg')) gatePick($('dg'), s);
+  }));
   el.querySelectorAll('[data-every]').forEach((b) => b.onclick = run(b, async () => {
     const [f, v] = b.dataset.every.split(':'), list = todo().gate.filter((s) => gate(s)[f] !== v);
     if (confirm(`${f === 'cr' ? 'Mark the CR approved' : 'Mark the access clear'} for ${plural(list.length, 'site')}?`)) await setClear(list.map((s) => ({ key: jobKey(s), [f]: v })));
