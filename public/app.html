@@ -58,6 +58,9 @@
   .gate { display: flex; flex-wrap: wrap; gap: 7px; margin-top: 11px; } .gate .pill { font-size: 12.5px; }
   .go-line { margin-top: 9px; padding: 9px 12px; border-radius: 12px; font-weight: 600; font-size: 13.5px; color: var(--c); background: color-mix(in srgb, var(--c) 13%, var(--card2)); border: 1px solid color-mix(in srgb, var(--c) 45%, transparent); }
   .go-line small { display: block; font-weight: 400; font-size: 12.5px; color: var(--ink); margin-top: 3px; }
+  .mail { margin-top: 10px; padding: 11px 12px; border-radius: 12px; font-size: 13.5px; background: color-mix(in srgb, var(--good) 12%, var(--card2)); border: 1px solid color-mix(in srgb, var(--good) 42%, transparent); } .m1 { display: flex; justify-content: space-between; gap: 8px; } .m1 .muted { font-size: 12px; white-space: nowrap; }
+  .mail .one { display: flex; gap: 10px; align-items: center; margin-top: 9px; } .mail .one .pics { margin: 0; flex: none; } .mail .one .btn { flex: 1; min-width: 0; min-height: 50px; text-decoration: none; white-space: normal; }
+  .mail .big .pics { margin-top: 9px; } .mail .big .ph { width: 100%; height: 190px; } .mail .big .btn { width: 100%; min-height: 50px; margin-top: 9px; text-decoration: none; }
   .quick { width: 100%; min-height: 48px; margin-top: 10px; }
   .note { padding: 10px 12px; border-radius: 12px; font-size: 13.5px; margin-top: 12px; background: color-mix(in srgb, var(--warn) 14%, var(--card2)); border: 1px solid color-mix(in srgb, var(--warn) 40%, transparent); }
   .fields { display: grid; gap: 6px; margin: 10px 0 14px; font-size: 13.5px; }
@@ -104,6 +107,7 @@
 
 <script type="module">
 import { api, toast, esc, initTone, toggleTone, STATUS, REQ, CR, ACCESS, when, latinDigits, dayLabel, SHEET } from '/js/common.js';
+import { closePhoto, saveLink, thumbs } from '/js/photos.js';
 initTone();
 let data = { sites: [], tabs: [], requests: [] }, tab = 'all', me = null;
 const $ = (id) => document.getElementById(id);
@@ -140,7 +144,7 @@ function shown() {
   });
 }
 // what the supplier can report: Done is the admin's, after the integration team confirms
-const CHOICES = Object.entries(STATUS).filter(([k]) => k !== 'done').map(([k, v]) => [k, k === 'integration' ? { ...v, ar: 'خلصنا، محتاج انتجريشن' } : v]);
+const CHOICES = Object.entries(STATUS).filter(([k]) => !['done', 'access_ok'].includes(k)).map(([k, v]) => [k, k === 'integration' ? { ...v, ar: 'خلصنا، محتاج انتجريشن' } : v]);
 const QUICK = [['Need to revoke license', 'إلغاء الليسنس']]; // requests sent with one press
 const over = (s) => s.last?.today && ['integration', 'done'].includes(s.last.status); // the supplier's part is finished
 const mark = (m, k) => `<span class="pill" style="--c:${m[k].c}"><span class="dot"></span>${m[k].label} · ${m[k].ar}</span>`;
@@ -149,6 +153,9 @@ function gateHtml(s) {
   const g = s.gate, why = [g.cr !== 'approved' && 'CR', g.access !== 'clear' && 'access'].filter(Boolean).join(' + ');
   return `<div class="gate">${mark(CR, g.cr)}${mark(ACCESS, g.access)}</div>${over(s) ? '' : `<div class="go-line" style="--c:${g.ready ? 'var(--good)' : 'var(--warn)'}">${g.ready ? '✓ Ready to work · تقدر تبدأ شغل' : `Do not start yet, waiting for ${why} · متبدأش لسه`}${g.note ? `<small dir="auto">${esc(g.note)}</small>` : ''}</div>`}`;
 }
+// the e-mail that gives access to the site, sent by the office: open it, or save it on the phone and forward it to the team
+const mailHtml = (s, big) => (!s.mail ? '' : `<div class="mail"><div class="m1"><b>📩 Access e-mail · <bdi>ميل الأكسس</bdi></b><span class="muted">${esc(when(s.mail.at))}</span></div>
+  ${s.mail.photos.length === 1 || big ? s.mail.photos.map((p) => `<div class="${big ? 'big' : 'one'}">${thumbs([p], data.files)}<a class="btn primary" href="${esc(saveLink(p, data.files))}" download="${esc(p.name)}">⬇ Download · حمّل الصورة</a></div>`).join('') : thumbs(s.mail.photos, data.files)}</div>`);
 const asked = (s) => data.requests.filter((r) => r.kind === s.kind && r.site_id === s.siteId);
 const reqPill = (r) => `<span class="pill" style="--c:${REQ[r.state].c}"><span class="dot"></span>${REQ[r.state].label} · ${REQ[r.state].ar}</span>`;
 // tell the supplier once when the office answered
@@ -159,7 +166,11 @@ function answers() {
   // and once when a site becomes ready to work
   const old = localStorage.getItem('lte_ready'), ready = data.sites.filter((s) => s.gate.ready && !over(s)).map((s) => s.key), now = old === null ? [] : ready.filter((k) => !JSON.parse(old).includes(k)).map((k) => data.sites.find((s) => s.key === k).siteId);
   localStorage.setItem('lte_ready', JSON.stringify(ready));
-  if (now.length) toast(now.length > 1 ? `${now.length} sites are ready to work · ${now.length} سايت جاهزين للشغل` : `${now[0]} is ready to work · جاهز، تقدر تبدأ`);
+  // and once when the office sends the e-mail of an access issue
+  const had = JSON.parse(localStorage.getItem('lte_mails') || '[]'), mails = data.sites.filter((s) => s.mail), got = mails.filter((s) => !had.includes(s.key + s.mail.at));
+  localStorage.setItem('lte_mails', JSON.stringify(mails.map((s) => s.key + s.mail.at)));
+  if (got.length) toast(got.length > 1 ? `Access e-mails for ${got.length} sites · الأكسس اتحل في ${got.length} سايت` : `${got[0].siteId}: access clear, the e-mail is here · الأكسس اتحل والميل موجود`);
+  else if (now.length) toast(now.length > 1 ? `${now.length} sites are ready to work · ${now.length} سايت جاهزين للشغل` : `${now[0]} is ready to work · جاهز، تقدر تبدأ`);
   if (fresh.length) toast(fresh.length > 1 ? `${fresh.length} requests answered · اترد على ${fresh.length} طلبات` : `${fresh[0].site_id}: ${REQ[fresh[0].state].label} · طلبك ${REQ[fresh[0].state].ar}`, fresh[0].state === 'rejected');
 }
 const label = (s) => (data.tabs.find((t) => t.key === s.tab) || {}).label || s.tab;
@@ -179,14 +190,14 @@ function render() {
     return `<article class="card site" data-k="${esc(s.key)}">
       <div class="top"><div class="sid num">${siteName(s.siteId)}</div><span class="kind">${esc(label(s))}</span></div>
       <div class="acts">${acts.map(([h, v]) => `<div><span>${esc(h)}</span><b style="font-weight:500">${esc(v)}</b></div>`).join('')}</div>
-      ${gateHtml(s)}
+      ${gateHtml(s)}${over(s) ? '' : mailHtml(s)}
       ${s.last ? `<div class="lastfb"><div class="l1"><span class="pill" style="--c:${st?.c}"><span class="dot"></span>${esc(st?.label || s.last.status)}</span>
         <span class="muted">${s.last.today ? esc(when(s.last.at)) : 'last report · ' + dayLabel(s.last.day)}</span></div>${s.last.text ? `<p dir="auto">${esc(s.last.text)}</p>` : ''}</div>` : ''}
-      ${asked(s)[0] ? `<div class="lastfb"><div class="l1"><b style="font-weight:600">Request · طلب</b>${reqPill(asked(s)[0])}</div><p dir="auto">${esc(asked(s)[0].text)}</p>${asked(s)[0].reply ? `<p class="muted" dir="auto">↳ ${esc(asked(s)[0].reply)}</p>` : ''}</div>` : ''}
+      ${asked(s)[0] ? `<div class="lastfb"><div class="l1"><b style="font-weight:600">Request · طلب</b>${reqPill(asked(s)[0])}</div><p dir="auto">${esc(asked(s)[0].text)}</p>${asked(s)[0].reply ? `<p class="muted" dir="auto">↳ ${esc(asked(s)[0].reply)}</p>` : ''}${thumbs(asked(s)[0].photos, data.files)}</div>` : ''}
       ${!s.last?.today ? '<div class="need">Waiting for feedback · محتاج فيدباك</div>' : ''}
     </article>`;
   }).join('');
-  $('list').querySelectorAll('.site').forEach((el) => el.onclick = () => openSite(el.dataset.k));
+  $('list').querySelectorAll('.site').forEach((el) => el.onclick = (e) => { if (!e.target.closest('a')) openSite(el.dataset.k); });
 }
 let pick = null;
 // the phone's back button closes the sheet instead of leaving the app
@@ -197,21 +208,22 @@ function openSheet(title, html) {
 }
 function hideSheet() { $('sheet').classList.remove('open'); $('shade').classList.remove('open'); document.body.style.overflow = ''; }
 function closeSheet() { if (history.state?.sheet) history.back(); else hideSheet(); }
-window.addEventListener('popstate', hideSheet);
+window.addEventListener('popstate', () => { if (!closePhoto()) hideSheet(); });
 $('shade').onclick = closeSheet;
 async function openSite(key) {
   const s = data.sites.find((x) => x.key === key); if (!s) return;
-  pick = s.last?.today && s.last.status !== 'done' ? s.last.status : null;
+  const mine = s.last?.today && CHOICES.some(([k]) => k === s.last.status); // Done and Access solved are the office's words
+  pick = mine ? s.last.status : null;
   openSheet(`<h3 class="num" style="flex:1">${siteName(s.siteId)}</h3><span class="kind">${esc(label(s))}</span>`, `
     <div class="acts">${keyFields(s).map(([h, v]) => `<div><span>${esc(h)}</span><b style="font-weight:500">${esc(v)}</b></div>`).join('')}</div>
-    ${gateHtml(s)}
+    ${gateHtml(s)}${mailHtml(s, true)}
     ${s.last?.today && s.last.status === 'done' ? '<div class="note" style="--warn:var(--good)">✓ The office marked this site Done · السايت خلص</div>' : ''}
     <div class="sec">What happened today? · إيه اللي حصل؟</div>
     <div class="st-grid" style="margin-top:8px">${CHOICES.map(([k, v]) =>
       `<button class="st ${k === pick ? 'on' : ''}" data-s="${k}" style="--c:${v.c}"><span class="dot"></span><span><b>${v.label}</b><small>${v.ar}</small></span></button>`).join('')}</div>
-    <textarea class="input" id="txt" dir="auto" maxlength="1000" placeholder="Write the details… اكتب التفاصيل">${esc(s.last?.today ? s.last.text : '')}</textarea>
+    <textarea class="input" id="txt" dir="auto" maxlength="1000" placeholder="Write the details… اكتب التفاصيل">${esc(mine ? s.last.text : '')}</textarea>
     <button class="btn primary send" id="send">Send feedback · ابعت</button>
-    ${asked(s).length ? `<div class="sec">My requests · طلباتي</div><div class="hist">${asked(s).map((r) => `<div>${reqPill(r)} <span class="muted">${esc(when(r.created_at))}</span><p dir="auto" style="margin:5px 0 0">${esc(r.text)}</p>${r.reply ? `<p class="muted" dir="auto" style="margin:4px 0 0">↳ ${esc(r.reply)}</p>` : ''}</div>`).join('')}</div>` : ''}
+    ${asked(s).length ? `<div class="sec">My requests · طلباتي</div><div class="hist">${asked(s).map((r) => `<div>${reqPill(r)} <span class="muted">${esc(when(r.created_at))}</span><p dir="auto" style="margin:5px 0 0">${esc(r.text)}</p>${r.reply ? `<p class="muted" dir="auto" style="margin:4px 0 0">↳ ${esc(r.reply)}</p>` : ''}${thumbs(r.photos, data.files)}</div>`).join('')}</div>` : ''}
     <button class="btn ask" id="ask">＋ Request something · اطلب حاجة للسايت</button>
     <div id="askBox" hidden>${QUICK.map(([en, ar]) => `<button class="btn quick" data-quick="${en}">${en} · ${ar}</button>`).join('')}
       <textarea class="input" id="rtxt" dir="auto" maxlength="1000" placeholder="Or write what you need… أو اكتب محتاج إيه"></textarea>
@@ -243,7 +255,7 @@ async function openSite(key) {
   try {
     const h = await api('/api/my/history?key=' + encodeURIComponent(key));
     $('hist').innerHTML = h.history.length ? h.history.map((f) => `<div><span class="pill" style="--c:${STATUS[f.status]?.c}"><span class="dot"></span>${esc(STATUS[f.status]?.label || f.status)}</span>
-      <span class="muted"> ${f.author === SHEET ? dayLabel(f.day) + ' · from the plan sheet' : esc(when(f.created_at))}</span><p dir="auto" style="margin:5px 0 0">${esc(f.text)}</p></div>`).join('') : '<div class="muted">No feedback yet</div>';
+      <span class="muted"> ${f.author === SHEET ? dayLabel(f.day) + ' · from the plan sheet' : esc(when(f.created_at))}</span><p dir="auto" style="margin:5px 0 0">${esc(f.text)}</p>${thumbs(f.photos, data.files)}</div>`).join('') : '<div class="muted">No feedback yet</div>';
   } catch { $('hist').innerHTML = ''; }
 }
 function openMenu(nag) {

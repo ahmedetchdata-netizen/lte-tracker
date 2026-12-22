@@ -1,0 +1,9 @@
+name = "lte-files"
+main = "src/files.js"
+compatibility_date = "2026-12-01"
+workers_dev = true
+
+[[d1_databases]]
+binding = "DB"
+database_name = "lte-tracker"
+database_id = "87cfce1d-6ebe-406b-bdd5-55575375302e"

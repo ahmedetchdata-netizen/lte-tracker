@@ -5,6 +5,7 @@ export const STATUS = {
   integration: { label: 'Need integration', ar: 'محتاج انتجريشن', c: 'var(--s8)' },
   done: { label: 'Done', ar: 'خلص', c: 'var(--good)' },
   access: { label: 'Access issue', ar: 'مشكلة دخول', c: 'var(--bad)' },
+  access_ok: { label: 'Access solved', ar: 'الأكسس اتحل', c: 'var(--s9)' }, // set by the office
   material: { label: 'Material / power issue', ar: 'مشكلة مواد / باور', c: 'var(--warn)' },
   hold: { label: 'On hold / other', ar: 'متوقف / أخرى', c: 'var(--accent)' },
 };

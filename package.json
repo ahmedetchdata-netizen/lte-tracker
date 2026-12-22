@@ -7,7 +7,7 @@
     "test": "node --test test/files.test.mjs",
     "test:api": "node test/api.mjs",
     "build": "node scripts/embed.mjs",
-    "deploy": "node scripts/embed.mjs && wrangler deploy",
+    "deploy": "node scripts/embed.mjs && wrangler deploy -c wrangler.files.toml && wrangler deploy",
     "dev": "node scripts/embed.mjs && wrangler dev"
   },
   "keywords": [],

@@ -137,6 +137,7 @@
   table.list .sid { white-space: nowrap; }
   .nb { white-space: nowrap; min-width: 20px; height: 20px; padding: 0 5px; border-radius: 10px; background: var(--bad); color: #fff; font-size: 11.5px; line-height: 20px; text-align: center; margin-left: auto; } .nb + .count { display: none; }
   .who { display: flex; align-items: center; gap: 12px; margin-bottom: 14px; font-weight: 600; } .who select { width: auto; min-width: 210px; flex: 0 1 320px; }
+  .rq .pics { grid-column: 1 / -1; } .rq .pics.sent { margin-top: 9px; } .rq .addpic { padding: 8px 10px; }
   /* whose sites the page is about */
   .pickbar { display: flex; gap: 10px; margin-bottom: 14px; } .pickbar label { display: flex; align-items: center; gap: 9px; font-size: 13px; font-weight: 600; min-width: 0; flex: 0 1 330px; }
   .pickbar span { color: var(--ink2); } .pickbar select { flex: 1; width: 100%; min-width: 0; min-height: 42px; padding: 8px 12px; text-overflow: ellipsis; } .pickbar select.on { border-color: var(--main); box-shadow: 0 0 0 1px var(--main); }
@@ -150,6 +151,7 @@
   .gt { font-size: 12px; margin-top: 5px; display: flex; gap: 10px; } .sc .gt { flex-wrap: wrap; } .gt span { color: var(--c); white-space: nowrap; }
   .pickrow { display: grid; grid-template-columns: 62px repeat(3, minmax(0, 1fr)); gap: 7px; align-items: center; margin-bottom: 8px; font-size: 13px; }
   .pickrow button { min-height: 42px; padding: 0 4px; border-radius: 12px; border: 1px solid var(--line); background: var(--card2); cursor: pointer; font-size: 13px; }
+  @media (max-width: 350px) { .pickrow { grid-template-columns: 54px repeat(3, minmax(0, 1fr)); gap: 5px; } .pickrow button { font-size: 11.5px; } }
   .pickrow button.on { border-color: var(--c); background: color-mix(in srgb, var(--c) 18%, var(--card2)); color: var(--c); font-weight: 600; }
   .bulk { display: flex; gap: 8px; flex-wrap: wrap; margin-bottom: 12px; }
   .btn.good { background: color-mix(in srgb, var(--good) 22%, var(--card2)); border-color: color-mix(in srgb, var(--good) 55%, transparent); color: var(--good); }
@@ -270,6 +272,7 @@ import { api, toast, esc, initTone, toggleTone, STATUS, NO_FB, ISSUE, REQ, CR, A
 import { ring, donut, rankBars, capsules, area, radar, spark, CHART_CSS } from '/js/charts.js';
 import { parseWorkbook } from '/js/parser.js';
 import { writeProgress } from '/js/export.js';
+import { closePhoto, photoBox, photosFor, sent as sentOff, takePhotos, thumbs, unsent, wordsFor } from '/js/photos.js';
 initTone();
 document.head.insertAdjacentHTML('beforeend', `<style>${CHART_CSS}</style>`);
 const $ = (id) => document.getElementById(id);
@@ -417,6 +420,7 @@ function openOver(el) { el.classList.add('open'); $('shade').classList.add('open
 function closeNow() { ['drawer', 'tools', 'cal', 'shade'].forEach((i) => $(i).classList.remove('open')); }
 function closeOver() { if (history.state?.over) history.back(); else closeNow(); }
 window.addEventListener('popstate', (e) => {
+  if (closePhoto()) return;
   closeNow();
   const v = e.state?.v || 'dash', d = e.state?.day || null;
   if (d !== day && live) { view = v; day = d; show(); } else if (v !== view) { view = v; render(); }
@@ -441,9 +445,9 @@ function navRender() {
   $('pwBanner').hidden = !weakPw || !['dash', 'set'].includes(view);
   $('askBanner').hidden = !todoN || !['dash', 'cband', 'refarm'].includes(view);
   if (todoN) {
-    const all = [...T.req.map((x) => [owner(x), x.supplier, x.site_id]), ...T.int.filter((x) => !x.sent).map(({ s }) => [owner(s), s.supplier, s.site_id]), ...T.close.map((s) => [owner(s), s.supplier, s.site_id])];
+    const all = [...T.acc.map((s) => [owner(s), s.supplier, s.site_id]), ...T.req.map((x) => [owner(x), x.supplier, x.site_id]), ...T.int.filter((x) => !x.sent).map(({ s }) => [owner(s), s.supplier, s.site_id]), ...T.close.map((s) => [owner(s), s.supplier, s.site_id])];
     const by = {}; for (const [o] of all) by[o || 'no owner'] = (by[o || 'no owner'] || 0) + 1;
-    const what = [T.req.length && plural(T.req.length, 'request'), T.int.some((x) => !x.sent) && `${T.int.filter((x) => !x.sent).length} need integration`, T.close.length && `${T.close.length} CR to close`].filter(Boolean).join(' · ');
+    const what = [T.acc.length && plural(T.acc.length, 'access issue'), T.req.length && plural(T.req.length, 'request'), T.int.some((x) => !x.sent) && `${T.int.filter((x) => !x.sent).length} need integration`, T.close.length && `${T.close.length} CR to close`].filter(Boolean).join(' · ');
     $('askBanner').firstElementChild.textContent = `🔔 ${what}${all.length === 1 ? ` · ${supName(all[0][1])} · ${all[0][2]}` : ''}${boss && !F.own ? ` · ${Object.entries(by).map(([o, n]) => (all.length > 1 ? `${o} (${n})` : o)).join(', ')}` : ''}`;
   }
   const lost = boss && live?.plan ? live.sites.filter((s) => !owner(s)).length : 0; // nobody but the admin sees these
@@ -502,7 +506,7 @@ function calRender() {
 const plural = (n, w) => `${n} ${w}${n === 1 ? '' : 's'}`;
 const tile = (c, ic, cap, fig, note, sp = '') => `<div class="card tile" style="--c:${c}"><div class="cap"><span class="ic">${svg(ic, 17)}</span>${cap}</div>
     <div class="row"><div><div class="fig num">${fig}</div><div class="note">${note}</div></div>${sp}</div></div>`;
-const ORDER = ['working', 'team_on_site', 'integration', 'done', 'access', 'material', 'hold', 'not_started', 'none'];
+const ORDER = ['working', 'team_on_site', 'integration', 'done', 'access_ok', 'access', 'material', 'hold', 'not_started', 'none'];
 const busyNote = (c) => `${c.team_on_site || 0} on site · ${c.working || 0} working${c.integration ? ` · ${c.integration} need integration` : ''}`;
 const noMatch = () => { $('view').innerHTML = `<div class="card"><div class="muted">${ov.sites.length || boss ? 'No sites match these filters.' : `No site is under your name ${day ? 'on this day' : "in today's plan"}.`}</div></div>`; };
 function wireDash() {
@@ -708,8 +712,9 @@ async function openSite(key) {
   $('drawer').innerHTML = `<div class="dh" style="display:flex;align-items:center;gap:10px"><h2 style="margin:0;flex:1;font-size:22px">${sidHtml(s.site_id)}</h2><button class="btn ghost" id="dx" aria-label="Close">✕</button></div>
     <div style="margin-top:6px;display:flex;gap:8px;flex-wrap:wrap">${pillSt(stOf(s))}<span class="pill" style="--c:var(--ink2)">${esc(tabLabel(s))}</span><span class="pill co" style="--c:var(--s3)">${esc(supName(s.supplier))}</span>${boss ? '' : owner(s) && people(owner(s)).length > 1 ? `<span class="pill" style="--c:var(--ink2)">${esc(owner(s))}</span>` : ''}${s.excel_row ? `<span class="pill" style="--c:var(--ink2)">Row ${s.excel_row}</span>` : ''}</div>
     ${s.flags.length ? `<div class="flag" style="margin-top:10px">⚠ ${esc(flagText(s.flags))}</div>` : ''}
+    <div id="dtodo"></div>
     ${mine.length ? `<div class="sec">Requests</div><div class="rqs">${mine.map((r) => reqHtml(r, true)).join('')}</div>` : ''}
-    <div id="down"></div><div id="dtodo"></div><div class="sec">CR and access</div><div id="dg"></div>
+    <div id="down"></div><div class="sec">CR and access</div><div id="dg"></div>
     <div class="sec">${cur ? 'Add feedback (from a call)' : planned ? `Correct the report of ${dayLabel(planned)}` : 'Update this site'}</div>
     <div class="st-grid">${Object.entries(STATUS).map(([k, v]) => `<button class="st ${k === st ? 'on' : ''}" data-s="${k}" style="--c:${v.c}"><span class="dot"></span>${v.label}</button>`).join('')}</div>
     <textarea class="input" id="ftxt" style="margin-top:10px;min-height:80px" dir="auto" placeholder="What happened on site">${esc(last?.text || '')}</textarea>
@@ -720,7 +725,8 @@ async function openSite(key) {
   $('dx').onclick = closeOver;
   wireReqs($('drawer'), closeOver);
   const job = todoAll(), wi = job.int.find((x) => jobKey(x.s) === jobKey(s)), wc = job.close.find((x) => jobKey(x) === jobKey(s));
-  $('dtodo').innerHTML = wi ? `<div class="sec">To do</div>${intHtml(wi, true)}` : wc ? `<div class="sec">To do</div>${closeHtml(wc, true)}` : '';
+  const bad = job.acc.find((x) => jobKey(x) === jobKey(s));
+  $('dtodo').innerHTML = bad ? `<div class="sec">To do</div>${accHtml(bad, true)}` : wi ? `<div class="sec">To do</div>${intHtml(wi, true)}` : wc ? `<div class="sec">To do</div>${closeHtml(wc, true)}` : '';
   wireTodo($('dtodo'), closeOver);
   gatePick($('dg'), s); if (boss) ownerPick($('down'), s);
   $('drawer').querySelectorAll('.st').forEach((b) => b.onclick = () => { st = b.dataset.s; $('drawer').querySelectorAll('.st').forEach((x) => x.classList.toggle('on', x === b)); });
@@ -744,7 +750,7 @@ async function openSite(key) {
     const on = new Set(hist.days.map((d) => d.day).filter((d) => (hist.sites[d] || []).some((r) => jobKey(r) === jobKey(s))));
     const days = [...new Set([...on, ...h.history.map((f) => f.day)])].sort().reverse(), listed = s.listed || hist.scope.find((r) => jobKey(r) === jobKey(s));
     box.innerHTML = days.map((d) => { const L = h.history.filter((f) => f.day === d);
-      return `<div style="--c:${L.length ? stInfo(L[0].status).c : 'var(--line)'}"><b>${weekday(d)} ${dayLabel(d)}</b>${L.map((f) => `<p>${pillSt(f.status)} <span class="muted">${esc(stamp(f, d))}${f.author === SHEET ? '' : ' · ' + esc(f.author === ME.username ? 'you' : supName(f.author))}</span>${f.text ? `<br><span dir="auto">${esc(f.text)}</span>` : ''}</p>`).join('') || '<p class="muted">Planned, nobody reported</p>'}</div>`; }).join('')
+      return `<div style="--c:${L.length ? stInfo(L[0].status).c : 'var(--line)'}"><b>${weekday(d)} ${dayLabel(d)}</b>${L.map((f) => `<p>${pillSt(f.status)} <span class="muted">${esc(stamp(f, d))}${f.author === SHEET ? '' : ' · ' + esc(f.author === ME.username ? 'you' : supName(f.author))}</span>${f.text ? `<br><span dir="auto">${esc(f.text)}</span>` : ''}</p>${thumbs(f.photos, filesUrl)}`).join('') || '<p class="muted">Planned, nobody reported</p>'}</div>`; }).join('')
       + (listed ? `<div style="--c:${listed.status ? stInfo(listed.status).c : 'var(--line)'}"><b>Before the daily plans</b><p>${pillSt(listed.status || 'none')}${listed.text ? ` <span dir="auto">${esc(listed.text)}</span>` : ''}</p></div>` : '');
   } catch (e) { box.innerHTML = `<div class="muted">${esc(e.message)}</div>`; }
 }
@@ -752,7 +758,7 @@ async function openSite(key) {
 // ---------- requests from suppliers ----------
 // A request belongs to the owner of its site: it shows on that owner's login, and to the admin. The badge, the banner and the
 // alerts follow the company and owner picked on top.
-let reqs = [], clr = {}, fid = 0, reqSig = '', reqTab = 'req', newest = 0;
+let reqs = [], clr = {}, fid = 0, reqSig = '', reqTab = '', newest = 0, filesUrl = '';
 // give sites to an owner; '' = back to what the plan says
 async function giveOwner(list, name) {
   const r = await api('/api/admin/owner', { method: 'POST', body: { keys: list.map(jobKey), owner: name } });
@@ -773,8 +779,8 @@ const askMark = (s, sep = ' · ') => { const n = allOpen().filter((r) => jobKey(
 function reqHtml(r, inSite) {
   return `<div class="rq" style="--c:${REQ[r.state].c}"><div class="r1">${inSite ? `<span class="muted">${esc(when(r.created_at))}</span>` : `<span data-site="${esc(r.site_key)}">${sidHtml(r.site_id)}</span>`}${reqPill(r)}</div>
     ${inSite ? '' : `<div class="r2"><span class="co">${esc(supName(r.supplier))}</span> · ${esc({ cband: 'C-Band', refarm: 'Refarming' }[r.kind] || r.kind)} · ${esc(when(r.created_at))}</div>`}
-    <p dir="auto">${esc(r.text)}</p>${r.reply ? `<p class="ans" dir="auto">↳ ${esc(r.reply)}</p>` : ''}
-    ${r.state === 'open' ? `<div class="go"><input class="input" data-reply="${r.id}" dir="auto" maxlength="500" placeholder="Reply (optional)"><button class="btn good" data-ans="solved" data-id="${r.id}">✓ Solved</button><button class="btn ghost danger" data-ans="rejected" data-id="${r.id}">✕ Not solved</button></div>`
+    <p dir="auto">${esc(r.text)}</p>${r.reply ? `<p class="ans" dir="auto">↳ ${esc(r.reply)}</p>` : ''}${thumbs(r.photos, filesUrl)}
+    ${r.state === 'open' ? `<div class="go">${photoBox('r:' + r.id, 'Add a photo')}<input class="input" data-reply="${r.id}" dir="auto" maxlength="500" placeholder="Reply (optional)"><button class="btn good" data-ans="solved" data-id="${r.id}">✓ Solved</button><button class="btn ghost danger" data-ans="rejected" data-id="${r.id}">✕ Not solved</button></div>`
       : `<div class="r2">${esc(when(r.closed_at))}${r.closed_by ? ` · by ${esc(r.closed_by)}` : ''} · <button class="btn ghost" data-ans="open" data-id="${r.id}" style="min-height:36px;padding:4px 12px">Open again</button></div>`}</div>`;
 }
 function wireReqs(el, after) {
@@ -782,8 +788,8 @@ function wireReqs(el, after) {
   el.querySelectorAll('[data-ans]').forEach((b) => b.onclick = async () => {
     b.disabled = true;
     try {
-      await api('/api/admin/request', { method: 'POST', body: { id: Number(b.dataset.id), state: b.dataset.ans, reply: el.querySelector(`[data-reply="${b.dataset.id}"]`)?.value || '' } });
-      toast('Saved ✓ The supplier sees it in the app'); await loadReqs(); after(); render();
+      await api('/api/admin/request', { method: 'POST', body: { id: Number(b.dataset.id), state: b.dataset.ans, reply: el.querySelector(`[data-reply="${b.dataset.id}"]`)?.value || '', photos: photosFor('r:' + b.dataset.id) } });
+      sentOff('r:' + b.dataset.id); toast('Saved ✓ The supplier sees it in the app'); await loadReqs(); after(); render();
     } catch (e) { toast(e.message, true); b.disabled = false; }
   });
 }
@@ -794,21 +800,28 @@ let memo = {};
 function gate(s) { const now = byJob().get(jobKey(s)); return gateOf((now || s).data, clr[jobKey(s)], now ? live.plan.day : s.days?.at(-1) || ov.plan.day); }
 // made of the last word on every site; text that came out of an uploaded sheet is history, not work to do
 function todoAll() {
-  if (!live?.plan || !hist) return { int: [], close: [], gate: [] };
+  if (!live?.plan || !hist) return { acc: [], int: [], close: [], gate: [] };
   byJob(); if (memo.all && memo.hist === hist && memo.clr === clr) return memo.all;
   const J = together().sites.filter((s) => s.last?.day && s.last.author !== SHEET), c = (s) => clr[jobKey(s)] || {}, late = (a, b) => (a.last.created_at < b.last.created_at ? 1 : -1);
   memo.hist = hist; memo.clr = clr;
   return (memo.all = {
+    acc: [...byJob().values()].filter((s) => gate(s).access === 'problem').sort((a, b) => ((a.last?.created_at || '') < (b.last?.created_at || '') ? 1 : -1)),
     int: J.filter((s) => s.last.status === 'integration').sort(late).map((s) => ({ s, sent: c(s).sent === s.last.id })),
     close: J.filter((s) => s.last.status === 'done' && !(c(s).cr === 'closed' && c(s).cr_day >= s.last.day)).sort(late),
     gate: live.sites.filter((s) => !(s.last?.plan_id === live.plan.baseId && ['done', 'integration'].includes(s.last.status))),
   });
 }
 function todo() {
-  const T = todoAll(), out = { req: live ? openReqs() : [], int: T.int.filter((x) => fitsNow(x.s)), close: T.close.filter(fitsNow), gate: T.gate.filter(fitsNow) };
-  return { ...out, n: out.req.length + out.int.filter((x) => !x.sent).length + out.close.length };
+  const T = todoAll(), out = { acc: T.acc.filter(fitsNow), req: live ? openReqs() : [], int: T.int.filter((x) => fitsNow(x.s)), close: T.close.filter(fitsNow), gate: T.gate.filter(fitsNow) };
+  return { ...out, n: out.acc.length + out.req.length + out.int.filter((x) => !x.sent).length + out.close.length };
 }
 const siteLine = (s) => [`<span class="co">${esc(supName(s.supplier))}</span>`, esc(tabLabel(s)), esc(region(s))].filter(Boolean).join(' · ');
+// an access issue: the photo of the e-mail that solves it goes to the supplier, and the access turns clear
+const accHtml = (s, inSite) => { const g = gate(s), k = jobKey(s), f = s.last;
+  return `<div class="rq" style="--c:${ACCESS.problem.c}"><div class="r1">${inSite ? '<span>Solve the access</span>' : `<span data-site="${esc(s.site_key)}">${sidHtml(s.site_id)}</span>`}<span class="pill" style="--c:${STATUS.access.c}"><span class="dot"></span>${STATUS.access.label}</span></div>
+    <div class="r2">${siteLine(s)}${f ? ` · ${esc(stamp(f, live.plan.day))}` : ''}</div>${f?.text ? `<p dir="auto">${f.status === 'access' ? '' : `${esc(STATUS[f.status]?.label || '')}: `}${esc(f.text)}</p>` : ''}
+    <div class="go">${photoBox('a:' + k, 'Add the e-mail photo')}<input class="input" data-say="a:${esc(k)}" dir="auto" maxlength="1000" placeholder="Message (optional)" value="${esc(wordsFor('a:' + k))}">
+      <button class="tg" style="--c:${CR[g.cr].c}" data-gate="${esc(k)}" data-set="cr" data-v="${g.cr === 'approved' ? 'wait' : 'approved'}">${g.cr === 'approved' ? '✓ ' : ''}${CR[g.cr].label}</button><button class="btn good" data-acc="${esc(k)}">✓ Send, access clear</button></div></div>`; };
 const intHtml = ({ s, sent }, inSite) => `<div class="rq" style="--c:${STATUS.integration.c}"><div class="r1">${inSite ? '<span>Need integration</span>' : `<span data-site="${esc(s.site_key)}">${sidHtml(s.site_id)}</span>`}
     <span class="pill" style="--c:${sent ? 'var(--main)' : 'var(--warn)'}"><span class="dot"></span>${sent ? 'With the integration team' : 'Not sent yet'}</span></div>
     <div class="r2">${siteLine(s)} · ${esc(stamp(s.last, live.plan.day))}</div>${s.last.text ? `<p dir="auto">${esc(s.last.text)}</p>` : ''}
@@ -851,6 +864,12 @@ function wireTodo(el, after) {
     await api('/api/my/feedback', { method: 'POST', body: { key: s.planKey, day: s.days.at(-1), status: 'done', text: 'Integrated' } });
     toast(`${s.site_id} is Done ✓ Its CR is now waiting to be closed`); after(); await load(); await loadReqs(); render();
   }));
+  el.querySelectorAll('[data-acc]').forEach((b) => b.onclick = run(b, async () => {
+    const k = b.dataset.acc, s = byJob().get(k), photos = photosFor('a:' + k);
+    if (!photos.length && !confirm(`Send to ${supName(s.supplier)} without a photo?`)) return;
+    const r = await api('/api/my/feedback', { method: 'POST', body: { key: s.site_key, status: 'access_ok', text: wordsFor('a:' + k), photos } });
+    sentOff('a:' + k); toast(r.full ? 'Sent ✓ The storage for photos is almost full' : `${s.site_id}: solved ✓ ${supName(s.supplier)} gets it in the app`); after(); await load(); await loadReqs(); render();
+  }));
   el.querySelectorAll('[data-close]').forEach((b) => b.onclick = run(b, async () => { await setClear([{ key: b.dataset.close, cr: 'closed', day: todoAll().close.find((s) => jobKey(s) === b.dataset.close)?.last.day }]); toast('CR closed ✓'); after(); }));
   el.querySelectorAll('[data-gate]').forEach((b) => b.onclick = run(b, () => setClear([{ key: b.dataset.gate, [b.dataset.set]: b.dataset.v }])));
   el.querySelectorAll('[data-every]').forEach((b) => b.onclick = run(b, async () => {
@@ -861,13 +880,14 @@ function wireTodo(el, after) {
 function reqView() {
   const T = todo(), old = reqs.filter((x) => fitsNow(x) && x.state !== 'open'), ask = 'Notification' in window && Notification.permission === 'default';
   const G = T.gate, left = G.filter((s) => !gate(s).ready).length, unsent = T.int.filter((x) => !x.sent).length;
-  const TABS = { req: ['Requests', T.req.length], int: ['Need integration', T.int.length], close: ['Close CR', T.close.length], gate: ['CR & access', left], old: ['Answered', old.length] };
+  reqTab ||= ['acc', 'req', 'int', 'close'].find((k) => T[k].length) || 'acc';
+  const TABS = { acc: ['Access issues', T.acc.length], req: ['Requests', T.req.length], int: ['Need integration', T.int.length], close: ['Close CR', T.close.length], gate: ['CR & access', left], old: ['Answered', old.length] };
   // the admin sees the work by owner, an owner by company
   const by = (s) => (boss && !F.own ? owner(s) : supName(s.supplier));
-  const [list, own, html, none] = { req: [T.req, by, (x) => reqHtml(x), 'No requests waiting ✓'], int: [T.int, (x) => by(x.s), (x) => intHtml(x), 'No site waits for integration ✓'], close: [T.close, by, (s) => closeHtml(s), 'No CR to close ✓'],
+  const [list, own, html, none] = { acc: [T.acc, by, (s) => accHtml(s), 'No access issues ✓'], req: [T.req, by, (x) => reqHtml(x), 'No requests waiting ✓'], int: [T.int, (x) => by(x.s), (x) => intHtml(x), 'No site waits for integration ✓'], close: [T.close, by, (s) => closeHtml(s), 'No CR to close ✓'],
     gate: [G, by, gateHtml, 'No sites here'], old: [old, by, (x) => reqHtml(x), 'Nothing here yet'] }[reqTab];
   const groups = new Map(); for (const x of list) { const k = own(x); if (!groups.has(k)) groups.set(k, []); groups.get(k).push(x); }
-  const tip = { int: 'The supplier finished and the site needs integration. Copy it for the integration team; when they confirm, mark it Done.', close: 'These sites are Done. Close the CR of each one, then press the button.',
+  const tip = { acc: `Add the photo of the e-mail and send it: the issue is solved, the access turns clear, and the supplier opens and downloads the photo in the app. If the CR is approved too, press "CR waiting" first.${phone.matches ? '' : ' You can also paste a screenshot with Ctrl+V.'}`, int: 'The supplier finished and the site needs integration. Copy it for the integration team; when they confirm, mark it Done.', close: 'These sites are Done. Close the CR of each one, then press the button.',
     gate: "The supplier sees \"Ready to work\" once the CR is approved and the access is clear. Press a button to change it. The plan's own CR and Access columns are read too." }[reqTab];
   const cr0 = G.filter((s) => gate(s).cr !== 'approved').length, ac0 = G.filter((s) => gate(s).access !== 'clear').length;
   $('view').innerHTML = `<div class="toolbar"><div class="chips" style="display:flex;gap:8px">${Object.entries(TABS).map(([k, [l, n]]) => `<button class="chip ${k === reqTab ? 'on' : ''}" data-rt="${k}">${l} <span class="num">${n}</span></button>`).join('')}</div>
@@ -887,11 +907,12 @@ async function loadReqs() {
   const x = await api('/api/admin/requests'), sig = JSON.stringify(x), first = !reqSig, was = { fid, newest };
   if (sig === reqSig) return false;
   if (!first && x.fid !== fid) await load('data'); // somebody reported
-  reqSig = sig; reqs = x.requests; fid = x.fid; newest = reqs[0]?.id || 0;
+  reqSig = sig; reqs = x.requests; fid = x.fid; filesUrl = x.files; newest = reqs[0]?.id || 0;
   clr = Object.fromEntries(x.clearance.map((c) => [c.site_key, c]));
   if (first || !live) return true;
   const say = (what, o, sup, id, body) => ({ msg: `${what}${boss && o ? ' for ' + o : ''} · ${supName(sup)} · ${id}`, body });
   const news = [...openReqs().filter((q) => q.id > was.newest).map((q) => say('New request', owner(q), q.supplier, q.site_id, q.text)),
+    ...todo().acc.filter((s) => s.last?.status === 'access' && s.last.id > was.fid).map((s) => say('Access issue', owner(s), s.supplier, s.site_id, s.last.text)),
     ...todo().int.filter((i) => !i.sent && i.s.last.id > was.fid).map(({ s }) => say('Need integration', owner(s), s.supplier, s.site_id, s.last.text))];
   if (news.length) {
     const msg = news.length > 1 ? `${news.length} new things to do` : news[0].msg;
@@ -1104,12 +1125,12 @@ function setView() {
   };
 }
 
-$('tone').onclick = toggleTone;
+$('tone').onclick = toggleTone; takePhotos();
 let vw = innerWidth; window.addEventListener('resize', () => { if (innerWidth !== vw) { vw = innerWidth; clearTimeout(window.rz); window.rz = setTimeout(() => { if (!typing()) render(); }, 150); } });
 $('pwGo').onclick = () => { go('set'); $('op').focus(); };
 $('goSet').onclick = () => go('set');
 $('ownBanner').lastElementChild.onclick = () => { F = { sup: '', reg: '', own: '-' }; siteFilter = { q: '', st: 'all' }; fillFilters(); go('sites', null); };
-$('askBanner').lastElementChild.onclick = () => { const T = todo(); reqTab = T.req.length ? 'req' : T.int.some((x) => !x.sent) ? 'int' : 'close'; go('req'); };
+$('askBanner').lastElementChild.onclick = () => { const T = todo(); reqTab = T.acc.length ? 'acc' : T.req.length ? 'req' : T.int.some((x) => !x.sent) ? 'int' : 'close'; go('req'); };
 // never redraw under someone who is typing, choosing or reading a site
 const typing = () => /^(INPUT|SELECT|TEXTAREA)$/.test(document.activeElement?.tagName) || $('shade').classList.contains('open') || ['upload', 'set', 'sup'].includes(view);
 $('reload').onclick = async () => { await Promise.all([load(), loadReqs().catch(() => {})]); render(); toast('Updated'); };
@@ -1125,7 +1146,7 @@ api('/api/me').then((m) => {
 setInterval(() => { if (!document.hidden && !typing()) load(true); }, 60000);
 const pollReqs = async () => { // a half-written reply is never wiped
   if (!live || !(await loadReqs().catch(() => false))) return;
-  const writing = [...document.querySelectorAll('[data-reply]')].some((i) => i.value);
+  const writing = unsent() || [...document.querySelectorAll('[data-reply]')].some((i) => i.value);
   if (!typing() && !writing) render(); else navRender();
 };
 setInterval(pollReqs, 30000);

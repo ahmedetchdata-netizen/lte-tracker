@@ -121,3 +121,17 @@ CREATE TABLE IF NOT EXISTS site_owner (
 );
 CREATE INDEX IF NOT EXISTS site_owner_owner ON site_owner (owner);
 CREATE INDEX IF NOT EXISTS site_owner_supplier ON site_owner (supplier);
+-- photos the office sent with an answer
+CREATE TABLE IF NOT EXISTS photos (
+  id TEXT PRIMARY KEY,                -- random, part of the signed link
+  about TEXT NOT NULL,                -- 'f:' + feedback id (access solved) or 'r:' + request id
+  site_key TEXT NOT NULL,             -- kind + ':' + site code
+  supplier TEXT NOT NULL,             -- who may see it
+  name TEXT NOT NULL,
+  type TEXT NOT NULL,
+  created_at TEXT NOT NULL,
+  created_by TEXT NOT NULL,
+  b64 TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS photos_about ON photos (about);
+CREATE INDEX IF NOT EXISTS photos_supplier ON photos (supplier, about);

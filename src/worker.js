@@ -1,12 +1,13 @@
 // LTE Site Tracker - Cloudflare Worker (API) + static pages from /public (packed by scripts/embed.mjs)
 import STATIC from './static.js';
+import { readPhotos, servePhoto, withLinks } from './photos.js';
 import { cairoDay, gateOf, guessDay, guessStatus, isDay, ownerIn, people, SHEET } from '../public/js/shared.js';
 const DEFAULT_PASSWORD = '1234';
 const SESSION_DAYS = 30;
 const PART = 900000; // characters of base64 per stored file part
 const MAX_TRIES = 8, LOCK_MIN = 10; // wrong passwords for one name from one address, and the wait after them
 
-export const STATUSES = ['not_started', 'team_on_site', 'working', 'integration', 'done', 'access', 'material', 'hold'];
+export const STATUSES = ['not_started', 'team_on_site', 'working', 'integration', 'done', 'access', 'access_ok', 'material', 'hold']; // access_ok: the office solved the access issue
 const DEFAULT_HIDDEN = ['owner', 'po', 'du id', 'mno id', 'base line', 'org name', 'sbc', 'progress'];
 
 const json = (data, status = 200, headers = {}) =>
@@ -175,14 +176,24 @@ async function latestFeedback(env, plan, supplier) {
 }
 
 // CR, access, note and "sent to the integration team" of some sites; what an item leaves out stays as it was
-async function setClearance(env, items, day, by) {
-  await env.DB.prepare(`INSERT INTO clearance (site_key, cr, cr_day, access, access_day, note, sent, updated_at, updated_by)
+const setClearance = (env, items, day, by) => clearanceStatement(env, items, day, by).run();
+function clearanceStatement(env, items, day, by) {
+  return env.DB.prepare(`INSERT INTO clearance (site_key, cr, cr_day, access, access_day, note, sent, updated_at, updated_by)
     SELECT value->>'k', value->>'cr', IIF(value->>'cr' IS NULL, NULL, COALESCE(value->>'d', ?2)), value->>'access', IIF(value->>'access' IS NULL, NULL, ?2), value->>'note', value->>'sent', ?3, ?4
     FROM json_each(?1) WHERE true
     ON CONFLICT(site_key) DO UPDATE SET cr = COALESCE(excluded.cr, cr), cr_day = COALESCE(excluded.cr_day, cr_day), access = COALESCE(excluded.access, access),
       access_day = COALESCE(excluded.access_day, access_day), note = COALESCE(excluded.note, note), sent = COALESCE(excluded.sent, sent),
-      updated_at = excluded.updated_at, updated_by = excluded.updated_by`).bind(JSON.stringify(items), day, now(), by).run();
+      updated_at = excluded.updated_at, updated_by = excluded.updated_by`).bind(JSON.stringify(items), day, now(), by);
 }
+// photos of some answers: { 'f:12': [{ name, url }] }
+async function photosOf(env, abouts) {
+  const out = {}; if (!abouts.length) return out;
+  const { results } = await env.DB.prepare('SELECT id, about, name FROM photos WHERE about IN (SELECT value FROM json_each(?)) ORDER BY rowid').bind(JSON.stringify(abouts)).all();
+  for (const { about, ...p } of await withLinks(env, results)) (out[about] ||= []).push(p);
+  return out;
+}
+const photoStatements = (env, photos, about, bind, job, supplier, by) => photos.map((p) => env.DB.prepare(`INSERT INTO photos (id, about, site_key, supplier, name, type, created_at, created_by, b64) VALUES (?1, ${about}, ?3, ?4, ?5, ?6, ?7, ?8, ?9)`)
+  .bind(p.id, bind, job, supplier, p.name, p.type, now(), by, p.b64));
 
 async function handle(req, env) {
   const url = new URL(req.url);
@@ -253,15 +264,21 @@ async function handle(req, env) {
     const { results: cl } = await env.DB.prepare("SELECT * FROM clearance WHERE site_key IN (SELECT kind || ':' || site_id FROM sites WHERE plan_id=? AND supplier=?)").bind(plan.id, sup).all();
     const clearance = Object.fromEntries(cl.map((c) => [c.site_key, c]));
     const tabs = plan.summary.tabs.map((t) => ({ key: t.key, label: t.label }));
+    // the latest access e-mail of each site stays with it while the access is clear
+    const { results: pics } = await env.DB.prepare(`SELECT id, about, name, site_key, created_at FROM photos WHERE supplier=?2 AND about >= 'f:' AND about < 'f;'
+      AND site_key IN (SELECT kind || ':' || site_id FROM sites WHERE plan_id=?1 AND supplier=?2) ORDER BY created_at DESC, rowid`).bind(plan.id, sup).all();
+    const newest = {}; for (const p of pics) newest[p.site_key] ||= p.about;
+    const mails = {}; for (const { about, site_key, created_at, ...p } of await withLinks(env, pics.filter((p) => newest[p.site_key] === p.about))) (mails[site_key] ||= { at: created_at, photos: [] }).photos.push(p);
     const sites = results.map((s) => {
       const data = JSON.parse(s.data);
       const fields = Object.entries(data).filter(([h, v]) => v && !hidden.has(normHead(h)) && !/^column [a-z]+$/i.test(h));
-      const f = last[s.site_key];
-      return { key: s.site_key, tab: s.tab_key, kind: s.kind, siteId: s.site_id, last4: s.last4, fields, shifted: s.flags.includes('columns_shifted'), gate: gateOf(data, clearance[`${s.kind}:${s.site_id}`], plan.day),
+      const f = last[s.site_key], job = `${s.kind}:${s.site_id}`, gate = gateOf(data, clearance[job], plan.day);
+      return { key: s.site_key, tab: s.tab_key, kind: s.kind, siteId: s.site_id, last4: s.last4, fields, shifted: s.flags.includes('columns_shifted'), gate, mail: gate.access === 'clear' ? mails[job] || null : null,
         last: f ? { status: f.status, text: f.text, at: f.created_at, day: f.day, today: isToday(f, plan) } : null };
     });
     const { results: requests } = await env.DB.prepare('SELECT id, kind, site_id, text, created_at, state, reply, closed_at FROM requests WHERE supplier=? ORDER BY id DESC LIMIT 200').bind(sup).all();
-    return json({ plan: { id: plan.id, filename: plan.filename, uploadedAt: plan.uploaded_at }, tabs, sites, requests });
+    const pr = await photosOf(env, requests.map((r) => 'r:' + r.id));
+    return json({ plan: { id: plan.id, filename: plan.filename, uploadedAt: plan.uploaded_at }, tabs, sites, requests: requests.map((r) => ({ ...r, photos: (r.state !== 'open' && pr['r:' + r.id]) || [] })), files: env.FILES_URL || '' });
   }
 
   if (path === '/api/my/history' && method === 'GET') {
@@ -271,26 +288,36 @@ async function handle(req, env) {
       const s = await env.DB.prepare('SELECT s.kind, s.site_id FROM plans p CROSS JOIN sites s ON s.plan_id = p.id AND s.site_key = ? ORDER BY p.id DESC LIMIT 1').bind(key).first();
       if (!s || !(await allMine([`${s.kind}:${s.site_id}`]))) return fail('This site is not yours', 403);
     }
-    const q = env.DB.prepare(`SELECT f.status, f.text, f.author, f.created_at, json_extract(p.summary, '$.day') day FROM feedback f JOIN plans p ON p.id = f.plan_id
+    const q = env.DB.prepare(`SELECT f.id, f.status, f.text, f.author, f.created_at, json_extract(p.summary, '$.day') day FROM feedback f JOIN plans p ON p.id = f.plan_id
       WHERE f.site_key = ?1 ${sup ? 'AND f.supplier = ?2' : ''} ORDER BY day DESC, f.id DESC LIMIT 200`).bind(...[key, sup].filter((x) => x != null));
-    return json({ history: (await q.all()).results });
+    const { results: history } = await q.all(), pf = await photosOf(env, history.filter((f) => f.status === 'access_ok').map((f) => 'f:' + f.id));
+    return json({ history: history.map((f) => ({ ...f, photos: pf['f:' + f.id] || [] })) });
   }
 
   if (path === '/api/my/feedback' && method === 'POST') {
-    const { key, status: said, text, day } = await req.json().catch(() => ({}));
+    const { key, status: said, text, day, photos } = await req.json().catch(() => ({}));
     // a supplier's work ends at "need integration"; Done is set by the office once the integration team confirms
     const office = me.role !== 'supplier', status = said === 'done' && !office ? 'integration' : said;
-    if (!STATUSES.includes(status)) return fail('Pick a status');
+    if (!STATUSES.includes(status) || (status === 'access_ok' && !office)) return fail('Pick a status');
     const plan = await planOf(env, office ? day : null); // only the office can correct an earlier day
     if (!plan) return fail('No plan yet');
     const site = await env.DB.prepare('SELECT site_key, site_id, kind, supplier FROM sites WHERE plan_id=? AND site_key=?').bind(plan.id, String(key || '')).first();
     if (!site) return fail('This site is not in today\'s plan', 404);
     if (office ? !(await allMine([`${site.kind}:${site.site_id}`])) : site.supplier !== me.username) return fail('This site is not yours', 403);
-    const clean = cleanText(text, 1000);
-    await env.DB.prepare('INSERT INTO feedback (site_key, site_id, supplier, plan_id, status, text, author, created_at) VALUES (?,?,?,?,?,?,?,?)')
-      .bind(site.site_key, site.site_id, site.supplier, plan.base, status, clean, me.username, now()).run();
+    const clean = cleanText(text, 1000), job = `${site.kind}:${site.site_id}`;
+    const add = env.DB.prepare('INSERT INTO feedback (site_key, site_id, supplier, plan_id, status, text, author, created_at) VALUES (?,?,?,?,?,?,?,?)')
+      .bind(site.site_key, site.site_id, site.supplier, plan.base, status, clean, me.username, now());
+    if (status === 'access_ok') { // the access issue is solved: the report, the photo of the e-mail and the clear access go together or not at all
+      const pics = readPhotos(photos, `Access_${site.site_id}_${plan.day.slice(8)}-${plan.day.slice(5, 7)}`);
+      if (typeof pics === 'string') return fail(pics);
+      const liveNow = await currentPlan(env); // correcting an earlier day says nothing about the access now
+      const r = await env.DB.batch([add, ...photoStatements(env, pics, "'f:' || (SELECT MAX(id) FROM feedback WHERE site_key = ?2)", site.site_key, job, site.supplier, me.username),
+        ...(plan.id === liveNow.id ? [clearanceStatement(env, [{ k: job, access: 'clear' }], liveNow.day, me.display)] : [])]);
+      return json({ ok: true, status, photos: pics.length, full: r.at(-1).meta.size_after > 4e8 }); // the free database holds 500 MB
+    }
+    await add.run();
     // the access of the site follows what is reported now: an access issue is a problem until the admin clears it or work goes on
-    const job = `${site.kind}:${site.site_id}`, isLive = !day || plan.id === (await currentPlan(env)).id;
+    const isLive = !day || plan.id === (await currentPlan(env)).id;
     if (isLive && status === 'access') await setClearance(env, [{ k: job, access: 'problem' }], plan.day, me.username);
     else if (isLive && ['working', 'integration', 'done'].includes(status)) await env.DB.prepare("UPDATE clearance SET access='clear', access_day=?, updated_at=?, updated_by=? WHERE site_key=? AND access='problem'").bind(plan.day, now(), me.username, job).run();
     return json({ ok: true, status });
@@ -428,7 +455,8 @@ async function handle(req, env) {
       WHERE (r.state = 'open' OR r.id > (SELECT COALESCE(MAX(id), 0) - 300 FROM requests)) AND (?1 IS NULL OR o.owner IN (SELECT value FROM json_each(?1))) ORDER BY r.id DESC`).bind(own).all();
     const { results: clearance } = await env.DB.prepare('SELECT * FROM clearance WHERE ?1 IS NULL OR site_key IN (SELECT site_key FROM site_owner WHERE owner IN (SELECT value FROM json_each(?1)))').bind(own).all();
     const { fid } = await env.DB.prepare('SELECT COALESCE(MAX(id), 0) fid FROM feedback').first();
-    return json({ requests: results, clearance, fid });
+    const pr = await photosOf(env, results.map((r) => 'r:' + r.id));
+    return json({ requests: results.map((r) => ({ ...r, photos: (r.state !== 'open' && pr['r:' + r.id]) || [] })), clearance, fid, files: env.FILES_URL || '' });
   }
   if (path === '/api/admin/clearance' && method === 'POST') {
     const { items } = await req.json().catch(() => ({}));
@@ -443,13 +471,18 @@ async function handle(req, env) {
     return json({ ok: true, n: list.length });
   }
   if (path === '/api/admin/request' && method === 'POST') {
-    const { id, state, reply } = await req.json().catch(() => ({}));
+    const { id, state, reply, photos } = await req.json().catch(() => ({}));
     if (!['open', 'solved', 'rejected'].includes(state)) return fail('Unknown answer');
-    const asked = await env.DB.prepare('SELECT kind, site_id FROM requests WHERE id=?').bind(Number(id) || 0).first();
-    if (asked && !(await allMine([`${asked.kind}:${asked.site_id}`]))) return fail('This site is not yours', 403);
-    const r = await env.DB.prepare('UPDATE requests SET state=?, reply=?, closed_at=?, closed_by=? WHERE id=?')
-      .bind(...(state === 'open' ? ['open', '', null, ''] : [state, cleanText(reply, 500), now(), me.display]), Number(id) || 0).run();
-    return r.meta.changes ? json({ ok: true }) : fail('Request not found', 404);
+    const asked = await env.DB.prepare('SELECT id, kind, site_id, supplier FROM requests WHERE id=?').bind(Number(id) || 0).first();
+    if (!asked) return fail('Request not found', 404);
+    if (!(await allMine([`${asked.kind}:${asked.site_id}`]))) return fail('This site is not yours', 403);
+    const pics = state === 'open' ? [] : readPhotos(photos, `Reply_${asked.site_id}_${cairoDay().slice(8)}-${cairoDay().slice(5, 7)}`);
+    if (typeof pics === 'string') return fail(pics);
+    const answer = env.DB.prepare('UPDATE requests SET state=?, reply=?, closed_at=?, closed_by=? WHERE id=?')
+      .bind(...(state === 'open' ? ['open', '', null, ''] : [state, cleanText(reply, 500), now(), me.display]), asked.id);
+    // a new answer takes the place of the one before, with its photos
+    await env.DB.batch([answer, ...(state === 'open' ? [] : [env.DB.prepare('DELETE FROM photos WHERE about=?').bind('r:' + asked.id)]), ...photoStatements(env, pics, '?2', 'r:' + asked.id, `${asked.kind}:${asked.site_id}`, asked.supplier, me.username)]);
+    return json({ ok: true });
   }
 
   // status of a site that was never in a daily plan
@@ -526,6 +559,7 @@ export default {
     if (url.pathname.startsWith('/api/')) {
       try { return await handle(req, env); } catch (e) { return fail(String(e && e.message || e), 500); }
     }
+    if (url.pathname.startsWith('/f/')) return servePhoto(req, env);
     let p = url.pathname === '/' ? '/login.html' : url.pathname;
     if (!STATIC[p] && STATIC[p + '.html']) p += '.html';
     const f = STATIC[p];

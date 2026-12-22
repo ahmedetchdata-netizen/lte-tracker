@@ -45,6 +45,16 @@ They count in Overall only.
 CR, access, the note and "sent to the team" are kept per site in the `clearance` table, whatever day it is planned on. Text read out of an old sheet
 is history: it never puts a site on the To do page. The rules are in `gateOf` (`public/js/shared.js`) and `todoAll` (`public/admin.html`).
 
+## Access issues
+An access issue from a supplier shows under To do → **Access issues** and inside the site. The owner or the admin adds the photo of the e-mail that gives
+access (picked, dropped or pasted, up to 5) and sends it: the site is reported **Access solved**, its access turns clear, and the supplier opens and
+downloads the photo in the app. A request can be answered with a photo in the same way.
+
+The page shrinks a photo to a few hundred KB; it is kept in the `photos` table (a free D1 database holds 500 MB: the panel says so when it gets near).
+Photos open through signed links that run out after a day or two (`src/photos.js`). The Android app cannot save a file from its own address, so
+its download links go to a second small Worker, `lte-files` (`src/files.js`, `wrangler.files.toml`), which opens in the phone's browser and saves
+the photo. Its address is `FILES_URL` in `wrangler.toml`; `npm run deploy` deploys both.
+
 ## Requests and the To do page
 Inside a site a supplier can write a request, or send a quick one ("Need to revoke license"; the list is `QUICK` in `public/app.html`). Requests, sites
 that need integration and CRs to close show on the admin panel (badge, banner, and an optional browser alert, checked every 30 seconds while the

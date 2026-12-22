@@ -31,6 +31,9 @@ export function guessStatus(text) {
   const t = String(text || '').toLowerCase();
   // installed, and waiting for the integration team ("need xml on progress with integration")
   if (/integrat|\bxml\b|انتجريشن|انتيجريشن/.test(t) && (/\bnot\b|لسه/.test(t) || !/\bintegrated\b|integration (is )?(done|ok|completed?|finished)\b|\b(done|completed?|finished) (the )?integration/.test(t))) return 'integration';
+  // "access solved" is what the office wrote; what comes after it says more ("access clear, installation ongoing")
+  const solved = /\b(site )?access (is |was |now )*(solved|clear(ed)?|granted|approved|confirmed|done|ok)\b|(ال)?[اأ]كسس (تمام|اتحل|خلص)/;
+  if (solved.test(t)) { const rest = t.replace(solved, ' '), more = /\p{L}/u.test(rest) ? guessStatus(rest) : 'hold'; return more === 'hold' && !/hold|stop|cancel|postpon|متوقف/.test(rest) ? 'access_ok' : more; }
   if (/not (yet )?(start|done|finish|complete)|n[o']?t start|did ?n.?t|لم يبد|مبدأ|لسه/.test(t)) return 'not_started';
   if (/access|permission|permit|no key|owner refus|refus|دخول|تصريح|مفتاح/.test(t)) return 'access';
   if (/mat[a-z]{0,3}r[a-z]*al|missing|short|need sf|batt|bett|psu|power|cable|cabel|مواد|خامات|باور|كهرب|بطاري/.test(t)) return 'material';

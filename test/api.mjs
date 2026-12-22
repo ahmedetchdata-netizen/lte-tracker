@@ -57,6 +57,20 @@ await fb(K,'done','Integrated'); t('the admin sets Done',(await site(K)).last.st
 await fb(K,'done','Integrated'); await cl({key:K,cr:'closed',day:D(-1)}); t('closing the CR of earlier work leaves the new work open',(await row(K)).cr_day===D(-1)&&(await site(K)).gate.cr==='wait');
 t('suppliers cannot change CR or access',(await cl({key:K,cr:'approved'},af)).status===403&&(await cl({key:'x',cr:'approved'})).status===400&&(await cl({key:K,cr:'maybe'})).status===400);
 const q1=await call('/api/my/request',{key:K,text:'Need to revoke license'},af), q2=await call('/api/my/request',{key:K,text:'Need to revoke license'},af); t('the same request twice is one',q1.ok&&q2.already&&(await call('/api/admin/requests')).requests.filter(x=>x.text==='Need to revoke license').length===1);
+// ---- an access issue solved with the photo of the e-mail
+const PNG='iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==', pic=(u)=>fetch(B+u), Q='cband:LCAIE20004';
+await fb(Q,'access','no mail yet',af); const fb2=(x,k=A)=>raw('/api/my/feedback',{key:Q,status:'access_ok',...x},k);
+t('a supplier cannot solve it',(await fb2({photos:[PNG]},af)).status===400&&(await site(Q)).gate.access==='problem'&&!(await site(Q)).mail);
+t('what is not a photo is refused, and nothing changes',(await fb2({photos:['PGh0bWw+']})).status===400&&(await fb2({photos:Array(6).fill(PNG)})).status===400&&(await site(Q)).gate.access==='problem');
+await fb2({text:'sent',photos:[PNG,PNG]}); let sq=await site(Q); t('solved: access clear, photos with the supplier',sq.gate.access==='clear'&&sq.last.status==='access_ok'&&sq.last.text==='sent'&&sq.mail.photos.length===2);
+const u1=sq.mail.photos[0].url, img=await pic(u1), dl=await pic(u1+'?dl=1'); t('the photo opens and downloads without a login',img.status===200&&img.headers.get('content-type')==='image/png'&&Buffer.from(await img.arrayBuffer()).toString('base64')===PNG&&/^attachment; filename="Access_LCAIE20004_\d\d-\d\d.png"/.test(dl.headers.get('content-disposition')),dl.headers.get('content-disposition'));
+const [id0,un,sg]=u1.split('/')[2].split('.'), code=async(x)=>(await pic('/f/'+x+'/a.png')).status; t('... only with its own link, until it runs out',(await code(`${id0}.${un}.${sg.replace(/^./,(c)=>c==='0'?'1':'0')}`))===404&&(await code(`${id0}.${Number(un)+1}.${sg}`))===404&&(await code(`${id0}.${Number(un)-9}.${sg}`))===404&&(await code(id0))===404);
+const red=(await login('RED')).token; t('... and no other supplier gets it',!JSON.stringify(await call('/api/my/sites',null,red)).includes(id0)&&!JSON.stringify(await call('/api/my/history?key='+Q,null,red)).includes(id0)&&(await call('/api/my/history?key='+Q,null,af)).history[0].photos.length===2);
+await fb(Q,'access','again',af); t('a new access issue takes the old e-mail away',(await site(Q)).gate.access==='problem'&&!(await site(Q)).mail); await fb2({}); t('... and it can be solved without a photo',(await site(Q)).gate.access==='clear');
+await call('/api/my/request',{key:Q,text:'send me the mail'},af); const r2=(await call('/api/admin/requests')).requests[0].id, ans=async()=>(await call('/api/my/sites',null,af)).requests.find(r=>r.id===r2);
+await call('/api/admin/request',{id:r2,state:'solved',reply:'here',photos:[PNG]}); t('a request can be answered with a photo',(await ans()).photos.length===1&&(await pic((await ans()).photos[0].url)).status===200);
+await call('/api/admin/request',{id:r2,state:'open'}); t('... opened again it waits without it',(await ans()).photos.length===0&&(await ans()).state==='open'); await call('/api/admin/request',{id:r2,state:'rejected'}); t('... and a new answer replaces it',(await ans()).photos.length===0);
+await fb(Q,'done','Integrated');
 // ---- owners: a login for each name in the owner column, with the sites under that name only
 const E='refarm:LDELE30002', ow=(await login('OWNER1')), ok1=ow.token, see=async(k)=>(await call('/api/admin/overview',null,k)).sites, st=async(p,b,k=ok1)=>(await raw(p,b,k)).status;
 let v=await call('/api/admin/overview',null,ok1);

@@ -2,6 +2,9 @@ name = "lte-tracker"
 main = "src/worker.js"
 compatibility_date = "2026-12-01"
 
+[vars]
+FILES_URL = "https://lte-files.routina-app.workers.dev" # src/files.js: where the Android app downloads photos from
+
 [[d1_databases]]
 binding = "DB"
 database_name = "lte-tracker"

@@ -2,7 +2,7 @@
 :root, [data-tone="night"] {
   --canvas: #060A1A; --card: #0C1A3A; --card2: #081229; --surface: #112552; --line: #1D3A6E;
   --ink: #EAF2FF; --ink2: #7FA6D9; --main: #0198FF; --main-l: #6CC4FF; --accent: #E81CFF;
-  --s3: #FF9A2E; --s4: #22D3EE; --s5: #FF4FD8; --s6: #F59E0B; --s7: #34D399; --s8: #A78BFA;
+  --s3: #FF9A2E; --s4: #22D3EE; --s5: #FF4FD8; --s6: #F59E0B; --s7: #34D399; --s8: #A78BFA; --s9: #A3E635;
   --bad: #FB7185; --bad-l: #FDAAB6; --good: #34D399; --warn: #FF9A2E;
   --sig1: #00A8FF; --sig2: #0A5CF5; --frame: #0A84FF; --deep: #03060F; --edge: #2B7BFF;
   --edge-a: rgba(43,123,255,.42); --glass: rgba(12,26,58,.92); --shadow: 0 18px 40px rgba(0,0,0,.55);
@@ -12,7 +12,7 @@
 [data-tone="day"] {
   --canvas: #DCEBFA; --card: #FFFFFE; --card2: #F2F8FE; --surface: #E6F5FD; --line: #ADCDED;
   --ink: #0B1A33; --ink2: #4F6B93; --main: #1E86F5; --main-l: #7CC0FF; --accent: #C026D3;
-  --s3: #C2650E; --s4: #0E8FA8; --s5: #B0287F; --s6: #9F6707; --s7: #228963; --s8: #6D5AA2;
+  --s3: #C2650E; --s4: #0E8FA8; --s5: #B0287F; --s6: #9F6707; --s7: #228963; --s8: #6D5AA2; --s9: #5B7A10;
   --bad: #B04F5D; --bad-l: #D49EA6; --good: #228963; --warn: #B86A12;
   --sig1: #1EA0FF; --sig2: #0A62E8; --frame: #7CB8F5; --deep: #111827; --edge: #9CC8F2;
   --edge-a: rgba(156,200,242,.8); --glass: rgba(255,255,254,.96); --shadow: 0 16px 34px rgba(30,70,140,.16);
@@ -94,3 +94,13 @@ body { overflow-wrap: anywhere; }
 }
 @media (prefers-reduced-motion: reduce) { * { transition: none !important; } }
 ::-webkit-scrollbar { width: 9px; height: 9px; } ::-webkit-scrollbar-thumb { background: var(--line); border-radius: 9px; }
+/* photos that go with an answer */
+.pics { display: flex; flex-wrap: wrap; gap: 8px; align-items: stretch; min-width: 0; }
+.ph { position: relative; width: 84px; height: 84px; flex: none; padding: 0; border: 1px solid var(--edge-a); border-radius: 12px; overflow: hidden; background: var(--card2); }
+.ph img { width: 100%; height: 100%; object-fit: cover; object-position: top; display: block; } button.ph { cursor: zoom-in; }
+.ph [data-delpic] { position: absolute; top: 0; right: 0; width: 40px; height: 40px; border: 0; border-radius: 0 0 0 12px; background: rgba(0,0,0,.72); color: #fff; font-size: 14px; cursor: pointer; }
+.addpic { flex: 1; min-width: 130px; min-height: 48px; border-style: dashed; }
+.pics.sent { margin-top: 8px; }
+.pv { position: fixed; inset: 0; z-index: 60; display: flex; flex-direction: column; background: #04081a; padding: env(safe-area-inset-top) 0 env(safe-area-inset-bottom); }
+.pv-bar { display: flex; align-items: center; gap: 10px; padding: 10px 14px; color: #fff; } .pv-bar b { flex: 1; min-width: 0; font-size: 13px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; } .pv-bar .btn { min-height: 44px; text-decoration: none; } .pv-bar .ghost { color: #fff; }
+.pv-in { flex: 1; overflow: auto; overscroll-behavior: contain; } .pv-in img { display: block; margin: 0 auto; max-width: 100%; cursor: zoom-in; } .pv-in img.big { max-width: none; width: max(220%, 900px); cursor: zoom-out; }

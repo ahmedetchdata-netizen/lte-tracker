@@ -49,7 +49,8 @@ test('plan date from a file name or a cell', () => {
 });
 test('status from free Progress text', () => {
   for (const [text, st] of [['Done', 'done'], ['not done yet', 'not_started'], ['installation ongoing', 'working'], ['need xml on progress with integration', 'integration'], ['integration done', 'done'], ['not integrated yet', 'integration'], ['integrated', 'done'],
-    ['issue in matreial pass', 'material'], ['no key for the site', 'access'], ['site down', 'hold'], ['تم التركيب', 'done'], ['اتأجل', 'hold']]) assert.equal(guessStatus(text), st, text);
+    ['issue in matreial pass', 'material'], ['no key for the site', 'access'], ['site down', 'hold'], ['تم التركيب', 'done'], ['اتأجل', 'hold'],
+    ['Access solved', 'access_ok'], ['Access solved - mail sent', 'access_ok'], ['access clear, installation ongoing', 'working'], ['access issue', 'access'], ['access not clear', 'access'], ['الأكسس اتحل', 'access_ok']]) assert.equal(guessStatus(text), st, text);
 });
 test('CR and access: from the sheet, over what the admin set', () => {
   const d = '2026-12-22', later = '2026-12-25', g = (data, row, day = d) => { const x = gateOf(data, row, day); return `${x.cr} ${x.access} ${x.ready}`; };
