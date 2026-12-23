@@ -7,6 +7,7 @@ Daily site feedback from suppliers (C-Band / Refarming), with a Cyber Notch admi
 - `public/` - pages: `login.html`, `app.html` (supplier, mobile), `admin.html` (dashboard).
 - `public/js/parser.js` - reads a plan of any shape (see Plans). What a header can be called is in `HEADS` in `public/js/shared.js`.
 - `public/js/export.js` - writes feedback into the Progress column of the original file (formatting kept).
+- `public/js/mailpage.js`, `public/js/mail.js` - the CR e-mails page, and the e-mail itself (see CR e-mails).
 - `android/` - WebView APK. Build: `android/build-apk.sh https://<your-worker-url>`. Keep `android/lte.keystore`: updates must be signed with it.
 
 ## Supplier app
@@ -76,6 +77,24 @@ Inside a site a supplier can write a request, or send a quick one ("Need to revo
 that need integration and CRs to close show on the admin panel (badge, banner, and an optional browser alert, checked every 30 seconds while the
 panel is open) to the owner of the site and to the admin. Requests are answered Solved or Not solved with an optional reply, which the supplier sees.
 
+## CR e-mails
+Admin panel → **CR e-mails** makes the e-mail that asks for the TCR of a site, one for each site, the way the office writes it. Nothing is sent from
+here. On a computer each e-mail is an `.eml` file (several come in one ZIP) that Outlook opens ready to send; on a phone it opens the mail app, with
+text only.
+
+1. The sites: those of today's plan whose CR still waits, a sheet of sites, or pasted codes. A sheet uploaded here never becomes the plan.
+2. The CR number follows the work and the region: one number for Refarming, and one for C-Band in each of Cairo, Delta and Sinai. The region comes from
+   the first letters of the site code (`STARTS` in `public/js/mail.js`, changeable on the page), then from the Region column.
+3. The name and phone: picked once for a company, from the names list or typed, and changeable for one site. A sheet with Name and Mobile columns gives
+   them itself. Next time the last name used for the company is offered.
+
+What is the same in every e-mail is kept in the database and not in the code: the setting `mail` (To, Cc, subject, text, company, logo, CR numbers),
+`mail_names` (the people allowed on site: name, phone and company; the sheet is read in the browser and nothing else of it is sent, so no national ID
+is kept) and `mail_me:<login>` (the signature and own Cc of each person). The table `mails` notes which e-mails were made, by whom and when. The admin
+changes what is shared; an owner makes the e-mails of their own sites, with their own signature.
+
+Some versions of Outlook open an `.eml` as a received e-mail, with no Send button. "Copy it instead" puts the e-mail on the clipboard and opens a new one.
+
 ## Who sees what
 | Login | Name | Sees |
 |---|---|---|
@@ -101,7 +120,7 @@ Changes to pages or the server reach the app at once. A new APK is needed only w
 
 ## Tests
 ```
-npm test                                    # reading plans and writing Progress, with a made-up plan
+npm test                                    # reading plans, writing Progress and making CR e-mails, all with made-up data
 rm -rf .wrangler/state && npx wrangler d1 execute lte-tracker --local --file schema.sql && npm run dev   # local copy on port 8787
 npm run test:api                            # the whole server flow, against that local copy
 node test/parse.mjs plan.xlsx               # shows how a real plan is read

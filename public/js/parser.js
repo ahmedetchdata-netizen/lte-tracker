@@ -381,6 +381,25 @@ export function parseWorkbook(XLSX, buf, opts = {}) {
   return { tabs: numbered(tabs), day: days[0] || '', cellDay: Object.entries(cells).sort((x, y) => y[1] - x[1])[0]?.[0] || '', xlsx: b[0] === 0x50 && new TextDecoder('latin1').decode(b).includes('xl/workbook.xml') };
 }
 
+// ---------- sites pasted as text ----------
+// Rows copied from a sheet are read like a sheet. Anything else ("Afro: lcaie 20035, LCAIN-12585") is read line by line: what a line without a
+// site says (a company, C-Band) goes for the lines under it. Gives the same sites as a tab does, each with its kind ('other' = not said).
+export function readList(XLSX, text, opts = {}) {
+  const latin = String(text || '').replace(/[٠-٩]/g, (d) => d.charCodeAt(0) - 0x660).replace(/[۰-۹]/g, (d) => d.charCodeAt(0) - 0x6F0), book = nameBook(opts.suppliers), out = [];
+  if (latin.includes('\t')) {
+    const L = parseWorkbook(XLSX, new TextEncoder().encode(latin).buffer, opts).tabs.filter((t) => t.use).flatMap((t) => t.sites.map((s) => ({ ...s, kind: t.kind })));
+    if (L.length) return L;
+  }
+  let kind = '', supplier = '';
+  for (const line of latin.split(/\r?\n/).map(cellText).filter(Boolean)) {
+    const tight = line.replace(/(?<![a-z0-9])([a-z]{3,6})[ _-]+(\d{4,7})(?![a-z0-9])/gi, '$1$2'), codes = codesIn(tight), k = kindIn(line), who = mentioned(line.replace(/[a-z]{3,6}[ _-]?\d{4,7}/gi, ' '), book);
+    if (!codes.length) { kind = k || kind; supplier = who || supplier; continue; }
+    for (const siteId of codes) out.push({ siteId, supplier: who || supplier, kind: k || kind || 'other', data: {}, flags: [] });
+  }
+  const seen = new Set();
+  return out.filter((s) => { const id = `${s.kind}:${s.siteId}`; return !seen.has(id) && seen.add(id); }).map((s) => ({ ...s, key: s.siteId }));
+}
+
 // a date in a title or a tab name; "Rev 1-2" is not a day of this plan
 const nearDay = (x) => { const d = guessDay(x); return d && Math.abs(Date.parse(d) - Date.now()) < 60 * 864e5 ? d : ''; };
 

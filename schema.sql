@@ -135,3 +135,16 @@ CREATE TABLE IF NOT EXISTS photos (
 );
 CREATE INDEX IF NOT EXISTS photos_about ON photos (about);
 CREATE INDEX IF NOT EXISTS photos_supplier ON photos (supplier, about);
+-- the e-mails made to ask for a CR (sent by hand from Outlook): a record, to see which sites were asked for, when and with whose name
+CREATE TABLE IF NOT EXISTS mails (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  site_key TEXT NOT NULL,             -- kind + ':' + site code; the site may be in no plan
+  site_id TEXT NOT NULL,
+  supplier TEXT NOT NULL,             -- company, name and phone as written in the e-mail
+  cr TEXT NOT NULL,
+  name TEXT NOT NULL,
+  phone TEXT NOT NULL,
+  created_at TEXT NOT NULL,
+  created_by TEXT NOT NULL            -- login name
+);
+CREATE INDEX IF NOT EXISTS mails_site ON mails (site_key);

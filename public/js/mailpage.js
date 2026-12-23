@@ -1,0 +1,339 @@
+// The CR e-mails page: pick the sites, check the name of each company, and take an e-mail for each site that Outlook opens ready to send.
+// Nothing is sent from here. What the e-mail says and looks like is in mail.js.
+import { api, cairoDay, esc, field, headRank, latinDigits, toast, when } from './common.js';
+import { addresses, CASES, caseOf, isNameHead, isPhoneHead, mailFile, mailHtml, mailLink, mailText, phoneOf, preview, readNames, REGION, regionOf, sameFirm, STARTS, SUBJECT, subjectOf, TEXT } from './mail.js';
+import { KIND_LABEL, parseWorkbook, readList } from './parser.js';
+import { plainHead } from './shared.js';
+
+const SHEETS = '.xlsx,.xlsm,.xls,.xlsb,.ods,.csv,text/csv,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet,application/vnd.ms-excel';
+const WORKS = { cband: KIND_LABEL.cband, refarm: KIND_LABEL.refarm };
+const firmKey = (t) => plainHead(t).replace(/ /g, '');
+const both = (L) => (L.length > 1 ? `${L.slice(0, -1).join(', ')} and ${L[L.length - 1]}` : L.join(''));
+const inApp = () => !!window.AndroidBridge; // the Android app cannot keep an e-mail file: it opens the phone's mail app instead
+
+// x = what the admin panel lends: { $, here, nav, sites, known, gate, over, clear, jobKey, supName, region, sidHtml, plural, phone, boss, names, openOver, closeOver }
+export function mailPage(x) {
+  const { $ } = x;
+  let D = null, readAt = 0; // what the server keeps: { set, me, names, made: site -> its last e-mail, last: company -> the name used last }
+  let src = 'plan', other = null, pasting = false; // the sites of today's plan, or { name, rows } out of a sheet or pasted
+  let by = {}, firm = {}, open = '', all = false; // what was changed on a row, the name picked for a company, the row that is open, approved sites shown too
+
+  async function read() {
+    const d = await api('/api/admin/mail'), last = {};
+    for (const m of d.made) if (m.name && !last[firmKey(m.sbc)]) last[firmKey(m.sbc)] = m;
+    D = { ...d, made: new Map(d.made.map((m) => [m.key, m])), last }; readAt = Date.now();
+  }
+
+  // ---------- the sites, and what goes in the e-mail of each ----------
+  const col = (data, is) => { for (const [h, v] of Object.entries(data || {})) if (String(v ?? '').trim() && is(h)) return String(v).trim(); return ''; };
+  // a sheet may name the person of each site itself
+  const person = (data) => { const name = col(data, isNameHead), phone = phoneOf(col(data, isPhoneHead)).text; return name && phone ? { name, phone } : {}; };
+  const rows = () => (src === 'other' ? other?.rows || [] : planRows());
+  function planRows() {
+    const seen = new Set();
+    return x.sites().filter((s) => { const k = `${x.jobKey(s)}|${s.supplier}`; return !seen.has(k) && seen.add(k); })
+      .map((s) => { const g = x.gate(s); return { id: s.site_key, site: s.site_id, kind: s.kind, sbc: s.supplier ? x.supName(s.supplier) : '', said: x.region(s), cr: g.cr === 'wait' && x.over(s) ? 'over' : g.cr, note: g.crText, ...person(s.data) }; });
+  }
+  const shown = () => rows().filter((r) => all || r.cr === 'wait' || src === 'other');
+  // what a person typed on the row, else what the sheet says, else what was picked for the company, else what was used last time
+  function val(r) {
+    const e = by[r.id] || {}, kind = e.kind || (r.kind in WORKS ? r.kind : ''), sbc = (e.sbc ?? r.sbc).trim(), key = `${kind || 'other'}:${r.site}`, was = D.made.get(key);
+    const reg = regionOf(r.site, r.said, D.set.starts) || e.reg || '', k = caseOf(kind, reg), who = e.name !== undefined ? e : r.name ? r : firm[firmKey(sbc)] || (was && sameFirm(was.sbc, sbc) ? was : D.last[firmKey(sbc)]) || {};
+    const cr = ((e.no || '').trim() || r.no || D.set.codes?.[k] || '').trim(), p = phoneOf(who.phone), name = (who.name || '').trim(), c = x.clear(key);
+    // an e-mail made before the CR was closed was for earlier work
+    const made = was && !(c?.cr === 'closed' && c.cr_day && cairoDay(was.at) <= c.cr_day) ? was : null;
+    const ok = r.cr !== 'wait' || (src === 'other' && c?.cr === 'approved'); // it has its CR already
+    const lack = [!sbc && 'company', !cr && (!kind ? 'type of work' : kind === 'cband' && !reg ? 'region' : 'CR number'), !name && 'name', !p.text && 'phone'].filter(Boolean);
+    return { r, key, kind, k, reg, made, lack, badPhone: p.text && !p.ok, own: e.name !== undefined, again: who === was || who === D.last[firmKey(sbc)], ok, on: e.on ?? (!made && !ok),
+      site: r.site, cr, name, phone: p.text, sbc, region: REGION[reg] || r.said || '', work: KIND_LABEL[kind] || '' };
+  }
+  const picked = () => shown().map(val).filter((v) => v.on); // the ticked ones
+  const change = (id, x2) => { by[id] = { ...by[id], ...x2 }; };
+  const mails = (n) => x.plural(n, 'e-mail');
+
+  // ---------- drawing ----------
+  const sumHtml = (v) => [v.cr ? `CR <b class="num">${esc(v.cr)}</b>` : '', v.name ? `<span dir="auto">${esc(v.name)}</span>` : '', v.phone ? `<span class="num${v.badPhone ? ' flag' : ''}">${esc(v.phone)}${v.badPhone ? ' ⚠ check the number' : ''}</span>` : ''].filter(Boolean).join('<i>·</i>')
+    + (v.lack.length ? `<span class="flag">⚠ ${both(v.lack)} missing</span>` : '') + (v.again && !v.lack.length ? '<small>as last time</small>' : '');
+  const lineHtml = (v) => [`${v.work || 'Type?'}${v.kind === 'cband' ? ` · ${REGION[v.reg] || 'region?'}` : v.region ? ` · ${v.region}` : ''}`, v.r.note && `sheet: ${v.r.note}`, v.ok && ({ closed: 'CR closed', over: 'work finished' }[v.r.cr] || 'CR approved')].filter(Boolean).map(esc).join(' · ')
+    + (v.made ? ` · <span class="made">✓ e-mail made ${esc(when(v.made.at))}${v.made.who ? ` by ${esc(v.made.who)}` : ''}</span>` : '');
+  // a search box for a name: the people of the site's company come first, and picking one fills the phone
+  const whoBox = (id, v, sbc) => `<div class="mwho" data-who="${esc(id)}" data-of="${esc(sbc)}"><div class="mpick"><input class="input" data-name dir="auto" autocomplete="off" maxlength="80" placeholder="Name: search or type" value="${esc(v.name || '')}"><div class="mlist" hidden></div></div>
+      <input class="input num" data-phone dir="ltr" inputmode="tel" maxlength="40" placeholder="Phone" value="${esc(v.phone || '')}"></div>`;
+  const rowHtml = (r) => { const v = val(r), o = open === r.id;
+    return `<div class="mrow${o ? ' open' : ''}" data-row="${esc(r.id)}"><label class="mtick"><input type="checkbox" data-on ${v.on ? 'checked' : ''} aria-label="Make the e-mail of ${esc(r.site)}"></label>
+      <button type="button" class="mmain" data-open aria-expanded="${o}">${x.sidHtml(r.site)}<span class="msub" data-line>${lineHtml(v)}</span><span class="msum" data-sum>${sumHtml(v)}</span></button>
+      <div class="mbtn"><button type="button" class="btn ghost" data-open>${o ? 'Close' : 'Change'}</button><button type="button" class="btn" data-see>See the e-mail</button></div>${o ? editHtml(r, v) : ''}</div>`; };
+  const editHtml = (r, v) => `<div class="medit"><div class="mtwo"><label>Type of work<select class="input" data-kind>${v.kind ? '' : '<option value="">Choose</option>'}${Object.entries(WORKS).map(([k, l]) => `<option value="${k}" ${k === v.kind ? 'selected' : ''}>${l}</option>`).join('')}</select></label>
+      ${regionOf(r.site, r.said, D.set.starts) ? '' : `<label>Region<select class="input" data-reg><option value="">Choose</option>${Object.entries(REGION).map(([k, l]) => `<option value="${k}" ${k === v.reg ? 'selected' : ''}>${l}</option>`).join('')}</select></label>`}
+      <label>CR number<input class="input num" data-no inputmode="numeric" maxlength="20" value="${esc(v.cr)}"></label><label>Company (SBC)<input class="input" data-sbc list="mfirms" autocomplete="off" maxlength="80" value="${esc(v.sbc)}"></label></div>
+      <label class="lab">Name and phone for this site only</label>${whoBox('row:' + r.id, v, v.sbc)}</div>`;
+  const firms = () => { const m = new Map(); for (const f of [...x.names().suppliers, ...D.names.map((n) => n[2])]) if (f && !m.has(firmKey(f))) m.set(firmKey(f), f); return [...m.values()].sort((a, b) => a.localeCompare(b)); };
+  function groups() {
+    const m = new Map(); // the companies in order; sites with none come first, they need one
+    for (const r of shown()) { const v = val(r), k = firmKey(v.sbc); if (!m.has(k)) m.set(k, { k, name: v.sbc, L: [] }); m.get(k).L.push(r); }
+    return [...m.values()].sort((a, b) => !!a.k - !!b.k || a.name.localeCompare(b.name));
+  }
+  const groupHtml = (g) => { const V = g.L.map(val), who = firm[g.k] || D.last[g.k] || {};
+    return `<div class="card mco" data-co="${esc(g.k)}"><div class="mhead"><label class="check"><input type="checkbox" data-every ${V.every((v) => v.on) ? 'checked' : ''}><span><b>${esc(g.name) || 'No company'}</b> <span class="muted">${x.plural(g.L.length, 'site')}</span></span></label>
+      ${g.k ? `<div class="mfor"><span class="muted">Who works on ${g.L.length === 1 ? 'it' : 'them'}</span>${whoBox('co:' + g.k, who, g.name)}</div>` : `<div class="mfor"><span class="flag">Write the company of ${g.L.length === 1 ? 'this site' : 'these sites'}</span><div class="mset1"><input class="input" id="mfirm" list="mfirms" maxlength="80" placeholder="Company (SBC)" autocomplete="off"><button type="button" class="btn" data-setfirm>OK</button></div></div>`}</div>${g.L.map(rowHtml).join('')}</div>`; };
+  const codesHtml = () => `<div class="card mcodes"><div class="card-head"><span class="card-title">CR numbers</span><span class="card-sub">${x.boss() ? 'write each one once: it goes in the e-mail by itself' : 'the admin writes them'}</span></div><div class="mgrid">${
+    CASES.map(([k, l, sub]) => `<label><span>${l}${sub ? ` <small>${sub}</small>` : ` <small>${esc(D.set.starts?.[k] || STARTS[k])}…</small>`}</span><input class="input num" data-code="${k}" inputmode="numeric" maxlength="20" placeholder="not written yet" value="${esc(D.set.codes?.[k] || '')}" ${x.boss() ? '' : 'readonly'}><small class="flag" data-need="${k}"></small></label>`).join('')}</div></div>`;
+  const barText = (P) => { const ready = P.filter((v) => !v.lack.length), left = P.length - ready.length, bad = ready.filter((v) => v.badPhone).length;
+    return { n: ready.length, html: !P.length ? 'No site is ticked' : `<b>${ready.length}</b> ready${left ? ` · <span class="flag">${left} not ready: ${both([...new Set(P.flatMap((v) => v.lack))])} missing</span>` : ''}${bad ? ` · <span class="flag">${x.plural(bad, 'phone number')} to check</span>` : ''}` }; };
+  const getText = (n) => (n > 1 ? `⇩ Download ${mails(n)}` : '⇩ Download the e-mail');
+
+  // a form being filled in, and what is open, stay as they are when the page is drawn again
+  const held = (saved) => ['mme', 'mset', 'mlist'].filter((id) => $(id)).map((id) => [id, $(id).open, id === saved ? [] : [...$(id).querySelectorAll('[data-f]')].filter((i) => i.value !== i.defaultValue).map((i) => [i.dataset.f, i.value])]);
+  function draw(saved) {
+    if (!D) { $('view').innerHTML = '<div class="card"><div class="muted">Loading…</div></div>'; return; }
+    const plan = planRows(), wait = plan.filter((r) => r.cr === 'wait').length, G = groups(), V = shown().map(val), lost = V.filter((v) => !v.kind && !v.cr), b = barText(V.filter((v) => v.on)), top = scrollY, kept = held(saved);
+    const chip = (k, l, n, on) => `<button class="chip ${on ? 'on' : ''}" data-src="${k}">${l}${n === '' ? '' : ` <span class="num">${n}</span>`}</button>`;
+    $('view').innerHTML = `<div id="mails"><input type="file" id="mfile" accept="${SHEETS}" hidden><input type="file" id="mnames" accept="${SHEETS}" hidden><input type="file" id="mlogo" accept="image/png,image/jpeg,image/gif" hidden>
+      <div class="muted mtip">${x.phone.matches ? 'Press "See the e-mail", then write it in your mail app: everything is filled in and you press Send. The table and the logo come out from a computer only.' : 'Tick the sites, check the names, then download. Open each file: Outlook shows the e-mail ready, look at it and press Send. Nothing is sent from here.'}</div>
+      ${addresses(D.set.to).list.length ? '' : `<div class="banner"><span>${x.boss() ? 'Write who the e-mails go to first.' : 'The admin has not written who the e-mails go to yet.'}</span>${x.boss() ? '<button class="btn" data-goset>Write it</button>' : ''}</div>`}
+      ${codesHtml()}
+      <div class="toolbar"><div class="chips" style="display:flex;gap:8px">${chip('plan', "Today's plan", wait, src === 'plan' && !pasting)}${other ? chip('other', esc(other.name), other.rows.length, src === 'other' && !pasting) : ''}${chip('file', '⇪ Upload a sheet', '', false)}${chip('paste', 'Paste site codes', '', pasting)}</div></div>
+      ${pasting ? `<div class="card"><textarea class="input" id="mpaste" rows="6" dir="auto" placeholder="Paste the site codes, or rows copied from Excel"></textarea><div class="sbtns"><button class="btn primary" data-readpaste>Read the sites</button><button class="btn ghost" data-src="${other ? 'other' : 'plan'}">Cancel</button></div></div>` : ''}
+      ${lost.length ? `<div class="banner"><span>${lost.length === 1 ? `${esc(lost[0].site)}: what type of work is it?` : `${lost.length} sites have no type of work. What are they?`}</span>${Object.entries(WORKS).map(([k, l]) => `<button class="btn" data-allkind="${k}">${l}</button>`).join('')}</div>` : ''}
+      ${G.map(groupHtml).join('') || (pasting ? '' : `<div class="card"><div class="muted">${src === 'other' ? 'No sites here.' : plan.length ? 'No site here waits for a CR ✓' : "No sites in today's plan. Upload a sheet or paste the codes."}</div></div>`)}
+      ${src === 'plan' && plan.length > wait ? `<button class="btn ghost more" data-all>${all ? 'Hide the sites that need no CR now' : `Show ${x.plural(plan.length - wait, 'more site')}: CR approved, or work finished`}</button>` : ''}
+      ${V.length ? `<div class="mbar"><span data-bar>${b.html}</span>${inApp() ? '' : `<button class="btn primary" data-get ${b.n ? '' : 'disabled'}>${getText(b.n)}</button>`}</div>` : ''}
+      ${setHtml()}<datalist id="mfirms">${firms().map((f) => `<option value="${esc(f)}">`).join('')}</datalist></div>`;
+    const el = $('mails');
+    el.onclick = click; el.oninput = typed; el.onchange = changed; el.onkeydown = keys;
+    el.addEventListener('focusin', (e) => { const t = e.target; if (!t.matches('[data-name]')) return; t.select(); names(t, true); if (x.phone.matches) setTimeout(() => document.activeElement === t && t.scrollIntoView({ block: 'start', behavior: 'smooth' }), 300); });
+    el.addEventListener('focusout', (e) => { if (e.target.matches('[data-name]')) e.target.nextElementSibling.hidden = true; });
+    el.addEventListener('mousedown', (e) => { if (e.target.closest('.mlist')) e.preventDefault(); }); // the box keeps the focus while a name is picked
+    el.ondragover = (e) => e.preventDefault(); el.ondrop = (e) => { e.preventDefault(); if (e.dataTransfer.files[0]) fromFile(e.dataTransfer.files[0]); };
+    for (const [id, was, F] of kept) if ($(id)) { $(id).open = was; for (const [f, v] of F) { const i = $(id).querySelector(`[data-f="${f}"]`); if (i) i.value = v; } }
+    logoBox(); patch(); scrollTo(0, top);
+  }
+  // what changes while somebody types: only texts, so a button pressed right after typing is still the same button
+  function patch() {
+    const V = new Map(shown().map((r) => [r.id, val(r)])), P = [...V.values()].filter((v) => v.on);
+    $('mails').querySelectorAll('[data-row]').forEach((el) => { const v = V.get(el.dataset.row); if (!v) return; el.querySelector('[data-sum]').innerHTML = sumHtml(v); el.querySelector('[data-line]').innerHTML = lineHtml(v); el.classList.toggle('lack', !!v.lack.length); el.querySelector('[data-on]').checked = v.on; });
+    $('mails').querySelectorAll('[data-co]').forEach((c) => { const T = [...c.querySelectorAll('[data-on]')], e = c.querySelector('[data-every]'); e.checked = T.every((t) => t.checked); e.indeterminate = !e.checked && T.some((t) => t.checked); });
+    $('mails').querySelectorAll('[data-need]').forEach((el) => { const n = P.filter((v) => v.k === el.dataset.need && !v.cr).length; el.textContent = n ? `⚠ needed for ${x.plural(n, 'site')}` : ''; });
+    const b = barText(P), bar = $('mails').querySelector('[data-bar]'), get = $('mails').querySelector('[data-get]');
+    if (bar) bar.innerHTML = b.html; if (get) { get.textContent = getText(b.n); get.disabled = !b.n; }
+  }
+  const rowEl = (id) => [...$('mails').querySelectorAll('[data-row]')].find((e) => e.dataset.row === id), rowBy = (id) => rows().find((r) => r.id === id);
+  const redraw = (id) => { const el = rowEl(id), r = rowBy(id); if (el && r) { el.outerHTML = rowHtml(r); patch(); } };
+  function toggle(id) { // a site whose company was changed moves to that company once it is closed
+    if (!rowBy(id) || (open && !rowBy(open))) { open = ''; return draw(); }
+    const was = open, moved = was && firmKey(val(rowBy(was)).sbc) !== rowEl(was)?.closest('[data-co]').dataset.co; open = was === id ? '' : id;
+    if (moved) return draw(); if (was && was !== id) redraw(was); redraw(id);
+  }
+
+  // ---------- names ----------
+  const wordsOf = (t) => plainHead(latinDigits(t)).split(' ').filter(Boolean);
+  const match = (q) => { const W = wordsOf(q).map((w) => w.replace(/^0(?=1\d)/, '')); return ([n, p, c]) => { const t = `${plainHead(n)} ${p} ${plainHead(c)}`; return W.every((w) => t.includes(w)); }; };
+  function names(input, whole) {
+    const of = input.closest('[data-who]').dataset.of, q = whole ? '' : input.value, ours = (n) => sameFirm(n[2], of), fit = match(q);
+    const mine = D.names.filter((n) => ours(n) && fit(n)), rest = q.trim() ? D.names.filter((n) => !ours(n) && fit(n)) : [], A = [...mine, ...rest], L = A.slice(0, 80), el = input.nextElementSibling;
+    el.innerHTML = L.map((n) => `<button type="button" dir="auto" data-pick="${D.names.indexOf(n)}"><b>${esc(n[0])}</b><span class="num" dir="ltr">${esc(n[1])}${phoneOf(n[1]).ok ? '' : ' ⚠'}${ours(n) ? '' : ` · ${esc(n[2])}`}</span></button>`).join('') + (A.length > 80 ? `<div class="muted">${A.length - 80} more: type some letters</div>` : '')
+      || `<div class="muted">${!D.names.length ? 'There is no names list yet: type the name.' : q.trim() ? 'Not in the list: the name goes as you typed it.' : `${esc(of || 'This company')} is not in the names list. Type some letters to search everybody, or write the name.`}</div>`;
+    el.hidden = false; el.scrollTop = 0;
+  }
+  // `auto` = the phone came out of the list with its name: another name must not keep it
+  function setWho(id, who) { const k = id.slice(id.indexOf(':') + 1); if (id.startsWith('co:')) firm[k] = who; else change(k, who); }
+  function getWho(id) { const k = id.slice(id.indexOf(':') + 1); if (id.startsWith('co:')) return firm[k] || { ...D.last[k], auto: true }; const e = by[k] || {}; if (e.name !== undefined) return e; const r = rowBy(k), v = r ? val(r) : {}; return { name: v.name, phone: v.phone, auto: true }; }
+  function pick(btn) {
+    const box = btn.closest('[data-who]'), [name, phone] = D.names[btn.dataset.pick], input = box.querySelector('[data-name]');
+    input.value = name; box.querySelector('[data-phone]').value = phone; setWho(box.dataset.who, { name, phone, auto: true }); input.nextElementSibling.hidden = true; input.blur(); patch();
+  }
+  function keys(e) {
+    const t = e.target; if (t.id === 'mfirm' && e.key === 'Enter') setFirm(); if (!t.matches('[data-name]')) return;
+    const el = t.nextElementSibling, L = [...el.querySelectorAll('[data-pick]')], i = L.findIndex((b) => b.classList.contains('at'));
+    if (e.key === 'Escape') { el.hidden = true; } else if (e.key === 'Enter' && !el.hidden && L.length) { e.preventDefault(); if (i >= 0 || t.value.trim()) pick(L[Math.max(i, 0)]); }
+    else if (['ArrowDown', 'ArrowUp'].includes(e.key) && L.length) { e.preventDefault(); const j = (i + (e.key === 'ArrowDown' ? 1 : -1) + L.length) % L.length; L[i]?.classList.remove('at'); L[j].classList.add('at'); L[j].scrollIntoView({ block: 'nearest' }); }
+  }
+
+  // ---------- typing and pressing ----------
+  const rowOf = (t) => t.closest('[data-row]')?.dataset.row;
+  function typed(e) {
+    const t = e.target, box = t.closest('[data-who]'), id = rowOf(t);
+    if (box && t.matches('[data-name]')) {
+      const was = getWho(box.dataset.who), name = t.value, exact = D.names.filter((n) => plainHead(n[0]) === plainHead(name)), hit = exact.find((n) => sameFirm(n[2], box.dataset.of)) || (exact.length === 1 ? exact[0] : null), ph = box.querySelector('[data-phone]');
+      const phone = hit ? hit[1] : was.auto ? '' : ph.value; ph.value = phone; setWho(box.dataset.who, { name, phone, auto: !!hit || (was.auto && !phone) }); names(t); patch();
+    } else if (box && t.matches('[data-phone]')) { setWho(box.dataset.who, { name: box.querySelector('[data-name]').value, phone: latinDigits(t.value), auto: false }); patch(); }
+    else if (t.dataset.code) { D.set.codes = { ...D.set.codes, [t.dataset.code]: latinDigits(t.value).trim() }; patch(); }
+    else if (t.matches('[data-no]')) { change(id, { no: latinDigits(t.value) }); patch(); }
+    else if (t.matches('[data-sbc]')) { change(id, { sbc: t.value }); t.closest('.medit').querySelector('[data-who]').dataset.of = t.value; patch(); }
+  }
+  async function changed(e) {
+    const t = e.target, id = rowOf(t);
+    if (t.id === 'mfile' || t.id === 'mnames' || t.id === 'mlogo') { const f = t.files[0]; t.value = ''; if (f) await ({ mfile: fromFile, mnames: newNames, mlogo: newLogo })[t.id](f); }
+    else if (t.matches('[data-on]')) { change(id, { on: t.checked }); patch(); }
+    else if (t.matches('[data-every]')) { for (const el of t.closest('[data-co]').querySelectorAll('[data-row]')) change(el.dataset.row, { on: t.checked }); patch(); }
+    else if (t.matches('[data-kind]')) { change(id, { kind: t.value }); delete by[id].no; redraw(id); }
+    else if (t.matches('[data-reg]')) { change(id, { reg: t.value }); redraw(id); }
+    else if (t.dataset.code) { t.value = latinDigits(t.value).trim(); if (!(await save({ set: { codes: { [t.dataset.code]: t.value } } }, 'CR number saved ✓'))) { await read(); draw(); } }
+  }
+  // the ticked sites with no company get this one
+  function setFirm() {
+    const t = $('mfirm').value.trim(); if (!t) return $('mfirm').focus();
+    const L = shown().map(val).filter((v) => !v.sbc), on = L.filter((v) => v.on); for (const v of on.length ? on : L) change(v.r.id, { sbc: t }); draw();
+  }
+  async function save(body, said) { try { await api('/api/admin/mail', { method: 'POST', body }); if (said) toast(said); return true; } catch (e) { toast(e.message, true); return false; } }
+  const reveal = (id) => { const d = $(id); d.open = true; d.scrollIntoView({ block: 'start', behavior: 'smooth' }); };
+  // the e-mail is only made when everything is in it: what is missing opens
+  function complete(v) {
+    if (!addresses(D.set.to).list.length) { toast(x.boss() ? 'Write who the e-mails go to first' : 'The admin has not written who the e-mails go to yet', true); if (x.boss()) reveal('mset'); return false; }
+    if (!v.lack.length) return true;
+    toast(`${v.site}: ${both(v.lack)} missing`, true); if (open !== v.r.id) toggle(v.r.id);
+    rowEl(v.r.id)?.scrollIntoView({ block: 'center', behavior: 'smooth' }); return false;
+  }
+  async function click(e) {
+    const b = e.target.closest('button, a'); if (!b) return; const d = b.dataset, id = rowOf(b);
+    if ('open' in d) toggle(id);
+    else if ('see' in d) { const r = rowBy(id); if (!r) return draw(); const v = val(r); if (complete(v)) see(v); }
+    else if ('pick' in d) pick(b);
+    else if ('get' in d) { b.disabled = true; try { await download(picked().filter((v) => !v.lack.length)); } catch (err) { toast(err.message, true); } if (b.isConnected) patch(); }
+    else if (d.src === 'file') $('mfile').click();
+    else if (d.src === 'paste') { pasting = true; draw(); $('mpaste').focus(); }
+    else if (d.src) { src = d.src; pasting = false; open = ''; x.nav(); draw(); }
+    else if ('readpaste' in d) take(readList(window.XLSX, $('mpaste').value, x.names()), 'Pasted');
+    else if ('allkind' in d) { for (const v of shown().map(val)) if (!v.kind && !v.cr) change(v.r.id, { kind: d.allkind }); draw(); }
+    else if ('setfirm' in d) setFirm();
+    else if ('all' in d) { all = !all; draw(); }
+    else if ('goset' in d) reveal('mset');
+    else if ('saveset' in d) saveSet(b);
+    else if ('saveme' in d) saveMe(b);
+    else if ('newlogo' in d) $('mlogo').click();
+    else if ('nologo' in d) { D.set.logo = ''; logoBox(); }
+    else if ('newnames' in d) $('mnames').click();
+  }
+
+  // ---------- sites out of a sheet or pasted ----------
+  async function fromFile(f) {
+    try { const p = parseWorkbook(window.XLSX, await f.arrayBuffer(), x.names()); take(p.tabs.filter((t) => t.use).flatMap((t) => t.sites.map((s) => ({ ...s, kind: t.kind }))), f.name); }
+    catch (e) { toast(/password|encrypt/i.test(e.message) ? 'This file is locked with a password. Save it without one and choose it again' : 'Could not read this file: ' + e.message, true); }
+  }
+  function take(list, name) {
+    if (!list.length) return toast('No site was found. A site is a code like LCAIE20001', true);
+    const known = x.known(), seen = new Set();
+    const L = list.map((s, i) => {
+      // what is not written is taken from what we know of the site, when there is one answer
+      const J = (known.get(s.siteId) || []).filter((j) => !(s.kind in WORKS) || j.kind === s.kind), j = J.length === 1 ? J[0] : null, cr = Object.entries(s.data || {}).find(([h, v]) => headRank('cr', h) >= 0 && String(v).trim())?.[1] || '', no = /^(?:cr|tcr)?[\s:#-]*(\d{4,12})$/i.exec(String(cr).trim())?.[1] || '';
+      return { id: `o${i}:${s.siteId}`, site: s.siteId, kind: s.kind in WORKS ? s.kind : j?.kind || '', sbc: s.supplier || (j?.supplier ? x.supName(j.supplier) : ''), said: field(s.data, 'region') || (j ? x.region(j) : ''), cr: 'wait', note: no ? '' : cr, no, ...person(s.data) };
+    }).filter((r) => { const k = `${r.kind}|${r.site}|${firmKey(r.sbc)}`; return !seen.has(k) && seen.add(k); });
+    for (const k of Object.keys(by)) if (/^o\d+:/.test(k)) delete by[k];
+    other = { name, rows: L }; src = 'other'; pasting = false; open = ''; x.nav(); draw(); toast(`${x.plural(L.length, 'site')} read ✓`);
+  }
+
+  // ---------- the e-mails ----------
+  const logo = () => D.set.logo || '';
+  function keep(name, data, type) { const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([data], { type })); a.download = name; document.body.appendChild(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(a.href), 60000); }
+  const fileName = (v, twice) => `Open TCR - ${v.site}${twice ? ` ${v.work || v.sbc}` : ''}`.replace(/[\\/:*?"<>|\s]+/g, ' ').trim();
+  async function download(L) {
+    if (!L.length || !complete(L[0])) return;
+    const used = new Map(), files = L.map((v) => { let n = fileName(v, L.some((w) => w !== v && w.site === v.site)); const k = (used.get(n) || 0) + 1; used.set(n, k); if (k > 1) n += ` (${k})`; return [n + '.eml', mailFile(v, D.set, D.me)]; });
+    if (files.length === 1) keep(files[0][0], files[0][1], 'message/rfc822');
+    else { const z = new window.JSZip(); for (const [n, t] of files) z.file(n, t); keep(`CR e-mails ${cairoDay().slice(8)}-${cairoDay().slice(5, 7)}.zip`, await z.generateAsync({ type: 'blob' }), 'application/zip'); }
+    toast(files.length === 1 ? 'Open the file: Outlook shows the e-mail, press Send' : `${files.length} e-mails in one ZIP ✓ Open each one in Outlook and press Send`); await noted(L); if ($('mails')) draw();
+  }
+  // a record of what was made, so nobody asks for the same site twice
+  async function noted(L) {
+    try {
+      const r = await api('/api/admin/mails', { method: 'POST', body: { items: L.map((v) => ({ key: v.key, site: v.site, sbc: v.sbc, cr: v.cr, name: v.name, phone: v.phone })) } });
+      for (const v of L) { const m = { key: v.key, site: v.site, sbc: v.sbc, cr: v.cr, name: v.name, phone: v.phone, at: r.at, who: r.who }; D.made.set(v.key, m); D.last[firmKey(v.sbc)] = m; if (by[v.r.id]) delete by[v.r.id].on; }
+    } catch (e) { toast(`The e-mail is made, but it could not be noted here: ${e.message}`, true); }
+  }
+  // the e-mail with its table on the clipboard; a new e-mail opens with the addresses and the subject, and Ctrl+V puts it in
+  async function copy(v) {
+    const html = mailHtml(v, D.set, D.me, { bare: true }), text = mailText(v, D.set);
+    try { await navigator.clipboard.write([new ClipboardItem({ 'text/html': new Blob([html], { type: 'text/html' }), 'text/plain': new Blob([text], { type: 'text/plain' }) })]); }
+    catch { // older browsers
+      const el = document.createElement('div'); el.innerHTML = html; el.style.cssText = 'position:fixed;left:-9999px;background:#fff'; document.body.appendChild(el);
+      const r = document.createRange(); r.selectNodeContents(el); const s = getSelection(); s.removeAllRanges(); s.addRange(r); const ok = document.execCommand('copy'); s.removeAllRanges(); el.remove(); if (!ok) throw new Error('Could not copy the e-mail');
+    }
+  }
+  function see(v) {
+    const small = x.phone.matches, A = (t) => esc(addresses(t).list.map((p) => p.name || p.mail).join('; ')) || '-', full = (t) => esc(addresses(t).list.map((p) => p.mail).join('; '));
+    $('drawer').innerHTML = `<div class="dh" style="display:flex;align-items:center;gap:10px"><h2 style="margin:0;flex:1;font-size:22px">${x.sidHtml(v.site)}</h2><button class="btn ghost" id="dx" aria-label="Close">✕</button></div>
+      <div class="fields"><div><span>To</span><b title="${full(D.set.to)}">${A(D.set.to)}</b></div><div><span>Cc</span><b title="${full(D.me.cc || D.set.cc)}">${A(D.me.cc || D.set.cc)}</b></div><div><span>Subject</span><b>${esc(subjectOf(v, D.set))}</b></div></div>
+      <div class="mshow"><iframe sandbox="allow-same-origin" title="The e-mail"></iframe></div>${v.badPhone ? '<div class="flag" style="margin-top:10px">⚠ This phone number is not complete. Check it before you send.</div>' : ''}
+      ${D.me.name && D.me.phone ? '' : '<div class="flag" style="margin-top:10px">Your name or phone is missing in the signature: write them once in "My signature" at the end of the page.</div>'}
+      <div class="sbtns">${small ? `<a class="btn primary" id="mgo" href="${esc(mailLink(v, D.set, D.me))}">✉ Write it in my mail app</a>` : ''}${inApp() ? '' : `<button class="btn ${small ? '' : 'primary'}" id="mdl">⇩ ${small ? 'Download the file' : 'Open in Outlook'}</button>`}${small ? '' : '<button class="btn" id="mcp">Copy it instead</button>'}</div>
+      <div class="muted" style="font-size:12.5px;margin-top:12px;line-height:1.6">${small ? 'A mail app on the phone takes the text only, without the table and the logo.' : '<b>Open in Outlook</b> downloads the e-mail: open the file and press Send.<br><b>Copy it instead</b> if the file does not open ready to send: a new e-mail opens with the addresses and the subject, press Ctrl+V in it.'}</div>`;
+    const f = $('drawer').querySelector('iframe'); f.srcdoc = preview(v, D.set, D.me);
+    f.onload = () => { const k = Math.min(1, f.parentElement.clientWidth / 640), h = f.contentDocument.documentElement.scrollHeight; f.style.cssText = `width:640px;height:${h}px;transform:scale(${k})`; f.parentElement.style.height = `${Math.ceil(h * k)}px`; };
+    $('drawer').scrollTop = 0; x.openOver($('drawer')); $('dx').onclick = x.closeOver;
+    const done = async () => { await noted([v]); if ($('mails')) draw(); };
+    if ($('mgo')) $('mgo').onclick = () => { done(); };
+    if ($('mdl')) $('mdl').onclick = () => download([v]).catch((e) => toast(e.message, true));
+    if ($('mcp')) $('mcp').onclick = async () => { try { await copy(v); toast('Copied ✓ Press Ctrl+V in the new e-mail'); location.href = mailLink(v, D.set, D.me, { text: false, sep: ';' }); done(); } catch (e) { toast(e.message, true); } };
+  }
+
+  // ---------- what is the same in every e-mail, my signature, the names list ----------
+  function setHtml() {
+    const s = D.set, me = D.me, box = (k, l, v, rows = 0, tip = '') => `<label class="lab">${l}${tip ? ` <small>${tip}</small>` : ''}${rows ? `<textarea class="input" data-f="${k}" rows="${rows}" dir="auto">${esc(v)}</textarea>` : `<input class="input" data-f="${k}" dir="auto" value="${esc(v)}">`}</label>`;
+    const co = {}; for (const [, , c] of D.names) co[c || '-'] = (co[c || '-'] || 0) + 1; const bad = D.names.filter(([, p]) => !phoneOf(p).ok);
+    return `<details class="card mset" id="mme"><summary><span class="card-title">My signature</span><span class="card-sub">${me.name && me.phone ? `${esc(me.name)} · ${esc(me.phone)}` : '<span class="flag">⚠ write your name and phone once</span>'}</span></summary>
+        <div class="mtwo">${box('name', 'My name', me.name)}${box('phone', 'My phone', me.phone)}</div>${box('cc', 'My own Cc', me.cc, 2, 'leave it empty to use the shared Cc')}<div class="sbtns"><button class="btn primary" data-saveme>Save my signature</button></div></details>
+      ${x.boss() ? `<details class="card mset" id="mset"><summary><span class="card-title">What the e-mail says</span><span class="card-sub">To, Cc, subject, text, company</span></summary>
+        ${box('to', 'To', s.to || '', 3, 'copy the addresses from Outlook as they are')}${box('ccAll', 'Cc', s.cc || '', 3)}${box('subject', 'Subject', s.subject || SUBJECT)}${box('text', 'Text', s.text || TEXT, 4, 'the table comes under it · {site} is the site code · ==between these== is yellow')}
+        <div class="mtwo">${box('company', 'Company', s.company || '')}${box('website', 'Website', s.website || '')}</div>${box('address', 'Address', s.address || '')}
+        <div class="mlogo" id="mlogoBox"></div>
+        <div class="mtwo mthree">${Object.keys(STARTS).map((k) => box('st-' + k, `${REGION[k]} sites start with`, s.starts?.[k] || STARTS[k])).join('')}</div><div class="sbtns"><button class="btn primary" data-saveset>Save</button></div></details>` : ''}
+      <details class="card mset" id="mlist"><summary><span class="card-title">Names list</span><span class="card-sub">${D.names.length ? `${x.plural(D.names.length, 'name')}${D.namesAt ? ` · ${esc(when(D.namesAt))}` : ''}` : 'no list yet'}</span></summary>
+        ${D.names.length ? `<div class="mfirms">${Object.entries(co).sort((a, b) => b[1] - a[1]).map(([c, n]) => `<span class="pill" style="--c:var(--ink2)">${esc(c)} <b class="num">${n}</b></span>`).join('')}</div>` : ''}
+        ${bad.length ? `<div class="flag" style="margin-top:10px">⚠ ${bad.length === 1 ? 'One phone number is' : `${bad.length} phone numbers are`} not right in the sheet:</div>${bad.map(([n, p, c]) => `<div class="mbad"><span dir="auto">${esc(n)}</span> · ${esc(c)} · <span class="num">${esc(p)}</span></div>`).join('')}` : ''}
+        ${x.boss() ? `<div class="sbtns"><button class="btn" data-newnames>⇪ ${D.names.length ? 'Upload a newer list' : 'Upload the list'}</button></div><div class="muted" style="font-size:12.5px;margin-top:10px">Any sheet with Name, Mobile and Company columns. Only these three are read: national ID numbers never leave your computer.</div>` : ''}</details>`;
+  }
+  const fieldsIn = (id) => Object.fromEntries([...$(id).querySelectorAll('[data-f]')].map((i) => [i.dataset.f, i.value]));
+  const again = async (id) => { const d = D.set.logo; await read(); if (id !== 'mset') D.set.logo = d; draw(id); };
+  async function saveSet(b) {
+    const f = fieldsIn('mset'); b.disabled = true;
+    const body = { set: { to: f.to, cc: f.ccAll, subject: f.subject, text: f.text, company: f.company, website: f.website, address: f.address, logo: logo(), starts: Object.fromEntries(Object.keys(STARTS).map((k) => [k, f['st-' + k]])) } };
+    if (await save(body, 'Saved ✓ It is used from the next e-mail')) await again('mset'); else b.disabled = false;
+  }
+  async function saveMe(b) { const f = fieldsIn('mme'); b.disabled = true; if (await save({ me: { ...f, phone: latinDigits(f.phone) } }, 'Your signature is saved ✓')) await again('mme'); else b.disabled = false; }
+  async function newNames(f) {
+    try {
+      const L = readNames(window.XLSX, await f.arrayBuffer()); if (!L.length) throw new Error('No names were found in this file');
+      if (D.names.length && !confirm(`Replace the ${D.names.length} names with the ${L.length} in this file?`)) return;
+      if (await save({ names: L }, `${L.length} names saved ✓`)) { await read(); draw(); reveal('mlist'); }
+    } catch (e) { toast(e.message, true); }
+  }
+  function logoBox() { const el = $('mlogoBox'); if (el) el.innerHTML = `${logo() ? `<img src="${esc(logo())}" alt="Logo">` : '<span class="muted">No logo</span>'}<button type="button" class="btn ghost" data-newlogo>${logo() ? 'Another logo' : 'Add a logo'}</button>${logo() ? '<button type="button" class="btn ghost" data-nologo>Remove it</button>' : ''}`; }
+  async function newLogo(f) { // small enough to go inside every e-mail
+    const src2 = URL.createObjectURL(f), img = new Image(); img.src = src2;
+    try {
+      await img.decode(); const k = Math.min(1, 240 / Math.max(img.naturalWidth, img.naturalHeight)), c = document.createElement('canvas'); c.width = Math.round(img.naturalWidth * k); c.height = Math.round(img.naturalHeight * k);
+      c.getContext('2d').drawImage(img, 0, 0, c.width, c.height); D.set.logo = c.toDataURL('image/png'); logoBox(); toast('Press Save to keep the new logo');
+    } catch { toast('This file is not a picture', true); } finally { URL.revokeObjectURL(src2); }
+  }
+
+  return {
+    usesPlan: () => src === 'plan',
+    // read again when the page is opened after a while; not under somebody who has started to type
+    view() { draw(); if (!D || Date.now() - readAt > 60000) read().then(() => { if (x.here() && !$('mails')?.contains(document.activeElement)) draw(); }).catch((e) => toast(e.message, true)); },
+  };
+}
+
+export const MAIL_CSS = `
+.mtip { font-size: 13px; line-height: 1.6; margin-bottom: 14px; } .mcodes, .mco { margin-bottom: 14px; } #mails .flag { font-size: 12.5px; } #mails small { font-weight: 400; font-size: 12px; color: var(--ink2); } #mails small.flag { color: var(--warn); font-weight: 600; min-height: 15px; }
+.mgrid { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 12px; } .mgrid label { display: grid; gap: 6px; font-size: 13.5px; font-weight: 600; align-content: start; } .mgrid .input { font-size: 16px; } .mgrid .input[readonly] { opacity: .75; }
+.mhead { display: flex; align-items: center; justify-content: space-between; gap: 10px 18px; flex-wrap: wrap; padding: 2px 0 12px; } .mhead .check { margin: 0; align-items: center; font-size: 13px; } .mhead .check b { font-size: 16.5px; }
+.mfor { display: flex; align-items: center; gap: 12px; flex: 1 1 430px; justify-content: flex-end; font-size: 12.5px; } .mfor > .muted { flex: none; }
+.mwho { display: grid; grid-template-columns: minmax(0, 1.7fr) minmax(0, 1fr); gap: 8px; flex: 0 1 460px; min-width: 0; } .mwho .input { padding: 9px 12px; } .mpick { position: relative; min-width: 0; } .mpick .input { scroll-margin-top: 16px; }
+.mlist { position: absolute; z-index: 20; top: calc(100% + 5px); left: 0; right: 0; min-width: 260px; max-height: 292px; overflow-y: auto; overscroll-behavior: contain; padding: 6px; border-radius: 13px; background: var(--card); border: 1px solid var(--edge-a); box-shadow: var(--shadow); font-size: 13px; text-align: start; } .mlist .muted { padding: 8px 10px; line-height: 1.5; }
+.mlist button { display: grid; gap: 1px; justify-items: start; width: 100%; min-height: 46px; align-content: center; padding: 6px 10px; border: 0; border-radius: 9px; background: none; cursor: pointer; text-align: start; } .mlist button span { color: var(--ink2); font-size: 12.5px; } .mlist button:hover, .mlist button.at { background: var(--surface); }
+.mrow { display: grid; grid-template-columns: 30px minmax(0, 1fr) auto; gap: 4px 8px; align-items: center; padding: 9px 0; border-top: 1px solid var(--grid); } .mtick { display: grid; min-height: 44px; align-items: center; cursor: pointer; } .mtick input { width: 20px; height: 20px; margin: 0; }
+.mmain { display: grid; grid-template-columns: minmax(170px, .75fr) minmax(0, 1.25fr); gap: 2px 14px; align-items: center; min-height: 44px; padding: 0; border: 0; background: none; text-align: start; cursor: pointer; min-width: 0; } .mmain .sid { font-size: 15.5px; align-self: end; } .msub { grid-row: 2; align-self: start; font-size: 12.5px; color: var(--ink2); } .msub .made { color: var(--good); }
+.msum { grid-column: 2; grid-row: 1 / 3; font-size: 13.5px; display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 8px; } .msum i { color: var(--ink2); font-style: normal; } .mrow.lack .msum .flag { font-size: 13px; }
+.mset1 { display: flex; gap: 8px; flex: 0 1 460px; min-width: 0; } .mset1 .input { flex: 1; min-width: 0; padding: 9px 12px; }
+.mbtn { display: flex; gap: 8px; } .medit { grid-column: 1 / -1; padding: 12px 14px 14px; margin: 4px 0 6px; border-radius: 14px; background: var(--card2); border: 1px solid var(--grid); } .medit .mwho { max-width: 620px; }
+.mtwo { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px 14px; } .medit .mtwo { grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); } .mthree { grid-template-columns: repeat(3, minmax(0, 1fr)); } .mtwo label, .lab { display: grid; gap: 5px; font-size: 12.5px; color: var(--ink2); margin-top: 10px; align-content: start; } .mtwo label { margin-top: 0; } .mset .mtwo { margin-top: 10px; } .mtwo .input, .lab .input { color: var(--ink); font-size: 14px; } .lab + .mwho { margin-top: 5px; }
+.mbar { position: sticky; bottom: 12px; z-index: 15; display: flex; align-items: center; justify-content: space-between; gap: 14px; margin: 16px 0; padding: 12px 16px; border-radius: 16px; font-size: 14px; background: var(--card2); border: 1px solid var(--edge-a); box-shadow: var(--shadow); } .mbar b { font-size: 18px; }
+.mset { margin-top: 14px; } .mset summary { display: flex; align-items: center; justify-content: space-between; gap: 12px; min-height: 30px; cursor: pointer; list-style: none; } .mset summary::-webkit-details-marker { display: none; } .mset summary .card-title::after { content: " ▾"; } .mset[open] summary .card-title::after { content: " ▴"; } .mset textarea { resize: vertical; line-height: 1.5; }
+.mlogo { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; margin-top: 12px; } .mlogo img { width: 66px; padding: 5px; border-radius: 10px; background: #fff; } .mfirms { display: flex; flex-wrap: wrap; gap: 7px; margin-top: 12px; } .mbad { font-size: 13px; margin-top: 5px; }
+.mshow { background: #fff; border-radius: 12px; overflow: hidden; margin-top: 12px; min-height: 120px; } .mshow iframe { display: block; border: 0; width: 640px; transform-origin: 0 0; } #mails .chip { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+@media (max-width: 1100px) { .mgrid { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+@media (max-width: 860px) {
+  .mfor { display: grid; gap: 6px; flex: 1 1 100%; justify-content: stretch; } .mwho, .medit .mwho { grid-template-columns: minmax(0, 1fr); max-width: none; } .mwho .input { padding: 11px 13px; } .mlist { max-height: 240px; } .mthree { grid-template-columns: minmax(0, 1fr); } .mtwo .input, .lab .input { font-size: 16px; }
+  .mrow { grid-template-columns: 32px minmax(0, 1fr); align-items: start; } .mmain { grid-template-columns: minmax(0, 1fr); } .mmain .sid { font-size: 16.5px; } .msum { grid-column: 1; grid-row: 3; } .mbtn { grid-column: 2; display: grid; grid-template-columns: auto 1fr; margin-top: 4px; }
+  .msum i { display: none; } .mbar { position: static; padding: 11px 13px; font-size: 13px; } .mbar .btn { white-space: normal; flex: 0 1 auto; } .mset summary { min-height: 40px; }
+}`;

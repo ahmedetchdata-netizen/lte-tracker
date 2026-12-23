@@ -2,6 +2,7 @@
 import STATIC from './static.js';
 import { keepPhoto, servePhoto, takeWaiting, withLinks } from './photos.js';
 import { cairoDay, gateOf, guessDay, guessStatus, headRank, isDay, isHidden, ownerIn, people, SHEET } from '../public/js/shared.js';
+import { addresses, CASES, letters, phoneOf, showAddresses, STARTS } from '../public/js/mail.js';
 const DEFAULT_PASSWORD = '1234';
 const SESSION_DAYS = 30;
 const PART = 900000; // characters of base64 per stored file part
@@ -355,7 +356,7 @@ async function handle(req, env) {
 
   // ---------------- admin, and owners for their own sites ----------------
   if (!path.startsWith('/api/admin/')) return fail('Not found', 404);
-  const OWNER_MAY = ['overview', 'history', 'requests', 'clearance', 'request', 'scope'];
+  const OWNER_MAY = ['overview', 'history', 'requests', 'clearance', 'request', 'scope', 'mail', 'mails'];
   if (me.role !== 'admin' && !(me.role === 'owner' && OWNER_MAY.includes(path.slice(11)))) return fail('Admins only', 403);
 
   if (path === '/api/admin/plan' && method === 'POST') {
@@ -500,6 +501,53 @@ async function handle(req, env) {
     // a new answer takes the place of the one before, with its photos
     await env.DB.batch([answer, ...(state === 'open' ? [] : [env.DB.prepare('DELETE FROM photos WHERE about=?').bind('r:' + asked.id)]), ...photoStatements(env, pics, '?2', 'r:' + asked.id, `${asked.kind}:${asked.site_id}`, asked.supplier)]);
     return json({ ok: true });
+  }
+
+  // ---- e-mails that ask for a CR. The text, the addresses, the CR numbers and the names list are the same for everybody and the admin
+  // changes them; the signature and the Cc of each person are their own. The e-mails are made on the page: nothing is sent from here.
+  if (path === '/api/admin/mail' && method === 'GET') {
+    const names = await setting(env, 'mail_names', null), mine = await setting(env, 'mail_me:' + me.username, null);
+    const { results: made } = await env.DB.prepare(`SELECT m.site_key key, m.site_id site, m.supplier sbc, m.cr, m.name, m.phone, m.created_at at, COALESCE(u.display, m.created_by) who
+      FROM mails m LEFT JOIN users u ON u.username = m.created_by WHERE m.id IN (SELECT MAX(id) FROM mails GROUP BY site_key)
+      AND (?1 IS NULL OR m.created_by = ?2 OR m.site_key IN (SELECT site_key FROM site_owner WHERE owner IN (SELECT value FROM json_each(?1)))) ORDER BY m.id DESC LIMIT 3000`).bind(own, me.username).all();
+    return json({ set: await setting(env, 'mail', {}), names: names?.list || [], namesAt: names?.at || '', me: mine || { name: me.role === 'admin' ? '' : me.display, phone: '', cc: '' }, made });
+  }
+  if (path === '/api/admin/mail' && method === 'POST') {
+    const b = await req.json().catch(() => ({})), bad = [];
+    if ((b.set || b.names) && me.role !== 'admin') return fail('Only the admin can change this', 403);
+    const mailList = (t) => { const a = addresses(String(t || '').slice(0, 6000)); bad.push(...a.bad); return showAddresses(a.list.slice(0, 60)); };
+    if (b.set) {
+      const set = await setting(env, 'mail', {}), x = b.set, has = (k) => typeof x[k] === 'string';
+      for (const k of ['to', 'cc']) if (has(k)) set[k] = mailList(x[k]);
+      for (const [k, max] of [['subject', 200], ['company', 80], ['address', 200], ['website', 120]]) if (has(k)) set[k] = cleanText(x[k], max);
+      if (has('text')) set.text = x.text.trim().split(/\r?\n/).slice(0, 40).map((l) => cleanText(l, 500)).join('\n');
+      if (has('logo')) { if (x.logo && !/^data:image\/(png|jpeg|gif);base64,[A-Za-z0-9+/=]{20,300000}$/.test(x.logo)) return fail('The logo must be a small picture (PNG or JPG)'); set.logo = x.logo; }
+      for (const [k] of CASES) if (typeof x.codes?.[k] === 'string') { const c = x.codes[k].trim(); if (!/^[\w./-]{0,20}$/.test(c)) return fail(`This is not a CR number: ${cleanText(c, 30)}`); set.codes = { ...set.codes, [k]: c }; }
+      for (const k of Object.keys(STARTS)) if (typeof x.starts?.[k] === 'string') set.starts = { ...set.starts, [k]: letters(x.starts[k]).slice(0, 12).join(', ') };
+      if (bad.length) return fail(`This is not an e-mail address: ${cleanText(bad[0], 60)}`);
+      await putSetting(env, 'mail', set);
+    }
+    if (b.me) {
+      const mine = { name: cleanText(b.me.name, 80), phone: cleanText(b.me.phone, 40), cc: mailList(b.me.cc) };
+      if (bad.length) return fail(`This is not an e-mail address: ${cleanText(bad[0], 60)}`);
+      await putSetting(env, 'mail_me:' + me.username, mine);
+    }
+    if (Array.isArray(b.names)) { // name, phone and company: whatever else a sheet holds never comes here
+      const list = b.names.slice(0, 5000).map((n) => [cleanText(n?.[0], 80), phoneOf(cleanText(n?.[1], 60)).text, cleanText(n?.[2], 60)]).filter(([n, p]) => n && p);
+      if (!list.length) return fail('No names were found');
+      await putSetting(env, 'mail_names', { at: now(), by: me.username, list });
+    }
+    return json({ ok: true });
+  }
+  // which sites an e-mail was made for
+  if (path === '/api/admin/mails' && method === 'POST') {
+    const { items } = await req.json().catch(() => ({}));
+    const list = (Array.isArray(items) ? items : []).slice(0, 1000).map((x) => ({ k: cleanText(x?.key, 120), s: cleanText(x?.site, 60), u: cleanText(x?.sbc, 80), c: cleanText(x?.cr, 20), n: cleanText(x?.name, 80), p: cleanText(x?.phone, 40) })).filter((x) => /^\w+:\S/.test(x.k) && x.s && x.c);
+    if (!list.length) return fail('Nothing to note');
+    const at = now(), r = await env.DB.prepare(`INSERT INTO mails (site_key, site_id, supplier, cr, name, phone, created_at, created_by)
+      SELECT value->>'k', value->>'s', value->>'u', value->>'c', value->>'n', value->>'p', ?2, ?3 FROM json_each(?1)
+      WHERE ?4 IS NULL OR NOT EXISTS (SELECT 1 FROM site_owner o WHERE o.site_key = value->>'k' AND o.owner NOT IN (SELECT value FROM json_each(?4)))`).bind(JSON.stringify(list), at, me.username, own).run();
+    return json({ ok: true, n: r.meta.changes, at, who: me.display });
   }
 
   // status of a site that was never in a daily plan
