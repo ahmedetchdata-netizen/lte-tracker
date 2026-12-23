@@ -98,6 +98,12 @@ The files are Outlook's own kind, `.msg`, written by `public/js/outlook.js`: an 
 account of the person who opens it. Under the button there is a switch to `.eml` files (kept in that browser), and "Copy it instead" inside an e-mail
 puts it on the clipboard and opens a new one, for an Outlook that opens neither as a draft.
 
+Each file also carries Outlook's **Delay Delivery** ("Do not deliver before"): the next 8 in the morning by itself, or one day and time picked on top of
+the page for all of them, or none. After Send the e-mail waits in the Outbox until then, so Outlook must be open at that time (an account in Cached
+Exchange Mode, the usual kind, sends it from the computer and not from the server). The time goes by the clock of the computer. In the file it is two
+properties with the same value, `PidTagDeferredDeliveryTime` and `PidTagDeferredSendTime`. An `.eml` file has it as a `Deferred-Delivery` line, which
+Outlook is not known to read, and the page says so. A phone's mail app and "Copy it instead" have no delay.
+
 What is the same in every e-mail is kept in the database and not in the code: the setting `mail` (To, Cc, subject, text, company, logo, CR numbers),
 `mail_names` (the people allowed on site: name, phone and company; the sheet is read in the browser and nothing else of it is sent, so no national ID
 is kept) and `mail_me:<login>` (the signature and own Cc of each person). The names list holds phone numbers, so it stays closed to a login that still

@@ -80,6 +80,16 @@ export function deal(sites, names, { used = {}, busy = [] } = {}, random = Math.
   return out;
 }
 
+// ---------- when it leaves ----------
+// "Delay Delivery" of Outlook: after Send the e-mail waits in the Outbox until this time. The office wants 8 in the morning: the next one to come
+export function nextMorning(now = Date.now(), hour = 8) { const d = new Date(now); d.setHours(hour, 0, 0, 0); if (d <= now) d.setDate(d.getDate() + 1); return d.getTime(); }
+// "Thu 24 Dec" and "8:00 AM", by the clock of this computer, the way its Outlook shows them
+export const dayText = (due, now = Date.now()) => { const d = new Date(due); return d.toLocaleDateString('en-GB', { weekday: 'short', day: 'numeric', month: 'short', ...(d.getFullYear() === new Date(now).getFullYear() ? {} : { year: 'numeric' }) }).replace(',', ''); };
+export function timeText(due) {
+  const say = (zone) => new Date(due).toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit', ...zone }).replace(/\s/g, ' '), here = say(), cairo = say({ timeZone: 'Africa/Cairo' });
+  return here === cairo ? here : `${here} (${cairo} in Cairo)`; // a computer that is not on the time of Egypt
+}
+
 // ---------- the e-mail ----------
 export const SUBJECT = 'Open TCR // Site {site}';
 export const TEXT = 'Dears,\nKindly open TCR for below site and ==transfer to easy deployment==.';
@@ -147,11 +157,12 @@ function word(t) {
   return [...out, part].map((x) => `=?UTF-8?B?${b64(bytesOf(x))}?=`).join('\r\n ');
 }
 const person = ({ name, mail }) => (!name ? mail : `${plain(name) ? `"${name.replace(/["\\]/g, '\\$&')}"` : word(name)} <${mail}>`);
-// An .eml file. X-Unsent makes Outlook open it as an e-mail being written, with its Send button; with no sender in it, it goes from the person's own account
-export function mailFile(m, set, me = {}) {
+// An .eml file. X-Unsent makes Outlook open it as an e-mail being written, with its Send button; with no sender in it, it goes from the person's own account.
+// due = the time to wait for in the Outbox. Outlook is not known to read it out of this kind of file: the page says so
+export function mailFile(m, set, me = {}, { due } = {}) {
   const { subject, to, cc, html: body, pic } = mailParts(m, set, me), mark = 'lte_tracker_part', head = (name, L) => (L.length ? [`${name}: ${L.map(person).join(',\r\n ')}`] : []);
   const html = ['Content-Type: text/html; charset="utf-8"', 'Content-Transfer-Encoding: base64', '', rows(b64(bytesOf(body)))];
-  return ['X-Unsent: 1', ...head('To', to), ...head('Cc', cc), `Subject: ${plain(subject) ? subject : word(subject)}`, 'MIME-Version: 1.0',
+  return ['X-Unsent: 1', ...(due ? [`Deferred-Delivery: ${new Date(due).toUTCString().replace('GMT', '+0000')}`] : []), ...head('To', to), ...head('Cc', cc), `Subject: ${plain(subject) ? subject : word(subject)}`, 'MIME-Version: 1.0',
     ...(!pic ? html : [`Content-Type: multipart/related; type="text/html"; boundary="${mark}"`, '', `--${mark}`, ...html, `--${mark}`,
       `Content-Type: ${pic.type}; name="${pic.name}"`, 'Content-Transfer-Encoding: base64', `Content-ID: <${LOGO_ID}>`, `Content-Disposition: inline; filename="${pic.name}"`, '', rows(pic.b64), `--${mark}--`]), ''].join('\r\n');
 }

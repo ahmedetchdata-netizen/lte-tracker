@@ -73,8 +73,8 @@ function write(add, at, head, props) {
 }
 const UNICODE = 0x00040E79, ONE_OFF = '\0\0\0\0\x81\x2b\x1f\xa4\xbe\xa3\x10\x19\x9d\x6e\x00\xdd\x01\x0f\x54\x02\0\0\x01\x80'; // an address written in full, in no address book
 const MESSAGE = Uint8Array.of(0x0B, 0x0D, 2, 0, 0, 0, 0, 0, 0xC0, 0, 0, 0, 0, 0, 0, 0x46);
-// the same things as mailFile in mail.js
-export function msgFile(m, set, me = {}, now = Date.now()) {
+// the same things as mailFile in mail.js. due = "Do not deliver before", in Options, Delay Delivery
+export function msgFile(m, set, me = {}, { due, now = Date.now() } = {}) {
   const { subject, to, cc, html, text, pic } = mailParts(m, set, me), who = [...to.map((x) => [x, 1]), ...cc.map((x) => [x, 2])], shown = (L) => L.map((x) => x.name || x.mail).join('; ');
   const files = [], add = (name, data) => files.push([name, data]);
   for (const n of ['00020102', '00030102', '00040102']) add(`__nameid_version1.0/__substg1.0_${n}`, new Uint8Array(0)); // no properties with names of their own
@@ -84,6 +84,7 @@ export function msgFile(m, set, me = {}, now = Date.now()) {
     [0x0E070003, 8 | (pic ? 16 : 0)], // 8: it was not sent yet. With no sender in it, it goes from the person's own account
     [0x1000001F, text.replace(/\n/g, '\r\n')], [0x10090102, pack(rtfOf(html))], [0x0E1F000B, 1], [0x59090003, 2], [0x3FDE0003, 65001], [0x0E01000B, 0],
     [0x0002000B, 1], [0x00170003, 1], [0x0023000B, 0], [0x00260003, 0], [0x0029000B, 0], [0x00360003, 0], [0x10800003, 0xFFFFFFFF], [0x0FFE0003, 5, 2], [0x0FF40003, 2, 2], [0x0FF70003, 0, 2], [0x340D0003, UNICODE, 2], [0x0E1B000B, pics, 2],
+    ...(due ? [[0x000F0040, due], [0x3FEF0040, due]] : []), // the time the sender asked for, and the time Outlook lets it go: always the same one [MS-OXOMSG]
     [0x30070040, now, 2], [0x30080040, now, 2], [0x300B0102, key(subject || 'x')]]);
   who.forEach(([{ name, mail }, kind], i) => { // 0E0F: 0, nobody has taken it to deliver yet. In an e-mail that was sent it is 1, and a mail program may then pass this person by
     const show = name || mail, id = join([plain(ONE_OFF), wide(`${show}\0SMTP\0${mail}\0`)]);

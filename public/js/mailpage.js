@@ -2,7 +2,7 @@
 // One press takes the e-mails, and Outlook opens each one ready to send. Nothing is sent from here. What the e-mail says and looks like is in mail.js,
 // the file that Outlook opens in outlook.js.
 import { api, cairoDay, esc, field, headRank, latinDigits, toast, when } from './common.js';
-import { addresses, CASES, caseOf, deal, isNameHead, isPhoneHead, mailFile, mailHtml, mailLink, mailText, phoneOf, preview, readNames, REGION, regionOf, sameFirm, SUBJECT, subjectOf, TEXT } from './mail.js';
+import { addresses, CASES, caseOf, dayText, deal, isNameHead, isPhoneHead, mailFile, mailHtml, mailLink, mailText, nextMorning, phoneOf, preview, readNames, REGION, regionOf, sameFirm, SUBJECT, subjectOf, TEXT, timeText } from './mail.js';
 import { msgFile } from './outlook.js';
 import { KIND_LABEL, parseWorkbook, readList } from './parser.js';
 import { plainHead } from './shared.js';
@@ -21,6 +21,8 @@ export function mailPage(x) {
   let D = null, readAt = 0;
   let src = 'plan', other = null, pasting = false; // the sites of today's plan, or { name, rows } out of a sheet or pasted
   let from = '', given = new Map(), by = {}, open = '', all = false; // the company picked on top for the technicians ('' = any), who each site got, what was changed on a row, the row that is open, sites that need no CR shown too
+
+  let late = 'next', lateAt = ''; // Delay Delivery, for every e-mail: 'next' = the next 8 in the morning, 'pick' = the day and time in lateAt, 'no' = none. A new visit starts with 'next' again
 
   async function read() { const d = await api('/api/admin/mail'); D = { ...d, made: new Map(d.made.map((m) => [m.key, m])) }; readAt = Date.now(); }
 
@@ -70,6 +72,20 @@ export function mailPage(x) {
   function others() { const V = shown().map(val); if (!V.some((v) => v.on)) for (const v of before(V)) change(v.r.id, { on: true }); fill(true); draw(); }
   const mails = (n) => x.plural(n, 'e-mail');
 
+  // ---------- when they leave ----------
+  const due = () => (late === 'no' ? 0 : late === 'next' ? nextMorning() : new Date(lateAt).getTime()), dueSay = (d = due()) => `${dayText(d)}, ${timeText(d)}`; // 0 = no delay
+  const lateBad = () => (late === 'pick' && !(due() > Date.now()) ? (lateAt ? 'This time is over. Pick a later one' : 'Pick the day and the time') : '');
+  const local = (ms) => new Date(ms - new Date(ms).getTimezoneOffset() * 60000).toISOString().slice(0, 16); // as a date box of the browser writes it
+  const nextText = () => { const d = nextMorning(); return `${new Date(d).getDate() === new Date().getDate() ? 'Today' : 'Tomorrow'} ${timeText(d)} · ${dayText(d)}`; };
+  const lateHtml = () => (lateBad() ? `<span class="flag">⚠ ${lateBad()}.</span>` : x.phone.matches ? (late === 'no' ? 'What you download has no delay in it.' : `What you download leaves <b>${dueSay()}</b>, from Outlook on a computer. What you write in your mail app goes at once.`)
+    : late === 'no' ? 'Open each file and press Send: it goes at once.' : `Open each file and press Send: it waits in your Outbox and leaves <b>${dueSay()}</b>. Outlook must be open at that time.${asEml() ? ' <span class="flag">⚠ An .eml file may open without this time: look at Options, Delay Delivery.</span>' : ''}`);
+  // these texts follow the clock: tomorrow becomes today, and a time that was picked passes
+  function later() {
+    const say = $('mails')?.querySelector('[data-late]'), first = $('mdue')?.options[0]; if (!say) return; const h = lateHtml(), n = nextText();
+    $('mat').hidden = late !== 'pick'; if (first.textContent !== n) first.textContent = n; if (say.dataset.v !== h) { say.dataset.v = h; say.innerHTML = h; }
+  }
+  setInterval(later, 20000);
+
   // ---------- drawing ----------
   const lackOf = (v) => (v.shut ? v.lack.filter((w) => !['company', 'name', 'phone'].includes(w)) : v.lack); // names that are closed are not missing
   const sumHtml = (v) => [v.cr ? `<span>CR <b class="num">${esc(v.cr)}</b></span>` : '', v.name ? `<span dir="auto">${esc(v.name)}</span>` : '', v.phone ? `<span class="num${v.badPhone ? ' flag' : ''}">${esc(v.phone)}${v.badPhone ? ' ⚠ check the number' : ''}</span>` : ''].filter(Boolean).join('<i>·</i>')
@@ -104,9 +120,10 @@ export function mailPage(x) {
   const getText = (n) => (n > 1 ? `⇩ Download ${mails(n)}` : '⇩ Download the e-mail');
   // everything a person needs is here: how many are ready, the button, and where the names come from
   const topHtml = (V) => `<div class="card mtop"><div class="mgo"><div class="msay" data-bar>${barText(V).html}</div>${inApp() ? '' : '<button class="btn primary" data-get></button><button class="btn" data-getall hidden></button>'}</div>
-      ${D.names.length ? `<div class="mfrom"><label><span>Technicians from</span><select class="input" id="mfrom"><option value="">Any company</option>${crews().map(([c, n]) => `<option value="${esc(c)}" ${c === from ? 'selected' : ''}>${esc(c)} (${n})</option>`).join('')}</select></label><button class="btn" data-other>↻ Other names</button></div>` : ''}
-      <div class="muted mtip">${x.phone.matches ? 'Names are picked at random. Press "See the e-mail", then write it in your mail app and press Send. The table and the logo come out from a computer only.'
-        : `Names are picked at random, nobody twice. The SBC in the e-mail is the technician's company, not the one in the plan. Open each file: Outlook shows the e-mail, press Send. <button class="mlink" data-filekind>${asEml() ? 'Go back to Outlook files (.msg)' : 'The files do not open? Make .eml files'}</button>`}</div></div>`;
+      ${D.names.length || !inApp() ? `<div class="mfrom">${D.names.length ? `<label for="mfrom">Technicians from</label><select class="input" id="mfrom"><option value="">Any company</option>${crews().map(([c, n]) => `<option value="${esc(c)}" ${c === from ? 'selected' : ''}>${esc(c)} (${n})</option>`).join('')}</select><button class="btn" data-other>↻ Other names</button>` : ''}${
+        inApp() ? '' : `<label for="mdue">Delay Delivery</label><select class="input" id="mdue">${[['next', nextText()], ['pick', 'Another day and time…'], ['no', 'No delay']].map(([k, l]) => `<option value="${k}" ${k === late ? 'selected' : ''}>${l}</option>`).join('')}</select><input type="datetime-local" class="input" id="mat" aria-label="The day and time they leave" value="${esc(lateAt)}" min="${local(Date.now())}" ${late === 'pick' ? '' : 'hidden'}>`}</div>` : ''}${inApp() ? '' : `<div class="mlate" data-late>${lateHtml()}</div>`}
+      <div class="muted mtip">${x.phone.matches ? `Names are picked at random. Press "See the e-mail", then write it in your mail app and press Send. The table${inApp() ? ', the logo and Delay Delivery' : ' and the logo'} come out from a computer only.`
+        : `Names are picked at random, nobody twice. The SBC in the e-mail is the technician's company, not the one in the plan. <button class="mlink" data-filekind>${asEml() ? 'Go back to Outlook files (.msg)' : 'The files do not open? Make .eml files'}</button>`}</div></div>`;
   // the names are closed to a login that still has the first password. One step opens them: in the middle of the page, and in Arabic too
   const shutHtml = () => `<div class="card mshut"><b dir="rtl">خطوة واحدة وأسامي الفنيين تفتح</b>
       <p dir="rtl">الأسامي موجودة كلها (${D.count})، بس مقفولة لأن باسورد دخولك على الموقع ده لسه 1234. اكتب باسورد جديد مرة واحدة، والأسامي والتليفونات هتنزل لوحدها، وتختار الشركة اللي تعجبك.</p>
@@ -187,6 +204,7 @@ export function mailPage(x) {
       const phone = hit ? hit[1] : was.auto ? '' : ph.value; ph.value = phone; if (hit) co.value = box.dataset.of = hit[2]; edit(id, { name, phone, sbc: co.value, auto: !!hit || (was.auto && !phone), random: false }); names(t); patch();
     } else if (box && t.matches('[data-phone]')) { edit(id, { name: box.querySelector('[data-name]').value, phone: latinDigits(t.value), sbc: box.querySelector('[data-sbc]').value, auto: false, random: false }); patch(); }
     else if (t.dataset.code) { D.set.codes = { ...D.set.codes, [t.dataset.code]: latinDigits(t.value).trim() }; patch(); }
+    else if (t.id === 'mat') { lateAt = t.value; later(); }
     else if (t.matches('[data-no]')) { edit(id, { no: latinDigits(t.value) }); patch(); }
     else if (t.matches('[data-sbc]')) { edit(id, { sbc: t.value }); box.dataset.of = t.value; patch(); }
   }
@@ -194,6 +212,10 @@ export function mailPage(x) {
     const t = e.target, id = rowOf(t);
     if (t.id === 'mfile' || t.id === 'mnames' || t.id === 'mlogo') { const f = t.files[0]; t.value = ''; if (f) await ({ mfile: fromFile, mnames: newNames, mlogo: newLogo })[t.id](f); }
     else if (t.id === 'mfrom') { from = t.value; for (const e2 of Object.values(by)) delete e2.from; others(); } // for all of them, whatever was picked on a row before
+    else if (t.id === 'mdue') {
+      late = t.value; $('mat').min = local(Date.now()); if (lateBad()) $('mat').value = lateAt = local(nextMorning()); later();
+      if (late === 'pick') { $('mat').focus(); try { $('mat').showPicker(); } catch { /* this browser opens it with a press */ } }
+    }
     else if (t.matches('[data-firm]')) { firmFor(id, t.value); if (open === id) redraw(id); else patch(); }
     else if (t.matches('[data-on]')) { change(id, { on: t.checked }); patch(); }
     else if (t.matches('[data-every]')) { for (const r of shown()) change(r.id, { on: t.checked }); patch(); }
@@ -262,11 +284,11 @@ export function mailPage(x) {
   function keep(name, data, type) { const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([data], { type })); a.download = name; document.body.appendChild(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(a.href), 60000); }
   const fileName = (v, twice) => `Open TCR - ${v.site}${twice ? ` ${v.work || v.sbc}` : ''}`.replace(/[\\/:*?"<>|\s]+/g, ' ').trim();
   async function download(L) {
-    if (!L.length || !complete(L[0])) return;
-    const used = new Map(), kind = asEml() ? '.eml' : '.msg', files = L.map((v) => { let n = fileName(v, L.some((w) => w !== v && w.site === v.site)); const k = (used.get(n) || 0) + 1; used.set(n, k); if (k > 1) n += ` (${k})`; return [n + kind, (kind === '.eml' ? mailFile : msgFile)(v, D.set, D.me)]; });
+    if (!L.length || !complete(L[0])) return; if (lateBad()) { toast(lateBad(), true); $('mat').scrollIntoView({ block: 'center', behavior: 'smooth' }); $('mat').focus({ preventScroll: true }); return; }
+    const at = due(), goes = at ? `${L.length > 1 ? '. They leave' : '. It leaves'} ${dueSay(at)}` : '', used = new Map(), kind = asEml() ? '.eml' : '.msg', files = L.map((v) => { let n = fileName(v, L.some((w) => w !== v && w.site === v.site)); const k = (used.get(n) || 0) + 1; used.set(n, k); if (k > 1) n += ` (${k})`; return [n + kind, (kind === '.eml' ? mailFile : msgFile)(v, D.set, D.me, { due: at })]; });
     if (files.length === 1) keep(files[0][0], files[0][1], kind === '.eml' ? 'message/rfc822' : 'application/vnd.ms-outlook');
     else { const z = new window.JSZip(); for (const [n, t] of files) z.file(n, t); keep(`CR e-mails ${cairoDay().slice(8)}-${cairoDay().slice(5, 7)}.zip`, await z.generateAsync({ type: 'blob', compression: 'DEFLATE' }), 'application/zip'); }
-    toast(files.length === 1 ? 'Open the file: Outlook shows the e-mail, press Send' : `${files.length} e-mails in one ZIP ✓ Open each one and press Send`); await noted(L); if ($('mails')) draw();
+    toast((files.length === 1 ? 'Open the file: Outlook shows the e-mail, press Send' : `${files.length} e-mails in one ZIP ✓ Open each one and press Send`) + goes); await noted(L); if ($('mails')) draw();
   }
   // a record of what was made, so nobody asks for the same site twice
   async function noted(L) {
@@ -287,11 +309,11 @@ export function mailPage(x) {
   function see(v) {
     const small = x.phone.matches, A = (t) => esc(addresses(t).list.map((p) => p.name || p.mail).join('; ')) || '-', full = (t) => esc(addresses(t).list.map((p) => p.mail).join('; '));
     $('drawer').innerHTML = `<div class="dh" style="display:flex;align-items:center;gap:10px"><h2 style="margin:0;flex:1;font-size:22px">${x.sidHtml(v.site)}</h2><button class="btn ghost" id="dx" aria-label="Close">✕</button></div>
-      <div class="fields"><div><span>To</span><b title="${full(D.set.to)}">${A(D.set.to)}</b></div><div><span>Cc</span><b title="${full(D.me.cc || D.set.cc)}">${A(D.me.cc || D.set.cc)}</b></div><div><span>Subject</span><b>${esc(subjectOf(v, D.set))}</b></div></div>
+      <div class="fields"><div><span>To</span><b title="${full(D.set.to)}">${A(D.set.to)}</b></div><div><span>Cc</span><b title="${full(D.me.cc || D.set.cc)}">${A(D.me.cc || D.set.cc)}</b></div><div><span>Subject</span><b>${esc(subjectOf(v, D.set))}</b></div>${small ? '' : `<div><span>Delay Delivery</span><b>${lateBad() ? `<span class="flag">⚠ ${lateBad()}</span>` : late === 'no' ? 'No delay' : dueSay()}</b></div>`}</div>
       <div class="mshow"><iframe sandbox="allow-same-origin" title="The e-mail"></iframe></div>${v.badPhone ? '<div class="flag" style="margin-top:10px">⚠ This phone number is not complete. Check it before you send.</div>' : ''}
       ${D.me.name && D.me.phone ? '' : '<div class="flag" style="margin-top:10px">Your name or phone is missing in the signature: write them once in "My signature" at the end of the page.</div>'}
       <div class="sbtns">${small ? `<a class="btn primary" id="mgo" href="${esc(mailLink(v, D.set, D.me))}">✉ Write it in my mail app</a>` : ''}${inApp() ? '' : `<button class="btn ${small ? '' : 'primary'}" id="mdl">⇩ ${small ? 'Download the file' : 'Open in Outlook'}</button>`}${small ? '' : '<button class="btn" id="mcp">Copy it instead</button>'}</div>
-      <div class="muted" style="font-size:12.5px;margin-top:12px;line-height:1.6">${small ? 'A mail app on the phone takes the text only, without the table and the logo.' : '<b>Open in Outlook</b> downloads the e-mail: open the file and press Send.<br><b>Copy it instead</b> if the file does not open ready to send: a new e-mail opens with the addresses and the subject, press Ctrl+V in it.'}</div>`;
+      <div class="muted" style="font-size:12.5px;margin-top:12px;line-height:1.6">${small ? 'A mail app on the phone takes the text only, without the table and the logo.' : '<b>Open in Outlook</b> downloads the e-mail: open the file and press Send.<br><b>Copy it instead</b> if the file does not open ready to send: a new e-mail opens with the addresses and the subject, press Ctrl+V in it.' + (late === 'no' ? '' : ' Delay Delivery is not in that one: set it yourself.')}</div>`;
     const f = $('drawer').querySelector('iframe'); f.srcdoc = preview(v, D.set, D.me);
     f.onload = () => { const k = Math.min(1, f.parentElement.clientWidth / 640), h = f.contentDocument.documentElement.scrollHeight; f.style.cssText = `width:640px;height:${h}px;transform:scale(${k})`; f.parentElement.style.height = `${Math.ceil(h * k)}px`; };
     $('drawer').scrollTop = 0; x.openOver($('drawer')); $('dx').onclick = x.closeOver;
@@ -354,7 +376,7 @@ export function mailPage(x) {
 export const MAIL_CSS = `
 .mtop, .mco { margin-bottom: 14px; } #mails .flag { font-size: 12.5px; } #mails small { font-weight: 400; font-size: 12px; color: var(--ink2); } #mails small.flag { color: var(--warn); font-weight: 600; min-height: 15px; } #mails .made { color: var(--good); display: inline-block; }
 .mgo { display: flex; align-items: center; justify-content: space-between; gap: 14px 20px; flex-wrap: wrap; } .msay { font-size: 17px; font-weight: 600; flex: 1 1 260px; line-height: 1.5; } .msay b { font-size: 30px; line-height: 1; } .msay .flag { display: block; font-weight: 500; } .mgo .btn { min-height: 52px; padding: 0 22px; font-size: 15px; } .mgo .btn.primary { padding: 0 26px; font-size: 16px; } .mgo .btn[hidden] { display: none; } #mails .mwas { display: block; font-size: 13.5px; line-height: 1.6; margin-top: 4px; }
-.mfrom { display: flex; align-items: center; gap: 10px 14px; flex-wrap: wrap; margin-top: 14px; padding-top: 14px; border-top: 1px solid var(--grid); } .mfrom label { display: flex; align-items: center; gap: 12px; font-size: 13.5px; flex: 0 1 430px; min-width: 0; } .mfrom label span { flex: none; color: var(--ink2); } .mfrom .input { min-width: 0; padding: 9px 12px; }
+.mfrom { display: grid; grid-template-columns: max-content minmax(0, 310px) max-content; align-items: center; gap: 10px 14px; margin-top: 14px; padding-top: 14px; border-top: 1px solid var(--grid); } .mfrom label { font-size: 13.5px; color: var(--ink2); } .mfrom .input { min-width: 0; padding: 9px 12px; } .mfrom .input[hidden] { display: none; } .mfrom .btn { justify-self: start; } .mlate { font-size: 13.5px; line-height: 1.6; margin-top: 10px; }
 .mtip { font-size: 12.5px; line-height: 1.6; margin-top: 12px; } .mlink { padding: 0; border: 0; background: none; color: var(--main-l); text-decoration: underline; cursor: pointer; font-size: inherit; } .light .mlink, [data-theme="light"] .mlink { color: var(--main); }
 .mgrid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; margin-top: 12px; } .mgrid label { display: grid; gap: 6px; font-size: 13.5px; font-weight: 600; align-content: start; } .mgrid .input { font-size: 16px; } .mgrid .input[readonly] { opacity: .75; } #mcodes:first-child { margin: 0 0 14px; }
 .check.mhead { display: flex; align-items: center; gap: 12px; margin: 0; padding: 2px 0 10px; font-size: 14.5px; cursor: pointer; } .mhead input { width: 20px; height: 20px; margin: 0; }
@@ -375,6 +397,6 @@ export const MAIL_CSS = `
 @media (max-width: 860px) {
   .mfirm { grid-column: 1; grid-row: 4; width: 100%; max-width: 260px; min-height: 44px; margin-top: 4px; font-size: 16px; }
   .mwho { grid-template-columns: minmax(0, 1fr); max-width: none; } .mwho .input { padding: 11px 13px; } .mlist { max-height: 240px; } .mtwo .input, .lab .input { font-size: 16px; } .mgrid { grid-template-columns: minmax(0, 1fr); }
-  .mgo .btn { flex: 1 1 100%; } .mfrom label { display: grid; gap: 5px; flex: 1 1 100%; } .mfrom .btn { flex: 1 1 100%; } #mails .banner:has(.mset1) { display: grid; } .mset1 { flex: none; }
+  .mgo .btn { flex: 1 1 100%; } .mfrom { grid-template-columns: minmax(0, 1fr); gap: 6px; } .mfrom .btn { margin: 4px 0 8px; justify-self: stretch; } .mfrom .input { font-size: 16px; } #mails .banner:has(.mset1) { display: grid; } .mset1 { flex: none; }
   .mrow { grid-template-columns: 32px minmax(0, 1fr); align-items: start; } .mmain { grid-template-columns: minmax(0, 1fr); } .mmain .sid { font-size: 16.5px; } .msum { grid-column: 1; grid-row: 3; } .mbtn { grid-column: 2; display: grid; grid-template-columns: 1fr auto; margin-top: 4px; } .msum i { display: none; } .mset summary { min-height: 40px; }
 }`;

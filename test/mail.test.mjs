@@ -2,7 +2,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import * as XLSX from 'xlsx';
-import { addresses, CASES, caseOf, deal, isNameHead, isPhoneHead, mailFile, mailHtml, mailLink, mailParts, mailText, phoneOf, readNames, regionOf, sameFirm, showAddresses, subjectOf } from '../public/js/mail.js';
+import { addresses, CASES, caseOf, dayText, deal, isNameHead, isPhoneHead, mailFile, mailHtml, mailLink, mailParts, mailText, nextMorning, phoneOf, readNames, regionOf, sameFirm, showAddresses, subjectOf, timeText } from '../public/js/mail.js';
 import { compound, msgFile } from '../public/js/outlook.js';
 import { readList } from '../public/js/parser.js';
 
@@ -96,7 +96,7 @@ const flat = (h) => h.replace(/\s+/g, ' ').replace(/> </g, '><').trim();
 function outlook(bytes) {
   const box = CFB.read(Buffer.from(bytes), { type: 'buffer' }), files = {}; box.FullPaths.forEach((p, i) => { files[p.replace(/^Root Entry\//, '')] = Buffer.from(box.FileIndex[i].content || []); });
   const read = (at, head) => { const b = files[`${at}__properties_version1.0`], out = {}; assert.equal((b.length - head) % 16, 0);
-    for (let i = head; i < b.length; i += 16) { const tag = b.readUInt32LE(i), id = tag.toString(16).toUpperCase().padStart(8, '0'), kind = tag & 0xffff, f = files[`${at}__substg1.0_${id}`]; if (kind === 0x1f || kind === 0x102) assert.equal(b.readUInt32LE(i + 8), f.length + (kind === 0x1f ? 2 : 0), id); out[id] = kind === 0x1f ? f.toString('utf16le') : kind === 0x102 ? f : b.readUInt32LE(i + 8); }
+    for (let i = head; i < b.length; i += 16) { const tag = b.readUInt32LE(i), id = tag.toString(16).toUpperCase().padStart(8, '0'), kind = tag & 0xffff, f = files[`${at}__substg1.0_${id}`]; if (kind === 0x1f || kind === 0x102) assert.equal(b.readUInt32LE(i + 8), f.length + (kind === 0x1f ? 2 : 0), id); out[id] = kind === 0x1f ? f.toString('utf16le') : kind === 0x102 ? f : kind === 0x40 ? Number(b.readBigUInt64LE(i + 8) - 116444736000000000n) / 1e4 : b.readUInt32LE(i + 8); }
     return out; };
   const part = (name) => Object.keys(files).filter((f) => new RegExp(`^__${name}_version1\\.0_#\\d{8}/__prop`).test(f)).sort().map((f) => read(f.replace(/__prop.*/, ''), 8));
   return { files, count: [8, 12, 16, 20].map((i) => files['__properties_version1.0'].readUInt32LE(i)), mail: read('', 32), people: part('recip'), pics: part('attach') };
@@ -109,6 +109,19 @@ test('the Outlook file: not sent yet, with the people, the text, the table and t
   assert.equal(flat(htmlOf(unpack(p['10090102']))), flat(mailParts(x, S2, me).html)); // the same e-mail as on the page, letter by letter
   assert.equal(a.pics.length, 1); assert.equal(a.pics[0]['3712001F'], 'logo@lte.tracker'); assert.equal(a.pics[0]['7FFE000B'], 1); assert.equal(a.pics[0]['37010102'].toString('base64'), PNG.split(',')[1]);
   const b = outlook(msgFile(m, { ...set, to: 'منى على <mona@example.com>', cc: '' }, me)); assert.equal(b.mail['0E070003'], 8); assert.deepEqual(b.count, [1, 0, 1, 0]); assert.equal(b.people[0]['3001001F'], 'منى على'); assert.equal(b.pics.length, 0);
+});
+test('Delay Delivery: the next 8 in the morning, in the file the way Outlook keeps it', () => {
+  const zone = process.env.TZ; process.env.TZ = 'Africa/Cairo';
+  try {
+    const at = (day, h, min = 0, month = 11, y = 2026) => new Date(y, month, day, h, min).getTime(), due = at(24, 8);
+    assert.deepEqual([at(23, 23, 40), at(24, 0, 30), at(24, 7, 59), at(24, 8), at(31, 21)].map((t) => nextMorning(t)), [due, due, due, at(25, 8), at(1, 8, 0, 0, 2027)]); // after midnight it is the same morning
+    assert.deepEqual([nextMorning(at(29, 22, 0, 3, 2027)), nextMorning(at(28, 22, 0, 9, 2027))].map((t) => new Date(t).toISOString()), ['2027-04-30T05:00:00.000Z', '2027-10-29T06:00:00.000Z']); // the nights the clock changes in Egypt
+    assert.equal(`${dayText(due, at(23, 22))}, ${timeText(due)}`, 'Thu 24 Dec, 8:00 AM'); assert.equal(dayText(at(1, 8, 0, 0, 2027), due), 'Fri 1 Jan 2027'); assert.equal(timeText(at(24, 21, 5)), '9:05 PM');
+    const p = outlook(msgFile(m, set, me, { due })).mail; assert.equal(new Date(p['000F0040']).toISOString(), '2026-12-24T06:00:00.000Z'); assert.equal(p['3FEF0040'], p['000F0040']); assert.equal(p['0E070003'], 8, 'still not sent');
+    const none = outlook(msgFile(m, set, me)).mail; assert.ok(!('000F0040' in none) && !('3FEF0040' in none)); assert.deepEqual(Object.keys(p).filter((k) => !(k in none)).sort(), ['000F0040', '3FEF0040']);
+    assert.equal(open(mailFile(m, set, me, { due })).h['deferred-delivery'], 'Thu, 24 Dec 2026 06:00:00 +0000'); assert.ok(!/Deferred/i.test(mailFile(m, set, me)));
+    process.env.TZ = 'Asia/Shanghai'; assert.equal(timeText(new Date(2026, 11, 24, 8).getTime()), '8:00 AM (2:00 AM in Cairo)'); // a computer on another clock
+  } finally { if (zone === undefined) delete process.env.TZ; else process.env.TZ = zone; }
 });
 test('the container of the Outlook file, small and big', () => {
   const big = (n, k) => Uint8Array.from({ length: n }, (_, i) => (i * k) & 255), F = [['a', big(0, 1)], ['bb', big(1, 3)], ['c', big(64, 5)], ['d', big(4095, 7)], ['e', big(4096, 9)], ['f/x', big(70000, 11)], ['f/yy', big(65, 13)], ['g/x', big(3, 15)], ...Array.from({ length: 40 }, (_, i) => [`h/${i}`, big(i * 40, 17)])];
