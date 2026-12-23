@@ -90,7 +90,8 @@ text only.
 
 What is the same in every e-mail is kept in the database and not in the code: the setting `mail` (To, Cc, subject, text, company, logo, CR numbers),
 `mail_names` (the people allowed on site: name, phone and company; the sheet is read in the browser and nothing else of it is sent, so no national ID
-is kept) and `mail_me:<login>` (the signature and own Cc of each person). The table `mails` notes which e-mails were made, by whom and when. The admin
+is kept) and `mail_me:<login>` (the signature and own Cc of each person). The names list holds phone numbers, so it stays closed to a login that still
+has the first password (1234). The table `mails` notes which e-mails were made, by whom and when. The admin
 changes what is shared; an owner makes the e-mails of their own sites, with their own signature.
 
 Some versions of Outlook open an `.eml` as a received e-mail, with no Send button. "Copy it instead" puts the e-mail on the clipboard and opens a new one.

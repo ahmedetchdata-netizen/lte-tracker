@@ -944,7 +944,7 @@ async function loadReqs() {
 $('shade').onclick = closeOver;
 
 // ---------- the e-mails that ask for a CR ----------
-const mails = mailPage({ $, phone, sidHtml, plural, jobKey, supName, region, gate, over, openOver, closeOver, boss: () => boss, here: () => view === 'mail', nav: () => navRender(),
+const mails = mailPage({ $, phone, sidHtml, plural, jobKey, supName, region, gate, over, openOver, closeOver, password: () => $('pwGo').click(), boss: () => boss, here: () => view === 'mail', nav: () => navRender(),
   sites: () => (live?.plan ? live.sites.filter(fitsNow) : []), clear: (k) => clr[k], names: () => { const of = (r) => live.users.filter((u) => u.role === r).map((u) => u.display); return { suppliers: of('supplier'), owners: of('owner') }; },
   known: () => { const m = new Map(); if (live?.plan && hist) for (const s of together().sites) m.set(s.site_id, [...(m.get(s.site_id) || []), s]); return m; } }); // every site there ever was, by its code
 

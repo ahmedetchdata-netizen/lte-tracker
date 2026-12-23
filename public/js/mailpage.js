@@ -11,7 +11,7 @@ const firmKey = (t) => plainHead(t).replace(/ /g, '');
 const both = (L) => (L.length > 1 ? `${L.slice(0, -1).join(', ')} and ${L[L.length - 1]}` : L.join(''));
 const inApp = () => !!window.AndroidBridge; // the Android app cannot keep an e-mail file: it opens the phone's mail app instead
 
-// x = what the admin panel lends: { $, here, nav, sites, known, gate, over, clear, jobKey, supName, region, sidHtml, plural, phone, boss, names, openOver, closeOver }
+// x = what the admin panel lends: { $, here, nav, sites, known, gate, over, clear, jobKey, supName, region, sidHtml, plural, phone, boss, names, password, openOver, closeOver }
 export function mailPage(x) {
   const { $ } = x;
   let D = null, readAt = 0; // what the server keeps: { set, me, names, made: site -> its last e-mail, last: company -> the name used last }
@@ -91,6 +91,7 @@ export function mailPage(x) {
     $('view').innerHTML = `<div id="mails"><input type="file" id="mfile" accept="${SHEETS}" hidden><input type="file" id="mnames" accept="${SHEETS}" hidden><input type="file" id="mlogo" accept="image/png,image/jpeg,image/gif" hidden>
       <div class="muted mtip">${x.phone.matches ? 'Press "See the e-mail", then write it in your mail app: everything is filled in and you press Send. The table and the logo come out from a computer only.' : 'Tick the sites, check the names, then download. Open each file: Outlook shows the e-mail ready, look at it and press Send. Nothing is sent from here.'}</div>
       ${addresses(D.set.to).list.length ? '' : `<div class="banner"><span>${x.boss() ? 'Write who the e-mails go to first.' : 'The admin has not written who the e-mails go to yet.'}</span>${x.boss() ? '<button class="btn" data-goset>Write it</button>' : ''}</div>`}
+      ${D.shut ? '<div class="banner"><span>The names list is closed: your password is still 1234, and the list holds people\'s phone numbers. Change it once and the list opens.</span><button class="btn" data-pw>Change it</button></div>' : ''}
       ${codesHtml()}
       <div class="toolbar"><div class="chips" style="display:flex;gap:8px">${chip('plan', "Today's plan", wait, src === 'plan' && !pasting)}${other ? chip('other', esc(other.name), other.rows.length, src === 'other' && !pasting) : ''}${chip('file', '⇪ Upload a sheet', '', false)}${chip('paste', 'Paste site codes', '', pasting)}</div></div>
       ${pasting ? `<div class="card"><textarea class="input" id="mpaste" rows="6" dir="auto" placeholder="Paste the site codes, or rows copied from Excel"></textarea><div class="sbtns"><button class="btn primary" data-readpaste>Read the sites</button><button class="btn ghost" data-src="${other ? 'other' : 'plan'}">Cancel</button></div></div>` : ''}
@@ -132,7 +133,7 @@ export function mailPage(x) {
     const of = input.closest('[data-who]').dataset.of, q = whole ? '' : input.value, ours = (n) => sameFirm(n[2], of), fit = match(q);
     const mine = D.names.filter((n) => ours(n) && fit(n)), rest = q.trim() ? D.names.filter((n) => !ours(n) && fit(n)) : [], A = [...mine, ...rest], L = A.slice(0, 80), el = input.nextElementSibling;
     el.innerHTML = L.map((n) => `<button type="button" dir="auto" data-pick="${D.names.indexOf(n)}"><b>${esc(n[0])}</b><span class="num" dir="ltr">${esc(n[1])}${phoneOf(n[1]).ok ? '' : ' ⚠'}${ours(n) ? '' : ` · ${esc(n[2])}`}</span></button>`).join('') + (A.length > 80 ? `<div class="muted">${A.length - 80} more: type some letters</div>` : '')
-      || `<div class="muted">${!D.names.length ? 'There is no names list yet: type the name.' : q.trim() ? 'Not in the list: the name goes as you typed it.' : `${esc(of || 'This company')} is not in the names list. Type some letters to search everybody, or write the name.`}</div>`;
+      || `<div class="muted">${D.shut ? 'The names list opens when you change your password. You can type the name.' : !D.names.length ? 'There is no names list yet: type the name.' : q.trim() ? 'Not in the list: the name goes as you typed it.' : `${esc(of || 'This company')} is not in the names list. Type some letters to search everybody, or write the name.`}</div>`;
     el.hidden = false; el.scrollTop = 0;
   }
   // `auto` = the phone came out of the list with its name: another name must not keep it
@@ -198,6 +199,7 @@ export function mailPage(x) {
     else if ('setfirm' in d) setFirm();
     else if ('all' in d) { all = !all; draw(); }
     else if ('goset' in d) reveal('mset');
+    else if ('pw' in d) x.password();
     else if ('saveset' in d) saveSet(b);
     else if ('saveme' in d) saveMe(b);
     else if ('newlogo' in d) $('mlogo').click();
@@ -277,10 +279,10 @@ export function mailPage(x) {
         <div class="mtwo">${box('company', 'Company', s.company || '')}${box('website', 'Website', s.website || '')}</div>${box('address', 'Address', s.address || '')}
         <div class="mlogo" id="mlogoBox"></div>
         <div class="mtwo mthree">${Object.keys(STARTS).map((k) => box('st-' + k, `${REGION[k]} sites start with`, s.starts?.[k] || STARTS[k])).join('')}</div><div class="sbtns"><button class="btn primary" data-saveset>Save</button></div></details>` : ''}
-      <details class="card mset" id="mlist"><summary><span class="card-title">Names list</span><span class="card-sub">${D.names.length ? `${x.plural(D.names.length, 'name')}${D.namesAt ? ` · ${esc(when(D.namesAt))}` : ''}` : 'no list yet'}</span></summary>
+      <details class="card mset" id="mlist"><summary><span class="card-title">Names list</span><span class="card-sub">${D.names.length ? `${x.plural(D.names.length, 'name')}${D.namesAt ? ` · ${esc(when(D.namesAt))}` : ''}` : D.shut ? 'closed: your password is still 1234' : 'no list yet'}</span></summary>
         ${D.names.length ? `<div class="mfirms">${Object.entries(co).sort((a, b) => b[1] - a[1]).map(([c, n]) => `<span class="pill" style="--c:var(--ink2)">${esc(c)} <b class="num">${n}</b></span>`).join('')}</div>` : ''}
         ${bad.length ? `<div class="flag" style="margin-top:10px">⚠ ${bad.length === 1 ? 'One phone number is' : `${bad.length} phone numbers are`} not right in the sheet:</div>${bad.map(([n, p, c]) => `<div class="mbad"><span dir="auto">${esc(n)}</span> · ${esc(c)} · <span class="num">${esc(p)}</span></div>`).join('')}` : ''}
-        ${x.boss() ? `<div class="sbtns"><button class="btn" data-newnames>⇪ ${D.names.length ? 'Upload a newer list' : 'Upload the list'}</button></div><div class="muted" style="font-size:12.5px;margin-top:10px">Any sheet with Name, Mobile and Company columns. Only these three are read: national ID numbers never leave your computer.</div>` : ''}</details>`;
+        ${x.boss() && !D.shut ? `<div class="sbtns"><button class="btn" data-newnames>⇪ ${D.names.length ? 'Upload a newer list' : 'Upload the list'}</button></div><div class="muted" style="font-size:12.5px;margin-top:10px">Any sheet with Name, Mobile and Company columns. Only these three are read: national ID numbers never leave your computer.</div>` : ''}</details>`;
   }
   const fieldsIn = (id) => Object.fromEntries([...$(id).querySelectorAll('[data-f]')].map((i) => [i.dataset.f, i.value]));
   const again = async (id) => { const d = D.set.logo; await read(); if (id !== 'mset') D.set.logo = d; draw(id); };
@@ -309,7 +311,7 @@ export function mailPage(x) {
   return {
     usesPlan: () => src === 'plan',
     // read again when the page is opened after a while; not under somebody who has started to type
-    view() { draw(); if (!D || Date.now() - readAt > 60000) read().then(() => { if (x.here() && !$('mails')?.contains(document.activeElement)) draw(); }).catch((e) => toast(e.message, true)); },
+    view() { draw(); if (!D || D.shut || Date.now() - readAt > 60000) read().then(() => { if (x.here() && !$('mails')?.contains(document.activeElement)) draw(); }).catch((e) => toast(e.message, true)); },
   };
 }
 

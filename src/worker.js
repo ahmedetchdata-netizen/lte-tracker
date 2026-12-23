@@ -102,6 +102,9 @@ async function createUser(env, display, shown, role) {
     .bind(loginName(display), shown, role, salt, hash, now()).run();
 }
 
+// still the password every new account gets, the one everybody knows
+const firstPassword = async (u) => (await hashPassword(DEFAULT_PASSWORD, u.salt)) === u.hash;
+
 async function setting(env, k, dflt) {
   const r = await env.DB.prepare('SELECT v FROM settings WHERE k=?').bind(k).first();
   return r ? JSON.parse(r.v) : dflt;
@@ -224,7 +227,7 @@ async function handle(req, env) {
   if (!me) return fail('Please log in', 401);
 
   if (path === '/api/me') {
-    return json({ username: me.username, display: me.display, role: me.role, defaultPassword: (await hashPassword(DEFAULT_PASSWORD, me.salt)) === me.hash });
+    return json({ username: me.username, display: me.display, role: me.role, defaultPassword: await firstPassword(me) });
   }
 
   if (path === '/api/password' && method === 'POST') {
@@ -506,11 +509,12 @@ async function handle(req, env) {
   // ---- e-mails that ask for a CR. The text, the addresses, the CR numbers and the names list are the same for everybody and the admin
   // changes them; the signature and the Cc of each person are their own. The e-mails are made on the page: nothing is sent from here.
   if (path === '/api/admin/mail' && method === 'GET') {
-    const names = await setting(env, 'mail_names', null), mine = await setting(env, 'mail_me:' + me.username, null);
+    // the names list holds people's phone numbers: it stays closed to a login anybody could guess
+    const names = await setting(env, 'mail_names', null), shut = !!names && await firstPassword(me), mine = await setting(env, 'mail_me:' + me.username, null);
     const { results: made } = await env.DB.prepare(`SELECT m.site_key key, m.site_id site, m.supplier sbc, m.cr, m.name, m.phone, m.created_at at, COALESCE(u.display, m.created_by) who
       FROM mails m LEFT JOIN users u ON u.username = m.created_by WHERE m.id IN (SELECT MAX(id) FROM mails GROUP BY site_key)
       AND (?1 IS NULL OR m.created_by = ?2 OR m.site_key IN (SELECT site_key FROM site_owner WHERE owner IN (SELECT value FROM json_each(?1)))) ORDER BY m.id DESC LIMIT 3000`).bind(own, me.username).all();
-    return json({ set: await setting(env, 'mail', {}), names: names?.list || [], namesAt: names?.at || '', me: mine || { name: me.role === 'admin' ? '' : me.display, phone: '', cc: '' }, made });
+    return json({ set: await setting(env, 'mail', {}), names: shut ? [] : names?.list || [], namesAt: names?.at || '', shut, me: mine || { name: me.role === 'admin' ? '' : me.display, phone: '', cc: '' }, made });
   }
   if (path === '/api/admin/mail' && method === 'POST') {
     const b = await req.json().catch(() => ({})), bad = [];
