@@ -48,8 +48,7 @@ export function guessStatus(text) {
 // site's row in the plan, whose own CR / Access columns count until the admin says otherwise. `day` is the day of that plan.
 const yes = (t) => /\b(done|approved?|clear(ed)?|ok|okay|yes|granted|ready)\b|تم|تمام|جاهز/i.test(t) && !/\b(not|no|mail|pending|waiting|wait|requested?)\b|لسه/i.test(t);
 export function gateOf(data, row, day) {
-  const read = (re) => { for (const [h, v] of Object.entries(data || {})) if (v && re.test(h.trim())) return String(v).trim(); return ''; };
-  const crText = read(/^cr( ?(status|approval))?$/i), accessText = read(/^access( ?(status|approval|permit|permission))?$/i);
+  const crText = field(data, 'cr'), accessText = field(data, 'access');
   const crSheet = yes(crText) ? 'approved' : 'wait', accessSheet = yes(accessText) ? 'clear' : /problem|issue|refus|reject|denied|مشكل|رفض/i.test(accessText) ? 'problem' : 'wait';
   // a closed CR belongs to the work that was finished: the same site planned on a later day needs a new one
   let cr = row?.cr; if (!cr || (day > row.cr_day && (cr === 'closed' || (cr === 'wait' && crSheet === 'approved')))) cr = crSheet;
@@ -57,9 +56,54 @@ export function gateOf(data, row, day) {
   return { cr, access, crText, accessText, note: row?.note || '', ready: cr === 'approved' && access === 'clear' };
 }
 
+// ---- what a column of the plan is, by its header. Each kind of column has a few tests, the surest first: when two columns fit, the surer wins.
+// Headers come in any language and spelling: "Site_ID", "SITE NAME ", "كود الموقع", "Sub-contractor".
+export const plainHead = (h) => String(h || '').toLowerCase().replace(/ \(\d+\)$/, '').replace(/[\u064b-\u0652\u0640]/g, '').replace(/[أإآ]/g, 'ا').replace(/ة/g, 'ه').replace(/ى/g, 'ي')
+  .replace(/[^\p{L}\p{N}]+/gu, ' ').trim();
+const NOT_THE_NAME = /\b(phones?|contacts?|mobiles?|tel|numbers?|date|po|price|cost|status|feed ?back|comments?|remarks?|engineer|access|email|mail|type|count|qty|team|address)\b|تليفون|موبايل|رقم|تاريخ|ملاحظ/;
+const HEADS = {
+  site: [/^sites?( ?(names?|ids?|codes?|no|num|number|ref|reference|key|and|or))*( (lte|[45]g|nr|enm|huawei))?$/, /^((ال)?(كود|رقم|اسم|معرف) )?(ال)?(موقع|مواقع|سايت|سايتات)$/, /^(lte|[45]g|nr|enodeb|enb|gnb|node ?b|ne|physical|logical|station|location|cell|bts|huawei|our|new)( site)?( (name|id|code|no|ref))$/, /^(station|location|bts|enodeb|gnodeb)$/],
+  sbc: [/^(sbcs?|sub ?con(s|tractors?)?)( (name|company))?$/, /^(ال)?(مقاول|مقاولين)( (ال)?(باطن|فرعي|منفذ))?$/, /^(suppliers?|contractors?|(implementation|installation|execution) (partner|contractor|company|supplier)|partner|service provider)( (name|company))?$/, /^(ال)?(مورد|شركه|شركات)( (ال)?(منفذه|تنفيذ))?$/,
+    (h) => /\b(sbc|sub ?con(tractor)?|contractor|supplier)\b|مقاول/.test(h) && !NOT_THE_NAME.test(h), /^(vendor|company|team|crew|executor)( name)?$/, /^(ال)?(تيم|فريق)$/],
+  owner: [/^((site|plan) )?(owners?( name)?|responsible|implementation managers?|im)$/, /^((responsible|follow(ed)? ?up|followed|handled|managed) (by|person|engineer|name)|follow ?up|im name|implementation (engineer|manager name|owner)|(huawei|our|project|task|implementation) owners?)$/, /^(ال)?(مسوول|مسءول|مسيول|مسؤول|مسئول|متابع|مشرف|متابعه مع)( .*)?$/],
+  region: [/^region$/, /^(regions?|sub region|region name|area|zone|area name|site region)$/, /^(ال)?(منطقه|مناطق|محافظه|قطاع)$/, /^(governorate|gov|gov name|governorate name|city)$/],
+  action: [/^(ran action|action)$/, /\bactions?\b/, /^(scope|scope of work|sow|work scope|works?|work required|required|required work|work description|work details|tasks?|task name|activity|activities|job|job description|description|description of work|what to do|solution)$/, /^(ال)?(مطلوب|شغل|اعمال|عمل|مهمه|نوع العمل|نوع الشغل|نطاق العمل)( .*)?$/],
+  progress: [/^(progress|daily progress)$/, /^((daily|todays?|latest|last|site|sbc|work|supplier|current) )?(feed ?back|feedbacks|progress|updates?)( (today|status|update|comments?|[\d a-z]*\d[\d a-z]*))?$/, /^(ال)?(فيدباك|فيد باك|متابعه|تقدم|موقف اليومي|موقف التنفيذ)$/],
+  du: [/^du ?id$/, /^(du|dus|du ?name|deployment unit( id| name)?)$/],
+  date: [/^plan ?date$/, /^(date|(planned|planning|installation|work|execution|target|visit) (date|day)|day|plan day)$/, /^(ال)?(تاريخ|يوم)( .*)?$/],
+  cr: [/^(cr|crs|change request)( ?(status|approval|state|approved))?$/, /^(حاله )?(ال)?(cr|سي ار)$/],
+  access: [/^(site )?access( ?(status|approval|permit|permission|clearance|state|clear|approved))?$/, /^(حاله )?(ال)?(اكسس|تصريح|تصاريح|دخول)( الموقع)?$/],
+};
+// how surely a header names this kind of column: 0 is the surest, -1 is not at all. "Crew name (SBC)" is a header the parser worked out by itself
+const SURE = { site: 'site', sbc: 'sbc', owner: 'owner', region: 'region', action: 'action', du: 'du id', date: 'plan date' };
+const ranks = new Map(); // the same few headers are asked about for every site
+export function headRank(role, h) {
+  const k = role + '|' + h; let at = ranks.get(k);
+  if (at === undefined) {
+    const n = plainHead(h);
+    at = !n ? -1 : SURE[role] && String(h).toLowerCase().endsWith(`(${SURE[role]})`) ? 0 : HEADS[role].findIndex((t) => (typeof t === 'function' ? t(n) : t.test(n)));
+    if (ranks.size > 5000) ranks.clear(); ranks.set(k, at);
+  }
+  return at;
+}
+export const headAs = (role, h) => `${h} (${SURE[role] === 'sbc' ? 'SBC' : SURE[role]})`;
+// what the row says in this kind of column; the surest column that is filled in
+export function field(data, role) {
+  let best = '', at = 99;
+  for (const [h, v] of Object.entries(data || {})) {
+    const t = String(v ?? '').trim(); if (!t) continue;
+    const r = headRank(role, h); if (r >= 0 && r < at) { best = t; at = r; }
+  }
+  return best;
+}
+// the columns kept from the supplier are remembered by name; owner, SBC, DU ID and Progress also under any other name they have in a later plan
+export function isHidden(hidden) {
+  const names = new Set(hidden.map(plainHead)), roles = ['owner', 'sbc', 'du', 'progress'].filter((r) => hidden.some((h) => headRank(r, h) >= 0));
+  return (h) => names.has(plainHead(h)) || roles.some((r) => headRank(r, h) >= 0);
+}
+
 // ---- who follows a site on our side: the owner column of the plan. "Said / Mohamed" is two people, "-" or "N/A" is nobody.
-const plainHead = (h) => String(h || '').toLowerCase().replace(/[^\p{L}\p{N}]+/gu, ' ').trim();
-export const isOwnerHead = (h) => /^((site|plan) )?(owners?( name)?|responsible|implementation managers?|im)$/.test(plainHead(h));
+export const isOwnerHead = (h) => headRank('owner', h) >= 0;
 export function people(text) {
   const out = new Map();
   for (const x of String(text || '').replace(/\bn\s*\/\s*a\b/gi, ' ').split(/\s*[/\\&,+;|\n،]\s*|\s+-\s+|\s+and\s+/i)) {
@@ -68,4 +112,4 @@ export function people(text) {
   }
   return [...out.values()];
 }
-export function ownerIn(data) { for (const [h, v] of Object.entries(data || {})) if (v && isOwnerHead(h) && people(v).length) return people(v).join(' / '); return ''; }
+export const ownerIn = (data) => people(field(Object.fromEntries(Object.entries(data || {}).filter(([, v]) => people(v).length)), 'owner')).join(' / ');

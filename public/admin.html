@@ -161,6 +161,9 @@
   .check input { width: 20px; height: 20px; flex: none; margin: 0; }
   .sbtns { display: flex; gap: 8px; margin-top: 14px; flex-wrap: wrap; } .sbtns a { text-decoration: none; }
   .st:last-child:nth-child(odd) { grid-column: 1 / -1; }
+  .tabcard { margin: 10px 0 14px; padding: 12px; border: 1px solid var(--grid); border-radius: 12px; font-size: 13px; } .tabcard .tin { margin: 8px 0 0 30px; line-height: 1.6; } .tabcard summary { cursor: pointer; padding: 6px 0; font-size: 12.5px; }
+  .cols summary { color: var(--accent); font-weight: 600; } .cols-pick { display: grid; grid-template-columns: repeat(auto-fill, minmax(180px, 1fr)); gap: 8px 12px; padding: 4px 0 10px; } .cols-pick label { display: grid; gap: 4px; font-size: 12px; color: var(--ink2); min-width: 0; } .cols-pick select { width: 100%; min-width: 0; }
+  .tsee { overflow-x: auto; margin: 6px 0; } .tsee table { border-collapse: collapse; font-size: 12.5px; white-space: nowrap; } .tsee th, .tsee td { text-align: start; padding: 5px 14px 5px 0; border-bottom: 1px solid var(--grid); max-width: 320px; overflow: hidden; text-overflow: ellipsis; } .tsee th { color: var(--ink2); font-weight: 600; }
   .plan-list { display: grid; }
   .plan-list > div { display: flex; align-items: center; gap: 12px; padding: 9px 0; border-bottom: 1px solid var(--grid); }
   .plan-list > div:last-child { border: 0; } .plan-list .nm { flex: 1; min-width: 0; }
@@ -264,15 +267,15 @@
 <div class="shade" id="shade"></div>
 <div class="drawer" id="drawer"></div>
 <div class="cal" id="cal"></div>
-<input type="file" id="file" accept=".xlsx,.xlsm,.xls,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet,application/vnd.ms-excel" hidden>
+<input type="file" id="file" accept=".xlsx,.xlsm,.xls,.xlsb,.ods,.csv,text/csv,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet,application/vnd.ms-excel" hidden>
 
 <script src="/vendor/xlsx.full.min.js"></script>
 <script src="/vendor/jszip.min.js"></script>
 <script type="module">
-import { api, toast, esc, initTone, toggleTone, STATUS, NO_FB, ISSUE, REQ, CR, ACCESS, gateOf, people, when, progressText, latinDigits, cairoDay, dayLabel, guessDay, guessStatus, isDay, ownerIn, SHEET } from '/js/common.js';
+import { api, toast, esc, initTone, toggleTone, STATUS, NO_FB, ISSUE, REQ, CR, ACCESS, gateOf, people, when, progressText, latinDigits, cairoDay, dayLabel, field, guessDay, guessStatus, headRank, isDay, isHidden, ownerIn, SHEET } from '/js/common.js';
 import { ring, donut, rankBars, capsules, area, radar, spark, CHART_CSS } from '/js/charts.js';
-import { parseWorkbook } from '/js/parser.js';
-import { writeProgress } from '/js/export.js';
+import { colLetter, numbered, parseWorkbook } from '/js/parser.js';
+import { placesFor, writeProgress } from '/js/export.js';
 import { closePhoto, photoBox, photosFor, sent as sentOff, takePhotos, thumbs, unsent, uploadFor, wordsFor } from '/js/photos.js';
 initTone();
 document.head.insertAdjacentHTML('beforeend', `<style>${CHART_CSS}</style>`);
@@ -301,7 +304,7 @@ const SERIES = ['var(--main)', 'var(--accent)', 'var(--s3)', 'var(--s4)', 'var(-
 // ---------- data helpers ----------
 const phone = matchMedia('(max-width: 860px)');
 const pick = (s, re) => { for (const [h, v] of Object.entries(s.data)) if (re.test(h)) return v; return ''; };
-const region = (s) => pick(s, /^region$/i);
+const region = (s) => field(s.data, 'region');
 // the owner (implementation manager) of a site, worked out by the server; "Said / Mohamed" is two people
 const owner = (s) => s.owner || '';
 const owns = (o, name) => people(o).some((x) => x.toLowerCase() === name.toLowerCase());
@@ -309,7 +312,7 @@ const fitsOwn = (o) => !F.own || (F.own === '-' ? !o : owns(o, F.own));
 const owners = () => live.users.filter((u) => u.role === 'owner' && u.active).map((u) => u.display).sort((a, b) => a.localeCompare(b));
 const byWho = (f, sup) => (f.author === SHEET || f.author === sup ? '' : ` · by ${f.author === ME.username ? 'you' : supName(f.author)}`);
 const supName = (u) => (live.users.find((x) => x.username === u) || {}).display || u || '(no supplier)';
-const action = (s) => pick(s, /^(ran action|action)$/i) || pick(s, /action/i);
+const action = (s) => field(s.data, 'action');
 // the feedback that counts on this page: given on the shown day, or ever when all days are shown
 const today = (s) => (s.last && s.last.plan_id === ov.plan.baseId ? s.last : null);
 const stOf = (s) => (today(s) ? today(s).status : 'none');
@@ -591,11 +594,11 @@ function dash(kind) {
     .map(([u, b], i) => ({ label: supName(u), value: b.rep, max: b.n, note: `${b.rep} of ${b.n} reported · ${b.done} done${b.iss ? `${b.iss > 1 ? ` · ${b.iss} issues` : " · 1 issue"}` : ''}`, color: SERIES[i % SERIES.length], click: u }));
   // radar: coverage by the first useful grouping (region, type, cluster, site type)
   let radarDim = '', axes = [];
-  for (const re of [/^region$/i, /^type$/i, /^cluster/i, /^site type$/i, /^structure$/i]) {
-    const groups = {};
-    for (const s of S) { const v = pick(s, re).replace(/\s*-\s*/g, '-'); if (!v || v === '-') continue; const g = (groups[v] ||= { n: 0, r: 0 }); g.n++; if (today(s)) g.r++; }
+  for (const re of ['region', /^type$/i, /^cluster/i, /^site type$/i, /^structure$/i]) {
+    const groups = {}, isIt = (h) => (re === 'region' ? headRank(re, h) >= 0 : re.test(h));
+    for (const s of S) { const v = (re === 'region' ? region(s) : pick(s, re)).replace(/\s*-\s*/g, '-'); if (!v || v === '-') continue; const g = (groups[v] ||= { n: 0, r: 0 }); g.n++; if (today(s)) g.r++; }
     const keys = Object.keys(groups);
-    if (keys.length >= 3 && keys.length <= 9) { radarDim = (Object.keys(S[0].data).find((h) => re.test(h)) || ''); axes = keys.map((k) => ({ label: k, value: groups[k].r / groups[k].n })); break; }
+    if (keys.length >= 3 && keys.length <= 9) { radarDim = (Object.keys(S[0].data).find(isIt) || ''); axes = keys.map((k) => ({ label: k, value: groups[k].r / groups[k].n })); break; }
   }
   const order = ORDER;
   const dn = order.filter((k) => cnt[k]).map((k) => ({ label: stInfo(k).label, value: cnt[k], color: stInfo(k).c }));
@@ -671,7 +674,8 @@ function dash(kind) {
   wireDash();
 }
 function flagText(flags) {
-  const m = { site_moved: 'site code found outside the site column', supplier_moved: 'supplier found outside the SBC column', columns_shifted: 'the row was shifted and its cells were put back in place - check it in the sheet', no_supplier: 'no supplier found - this site goes to nobody', duplicate: 'this site is on more than one row of the tab - each row has its own feedback' };
+  const m = { site_moved: 'site code found outside the site column', supplier_moved: 'supplier found outside the SBC column', columns_shifted: 'the row was shifted and its cells were put back in place - check it in the sheet', no_supplier: 'no supplier found - this site goes to nobody', duplicate: 'this site is on more than one row - each row has its own feedback',
+    two_suppliers: 'two suppliers in one cell - the site goes to the first', supplier_above: 'the supplier cell is empty - taken from the name above it', no_code: 'no site code in this row - the name is used' };
   return flags.map((f) => m[f] || f).join(' · ');
 }
 
@@ -980,7 +984,7 @@ function supView() {
 // ---------- upload ----------
 function uploadView() {
   $('view').innerHTML = `<div class="drop" id="drop">${svg('upload', 34)}<h3 style="margin:12px 0 6px">Drop today's plan here</h3>
-    <div class="muted">or click to choose the .xlsx file · the tabs and columns are read by their names, in any order</div></div><div id="preview" style="margin-top:16px"></div>
+    <div class="muted">or click to choose the file · any tabs, any columns, in any order: you see what was read before it is uploaded</div></div><div id="preview" style="margin-top:16px"></div>
     ${hist?.days.length ? `<div class="card" style="margin-top:16px"><div class="card-head"><span class="card-title">All plans</span><span class="card-sub">the sheet of each day with its feedback</span></div>
       <div class="plan-list">${[...hist.days].reverse().map((p) => `<div><div class="nm"><b>${weekday(p.day)} ${dayLabel(p.day)}</b><div class="muted" style="font-size:12.5px">${esc(p.filename)} · ${plural((hist.sites[p.day] || []).length, 'site')}</div></div><button class="btn ghost" data-exp="${p.id}">⇩ Export</button></div>`).join('')}</div></div>` : ''}`;
   const d = $('drop');
@@ -989,43 +993,81 @@ function uploadView() {
   d.ondragleave = () => d.classList.remove('over');
   d.ondrop = (e) => { e.preventDefault(); d.classList.remove('over'); if (e.dataTransfer.files[0]) readPlan(e.dataTransfer.files[0]); };
   $('view').querySelectorAll('[data-exp]').forEach((b) => b.onclick = () => exportPlan(Number(b.dataset.exp)));
-  if (pending) showPreview();
+  if (pending?.parsed) showPreview();
 }
 $('file').onchange = () => { if ($('file').files[0]) { go('upload'); readPlan($('file').files[0]); } $('file').value = ''; };
 $('goUpload').onclick = () => { go('upload'); $('file').click(); };
 async function readPlan(file) {
   try {
-    let buf = await file.arrayBuffer(), old = false;
-    const parsed = parseWorkbook(window.XLSX, buf);
-    const b = new Uint8Array(buf, 0, 2);
-    if (b[0] !== 0x50 || b[1] !== 0x4B) { // an old .xls (or .csv): keep a copy in the new format, so Export can write into it
-      buf = window.XLSX.write(window.XLSX.read(buf, { type: 'array', cellDates: true }), { type: 'array', bookType: 'xlsx' }); old = true;
-    }
-    // the date: from the file name, else the date most rows carry, else today
-    const dates = {}; for (const s of parsed.tabs.flatMap((t) => t.sites)) { const d = guessDay(Object.entries(s.data).find(([h, v]) => /^plan ?date$/i.test(h) && v)?.[1]); if (d) dates[d] = (dates[d] || 0) + 1; }
-    const guess = guessDay(file.name) || Object.entries(dates).sort((a, b) => b[1] - a[1])[0]?.[0] || cairoDay();
-    pending = { day: guess, count: null, file: { name: old ? file.name.replace(/\.\w+$/, '') + '.xlsx' : file.name }, buf, parsed, old };
+    const raw = await file.arrayBuffer();
+    pending = { raw, count: null, file: { name: file.name }, force: {}, pick: {}, open: new Set() };
     await load(); // feedback may have come in since the page was loaded
+    parsePlan();
+    let buf = raw; const { parsed } = pending;
+    // an old .xls, a .csv: keep a copy in the new format, so Export can write into it
+    if (!parsed.xlsx) { buf = window.XLSX.write(window.XLSX.read(/\.csv$/i.test(file.name) ? new TextDecoder().decode(raw) : raw, { type: /\.csv$/i.test(file.name) ? 'string' : 'array', cellDates: true }), { type: 'array', bookType: 'xlsx' }); pending.old = true; pending.file.name = file.name.replace(/\.\w+$/, '') + '.xlsx'; }
+    pending.buf = buf;
+    // the date: from the file name, else from a tab or a title, else the date most rows carry, else today
+    pending.day = guessDay(file.name) || parsed.day || parsed.cellDay || cairoDay();
     showPreview();
-  } catch (e) { toast('Could not read this file: ' + e.message, true); }
+  } catch (e) { pending = null; toast(/password|encrypt/i.test(e.message) ? 'This file is locked with a password. Save it without one and choose it again' : 'Could not read this file: ' + e.message, true); }
+}
+// reads the file again with what the admin changed: pending.force = columns picked by hand, pending.pick = tabs ticked or unticked
+const tabId = (t) => [t.sheet, t.headerRow, t.kind, t.side ?? ''].join('|'), colsId = (t) => `${t.sheet}|${t.headerRow}${t.side === undefined ? '' : '|' + t.side}`;
+function parsePlan() {
+  const names = (role) => live.users.filter((u) => u.role === role).map((u) => u.display);
+  const p = pending.parsed = parseWorkbook(window.XLSX, pending.raw, { suppliers: names('supplier'), owners: names('owner'), day: guessDay(pending.file.name), force: pending.force });
+  for (const t of p.tabs) if (tabId(t) in pending.pick) t.use = pending.pick[tabId(t)];
+  numbered(p.tabs);
+}
+// "Egytl" next to an account called Egytel is most likely a slip of the pen: one letter more, less or changed
+function almost(a, b) {
+  [a, b] = [a, b].map((x) => x.toLowerCase().replace(/[^\p{L}\p{N}]/gu, '')); if (a.length > b.length) [a, b] = [b, a];
+  if (a.length < 4 || b.length - a.length > 1) return false;
+  let i = 0; while (i < a.length && a[i] === b[i]) i++;
+  return a.slice(b.length === a.length ? i + 1 : i) === b.slice(i + 1);
+}
+const READ_AS = [['site', 'Site'], ['sbc', 'Supplier'], ['action', 'Work'], ['owner', 'Owner'], ['region', 'Region'], ['progress', 'Progress']];
+function tabCard(t, i) {
+  const head = (c) => t.headers[c] || colLetter(c), at = (role) => (role === 'progress' && t.progressAdded ? undefined : t.roles[role]), whole = pending.force[colsId(t)]?.whole;
+  const said = READ_AS.map(([role, l]) => `${l}: ${role === 'sbc' && whole ? `<b>${esc(whole)}</b> (all)` : at(role) !== undefined && at(role) >= 0 ? `<b>${esc(head(at(role)))}</b>` : role === 'progress' ? 'a new column' : `<span class="${role === 'sbc' ? 'flag' : 'muted'}">not in the sheet</span>`}`).join(' · ');
+  const none = t.sites.filter((s) => !s.supplier).length, bad = t.sites.filter((s) => s.flags.length), sups = live.users.filter((u) => u.role === 'supplier');
+  const box = `<label class="check" style="margin-top:0"><input type="checkbox" data-use="${i}" ${t.use ? 'checked' : ''}><span><b>${esc(t.sheet)}</b> <span class="muted">→ ${esc(t.label)} · ${plural(t.sites.length, 'site')}${t.headerRow ? ` · header on row ${t.headerRow}` : ''}${t.skipped ? ` · ${plural(t.skipped, 'row')} without a site skipped` : ''}</span>${t.use ? '' : `<br><span class="flag">Not counted${t.why ? `: ${esc(t.why)}` : ''}. Tick it to count it.</span>`}</span></label>`;
+  if (!t.use) return `<div class="tabcard">${box}</div>`;
+  return `<div class="tabcard">${box}
+    <div class="tin">${t.hiddenRows ? `<div class="muted">• ${plural(t.hiddenRows, 'row')} hidden by a filter in the sheet ${t.hiddenRows === 1 ? 'is' : 'are'} counted too</div>` : ''}${t.notes.map((x) => `<div class="muted">• ${esc(x)}</div>`).join('')}
+      <div style="margin-top:6px">${said}</div>
+      ${none === t.sites.length ? '<div class="flag">⚠ No supplier was found here, so nobody will see these sites. Pick the column below, or one supplier for the whole table.</div>' : ''}
+      ${t.across ? '' : `<details class="cols" ${none === t.sites.length || pending.open.has(colsId(t)) ? 'open' : ''}><summary>Change what is read from where</summary><div class="cols-pick">${READ_AS.map(([role, l]) => `<label>${l}<select class="input" data-col="${role}" data-t="${i}">
+        <option value="">${role === 'progress' ? 'A new column at the end' : 'Not in the sheet'}</option>${t.headers.map((h, c) => (t.progressAdded && c === t.progressCol ? '' : `<option value="${c}" ${!(role === 'sbc' && whole) && at(role) === c ? 'selected' : ''}>${esc(colLetter(c))} · ${esc(h)}</option>`)).join('')}
+        ${role === 'sbc' ? `<optgroup label="One supplier for the whole table">${sups.map((u) => `<option value="=${esc(u.display)}" ${whole === u.display ? 'selected' : ''}>${esc(u.display)}</option>`).join('')}</optgroup>` : ''}</select></label>`).join('')}</div></details>`}
+      <div class="tsee"><table><tr><th>Row</th><th>Site</th><th>Supplier</th><th>Owner</th><th>Region</th><th>Work</th></tr>${t.sites.slice(0, 3).map((s) => `<tr><td>${s.excelRow}</td><td>${sidHtml(s.siteId)}</td><td>${esc(s.supplier) || '-'}</td><td dir="auto">${esc(ownerIn(s.data)) || '-'}</td><td dir="auto">${esc(region(s)) || '-'}</td><td dir="auto">${esc(action(s)) || '-'}</td></tr>`).join('')}</table></div>
+      ${bad.slice(0, 12).map((s) => `<div class="flag">⚠ Row ${s.excelRow} ${esc(s.siteId)}: ${esc(flagText(s.flags))}${s.supplier ? ` (supplier read: ${esc(s.supplier)})` : ''}</div>`).join('')}${bad.length > 12 ? `<div class="flag">… and ${plural(bad.length - 12, 'more row')}</div>` : ''}
+      ${t.left?.length ? `<details><summary class="muted">Rows left out</summary>${t.left.map((x) => `<div class="muted" dir="auto">Row ${x.row}: ${esc(x.text)}</div>`).join('')}${t.skipped > t.left.length ? `<div class="muted">… and ${t.skipped - t.left.length} more</div>` : ''}</details>` : ''}</div></div>`;
 }
 function showPreview() {
-  const { file, parsed, old } = pending;
-  const said = parsed.tabs.flatMap((t) => t.sites.filter((s) => s.progress).map((s) => ({ ...s, kind: t.kind })));
-  const n = parsed.tabs.reduce((a, t) => a + t.sites.length, 0);
-  const sups = [...new Set(parsed.tabs.flatMap((t) => t.sites.map((s) => s.supplier)).filter(Boolean))], own = {};
-  for (const x of parsed.tabs.flatMap((t) => t.sites)) { const who = people(ownerIn(x.data)); for (const o of who.length ? who : ['']) own[o] = (own[o] || 0) + 1; }
-  $('preview').innerHTML = `<div class="card"><div class="card-head"><span class="card-title">${esc(file.name)}</span><span class="card-sub">${n} sites · ${sups.length} suppliers</span></div>
-    ${parsed.tabs.map((t) => `<div style="margin:10px 0 14px"><b>${esc(t.sheet)}</b> <span class="muted">→ ${esc(t.label)} · header on row ${t.headerRow} · ${t.sites.length} sites${t.skipped ? ` · ${t.skipped} rows without a site skipped` : ''}</span>
-      ${t.notes.map((x) => `<div class="muted" style="font-size:12.5px">• ${esc(x)}</div>`).join('')}
-      ${t.sites.filter((s) => s.flags.length).map((s) => `<div class="flag">⚠ Row ${s.excelRow} ${esc(s.siteId)}: ${esc(flagText(s.flags))}${s.supplier ? ` (supplier read: ${esc(s.supplier)})` : ''}</div>`).join('')}</div>`).join('') || '<div class="muted">No tab with a site column was found in this file.</div>'}
-    <div class="muted" style="font-size:12.5px">Suppliers: ${sups.map(esc).join(', ') || '-'}<br>Owners: ${Object.entries(own).filter(([o]) => o).sort((a, b) => b[1] - a[1]).map(([o, k]) => `${esc(o)} (${k})`).join(', ') || '-'}${own[''] ? ` · ${plural(own[''], 'site')} with no owner in the sheet` : ''}</div>
-    ${old ? '<div class="flag" style="margin-top:8px">This is an old Excel file: the export will be a new .xlsx without its colours. Save the plan as .xlsx to keep them.</div>' : ''}
+  const { file, parsed, old } = pending, used = parsed.tabs.filter((t) => t.use);
+  const said = used.flatMap((t) => t.sites.filter((s) => s.progress).map((s) => ({ ...s, kind: t.kind })));
+  const n = used.reduce((a, t) => a + t.sites.length, 0), role = Object.fromEntries(live.users.map((u) => [u.username, u.role])), log = (x) => x.toLowerCase().replace(/\s+/g, ' ').trim();
+  const sups = [...new Map(used.flatMap((t) => t.sites.map((s) => s.supplier)).filter(Boolean).map((x) => [log(x), x])).values()], own = {};
+  for (const x of used.flatMap((t) => t.sites)) { const who = people(ownerIn(x.data)); for (const o of who.length ? who : ['']) own[o] = (own[o] || 0) + 1; }
+  const fresh = (x, r) => { if (role[log(x)]) return ''; const like = live.users.find((u) => u.role === r && almost(u.display, x)); return like ? ` <span class="flag">new - is it ${esc(like.display)}?</span>` : ' <span class="muted">(new login)</span>'; };
+  $('preview').innerHTML = `<div class="card"><div class="card-head"><span class="card-title">${esc(file.name)}</span><span class="card-sub">${plural(n, 'site')} · ${plural(sups.length, 'supplier')}</span></div>
+    ${parsed.tabs.map(tabCard).join('') || '<div class="flag" style="font-size:13px">No site was found in this file. A site is a code like LCAIE20001, or any text under a header called Site.</div>'}
+    <div class="muted" style="font-size:12.5px;line-height:1.7">Suppliers: ${sups.map((x) => esc(x) + fresh(x, 'supplier')).join(', ') || '-'}<br>Owners: ${Object.entries(own).filter(([o]) => o).sort((a, b) => b[1] - a[1]).map(([o, k]) => `${esc(o)} (${k})${fresh(o, 'owner')}`).join(', ') || '-'}${own[''] ? ` · ${plural(own[''], 'site')} with no owner in the sheet` : ''}</div>
+    ${old ? '<div class="flag" style="margin-top:8px">This is not a new Excel file (.xlsx): the export will be one, without the colours. Save the plan as .xlsx to keep them.</div>' : ''}
     <label class="who" style="margin:14px 0 6px"><span>Plan date</span><input class="input" type="date" id="pday" style="width:auto" value="${pending.day}" max="${cairoDay(Date.now() + 30 * 864e5)}"></label>
     <div id="pnote" style="font-size:13px"></div>
     ${said.length ? `<label class="check"><input type="checkbox" id="useSheet"><span><b>Count the Progress text in this sheet as feedback</b><br><span class="muted">${plural(said.length, 'row')} already ${said.length === 1 ? 'has' : 'have'} text. A site the supplier reported keeps the supplier's report.</span></span></label>
     <details style="margin:8px 0 0 30px"><summary class="muted" style="cursor:pointer;font-size:12.5px">How the text is read</summary>${said.map((s) => `<div style="padding:6px 0;font-size:13px">${sidHtml(s.siteId)} ${pillSt(guessStatus(s.progress))} <span dir="auto">${esc(s.progress)}</span></div>`).join('')}</details>` : ''}
     <div style="display:flex;gap:10px;margin-top:14px"><button class="btn primary" id="doUp" ${n ? '' : 'disabled'}>Upload</button><button class="btn ghost" id="noUp">Cancel</button></div></div>`;
+  $('preview').querySelectorAll('[data-use]').forEach((b) => b.onchange = () => { const t = parsed.tabs[b.dataset.use]; pending.pick[tabId(t)] = b.checked; parsePlan(); showPreview(); });
+  $('preview').querySelectorAll('[data-col]').forEach((b) => b.onchange = () => {
+    const t = parsed.tabs[b.dataset.t], id = colsId(t), f = pending.force[id] ||= {}, v = b.value;
+    if (b.dataset.col === 'sbc') delete f.whole;
+    if (v[0] === '=') { f.whole = v.slice(1); f.sbc = -1; } else f[b.dataset.col] = v === '' ? -1 : Number(v);
+    pending.open.add(id); parsePlan(); showPreview();
+  });
   // the date decides: a later day becomes the plan suppliers see, the same day is a correction, an earlier day only adds to the history
   const tell = () => {
     const d = $('pday').value, now = live.plan?.day, there = hist.days.some((x) => x.day === d), kept = there ? (hist.sites[d] || []).filter((s) => s.last).length : 0, older = now && d < now;
@@ -1045,7 +1087,7 @@ function showPreview() {
     try {
       const bytes = new Uint8Array(pending.buf); let bin = '';
       for (let i = 0; i < bytes.length; i += 0x8000) bin += String.fromCharCode.apply(null, bytes.subarray(i, i + 0x8000));
-      const r = await api('/api/admin/plan', { method: 'POST', body: { filename: file.name, fileB64: btoa(bin), tabs: parsed.tabs, day: pending.day, sheetFeedback: !!$('useSheet')?.checked } });
+      const r = await api('/api/admin/plan', { method: 'POST', body: { filename: file.name, fileB64: btoa(bin), tabs: used.map(({ titles, left, hiddenRows, hiddenTab, roles, ...t }) => t), day: pending.day, sheetFeedback: !!$('useSheet')?.checked } });
       toast(`Plan of ${dayLabel(r.day)} uploaded: ${r.sites} sites${r.fromSheet ? ` · ${r.fromSheet} with text from the sheet` : ''}${r.newSuppliers.length + r.newOwners.length ? ` · new logins: ${[...r.newSuppliers, ...r.newOwners].join(', ')}` : ''}`);
       pending = null; view = 'dash'; day = r.live ? null : r.day; history.replaceState({ v: view, day }, ''); await load(); scrollTo(0, 0);
     } catch (e) { toast(e.message, true); $('doUp').disabled = false; }
@@ -1058,10 +1100,8 @@ async function exportPlan(planId) {
     const x = await api('/api/admin/export' + (planId ? `?plan=${planId}` : ''));
     const bin = atob(x.fileB64), buf = new Uint8Array(bin.length);
     for (let i = 0; i < bin.length; i++) buf[i] = bin.charCodeAt(i);
-    const headers = {};
-    for (const t of x.summary.tabs) headers[t.sheet] = { headerRow: t.headerRow, col: t.progressCol, add: t.progressAdded };
-    const updates = x.rows.filter((r) => r.feedback).map((r) => ({ sheet: r.sheet, row: r.row, text: progressText(r.feedback) }));
-    const { bytes, written } = await writeProgress(window.JSZip, DOMParser, XMLSerializer, buf, updates, headers);
+    const { updates, heads } = placesFor(x.summary.tabs, x.rows.filter((r) => r.feedback).map((r) => ({ ...r, text: progressText(r.feedback) })));
+    const { bytes, written } = await writeProgress(window.JSZip, DOMParser, XMLSerializer, buf, updates, heads);
     const name = x.filename.replace(/(\.xlsx?|\.xlsm)?$/i, '') + '_feedback' + (/\.xlsm$/i.test(x.filename) ? '.xlsm' : '.xlsx');
     saveFile(name, bytes);
     toast(`Exported · ${written} sites with feedback`);
@@ -1080,10 +1120,11 @@ function saveFile(name, bytes) {
 // an owner gets a sheet of their own sites, with every column of the plan and Progress filled in (the uploaded file holds everybody's)
 function exportMine() {
   const wb = window.XLSX.utils.book_new(), S = filtered(''), used = new Set();
-  for (const t of ov.plan.tabs) {
+  for (const t of new Map(ov.plan.tabs.map((x) => [x.key, x])).values()) {
     const L = S.filter((s) => s.tab_key === t.key); if (!L.length) continue;
-    const heads = t.headers.some((h) => /^progress$/i.test(h.trim())) ? t.headers : [...t.headers, 'Progress'];
-    const rows = [heads, ...L.map((s) => heads.map((h) => (/^progress$/i.test(h.trim()) ? (today(s) && today(s).author !== SHEET ? progressText(today(s)) : s.progress) : s.data[h]) ?? ''))];
+    const cols = [...new Set(ov.plan.tabs.filter((x) => x.key === t.key).flatMap((x) => x.headers))], prog = cols.find((h) => /^progress$/i.test(h.trim())) || cols.find((h) => headRank('progress', h) >= 0) || 'Progress';
+    const heads = cols.includes(prog) ? cols : [...cols, prog];
+    const rows = [heads, ...L.map((s) => heads.map((h) => (h === prog ? (today(s) && today(s).author !== SHEET ? progressText(today(s)) : s.progress) : s.data[h]) ?? ''))];
     const ws = window.XLSX.utils.aoa_to_sheet(rows); ws['!cols'] = heads.map((_, i) => ({ wch: Math.min(60, Math.max(...rows.map((r) => String(r[i]).length)) + 2) }));
     let name = (t.sheet || t.label).slice(0, 31); while (used.has(name)) name = name.slice(0, 29) + '_2'; used.add(name); window.XLSX.utils.book_append_sheet(wb, ws, name);
   }
@@ -1117,18 +1158,19 @@ $('export').onclick = () => (day === 'all' ? exportAll() : boss ? exportPlan(day
 function setView() {
   const heads = live.plan ? [...new Set(live.plan.tabs.flatMap((t) => t.headers))] : [];
   const norm = (s) => s.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, ' ').trim();
-  const hidden = new Set(ov.hidden.map(norm));
+  const hidden = isHidden(ov.hidden);
   $('view').innerHTML = `<div class="grid g-2">
     ${!boss ? '' : `<div class="card"><div class="card-head"><span class="card-title">Columns the supplier sees</span><span class="card-sub">untick to hide in the app</span></div>
-      ${heads.length ? `<div class="cols-grid">${heads.map((h) => `<label><input type="checkbox" data-h="${esc(h)}" ${hidden.has(norm(h)) ? '' : 'checked'}> ${esc(h)}</label>`).join('')}</div>
+      ${heads.length ? `<div class="cols-grid">${heads.map((h) => `<label><input type="checkbox" data-h="${esc(h)}" ${hidden(h) ? '' : 'checked'}> ${esc(h)}</label>`).join('')}</div>
       <button class="btn primary" id="saveCols" style="margin-top:14px">Save columns</button>` : '<div class="muted">Upload a plan to choose its columns.</div>'}</div>`}
     <div class="card"><div class="card-head"><span class="card-title">My password</span></div>
       <input class="input" id="op" type="password" placeholder="Current password"><input class="input" id="np" type="password" placeholder="New password" style="margin-top:8px">
       <button class="btn primary" id="savePw" style="margin-top:12px">Change password</button>
       <div class="muted" style="margin-top:18px;font-size:12.5px;line-height:1.6">${boss ? 'Sign-in names: <b>admin</b> for the whole job, the name in the Owner column for each implementation manager, the name in the SBC column for each supplier. Default password <b>1234</b>.' : `You are signed in as <b>${esc(ME.display)}</b>. You see the sites under your name in the plan, of any company.`}</div></div></div>`;
   if ($('saveCols')) $('saveCols').onclick = async () => {
-    const off = [...$('view').querySelectorAll('[data-h]')].filter((c) => !c.checked).map((c) => c.dataset.h);
-    const keepOther = ov.hidden.filter((h) => !heads.some((x) => norm(x) === norm(h)));
+    const boxes = [...$('view').querySelectorAll('[data-h]')], off = boxes.filter((c) => !c.checked).map((c) => c.dataset.h), shown = boxes.filter((c) => c.checked).map((c) => c.dataset.h);
+    // columns of other plans stay as they were, unless one just ticked is the same thing under another name
+    const keepOther = ov.hidden.filter((h) => !heads.some((x) => norm(x) === norm(h)) && !shown.some((x) => isHidden([h])(x)));
     try { await api('/api/admin/settings', { method: 'POST', body: { hidden: [...keepOther, ...off] } }); toast('Saved ✓'); load(); } catch (e) { toast(e.message, true); }
   };
   $('savePw').onclick = async () => {

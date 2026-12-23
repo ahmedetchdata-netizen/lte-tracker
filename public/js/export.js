@@ -12,8 +12,8 @@ function colIndex(ref) {
 }
 
 // JSZip: the JSZip class; Parser/Serializer: DOMParser and XMLSerializer
-// updates: [{ sheet, row, text }], headers: { [sheet]: { headerRow, col, add } }
-export async function writeProgress(JSZip, Parser, Serializer, fileBuf, updates, headers) {
+// updates: [{ sheet, row, col, text }], heads: [{ sheet, row, col }] = the cells that get the word Progress (rows count from 1, columns from 0)
+export async function writeProgress(JSZip, Parser, Serializer, fileBuf, updates, heads) {
   const zip = await JSZip.loadAsync(fileBuf);
   const parse = (s) => new Parser().parseFromString(s, 'application/xml');
   const wb = parse(await zip.file('xl/workbook.xml').async('string'));
@@ -27,24 +27,21 @@ export async function writeProgress(JSZip, Parser, Serializer, fileBuf, updates,
     t = t.startsWith('/') ? t.slice(1) : 'xl/' + t.replace(/^\.\//, '');
     sheetPath[s.getAttribute('name')] = t;
   }
-  const bySheet = {};
-  for (const u of updates) (bySheet[u.sheet] ||= []).push(u);
+  const bySheet = new Map(), put = (sheet, j) => bySheet.set(sheet, [...(bySheet.get(sheet) || []), j]);
+  for (const u of updates) put(u.sheet, { ...u });
+  for (const h of heads) put(h.sheet, { ...h, text: 'Progress', header: true });
   let written = 0;
-  for (const sheet of new Set([...Object.keys(bySheet), ...Object.keys(headers)])) {
+  for (const [sheet, jobs] of bySheet) {
     const path = sheetPath[sheet]; if (!path || !zip.file(path)) continue;
     const doc = parse(await zip.file(path).async('string'));
     const sd = doc.getElementsByTagNameNS(NS, 'sheetData')[0]; if (!sd) continue;
-    const h = headers[sheet];
-    const col = h ? h.col : null;
-    const jobs = (bySheet[sheet] || []).map((u) => ({ row: u.row, col: col ?? u.col, text: u.text }));
-    if (h && h.add) jobs.push({ row: h.headerRow, col: h.col, text: 'Progress', header: true });
     let maxCol = 0, maxRow = 0;
     for (const j of jobs) {
       setCell(doc, sd, j.row, j.col, j.text, j.header);
       maxCol = Math.max(maxCol, j.col); maxRow = Math.max(maxRow, j.row);
-      if (!j.header) written++;
+      if (!j.header) written += j.sites || 1;
     }
-    if (h && h.add) widenColumn(doc, sd, h.col, 42);
+    for (const c of new Set(jobs.filter((j) => j.header && !j.across).map((j) => j.col))) widenColumn(doc, sd, c, 42);
     const dim = doc.getElementsByTagNameNS(NS, 'dimension')[0];
     if (dim) {
       const m = /^([A-Z]+)(\d+)(?::([A-Z]+)(\d+))?$/.exec(dim.getAttribute('ref') || '');
@@ -57,6 +54,24 @@ export async function writeProgress(JSZip, Parser, Serializer, fileBuf, updates,
   }
   const out = await zip.generateAsync({ type: 'uint8array', compression: 'DEFLATE', mimeType: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' });
   return { bytes: out, written };
+}
+
+// Where each report goes in the uploaded file. summary.tabs: the tables that were read; rows: { sheet, row, key, siteId, text } of the reported sites
+export function placesFor(tabs, rows) {
+  const cells = new Map(), heads = new Map();
+  for (const t of tabs) if (t.progressAdded) {
+    const at = t.head || (!t.across && !t.cells && t.headerRow > 0 ? [t.headerRow, t.progressCol] : null);
+    if (at) heads.set(`${t.sheet}|${at}`, { sheet: t.sheet, row: at[0], col: at[1], across: !!t.across });
+  }
+  for (const r of rows) {
+    const mine = tabs.filter((t) => t.sheet === r.sheet), own = mine.find((t) => t.cells?.[r.key] && t.kind === (r.kind ?? t.kind));
+    const t = mine.filter((x) => !x.cells && x.headerRow < r.row).sort((a, b) => b.headerRow - a.headerRow)[0];
+    const at = own ? own.cells[r.key] : t ? [r.row, t.progressCol] : null; if (!at) continue;
+    const k = `${r.sheet}|${at}`; if (!cells.has(k)) cells.set(k, { sheet: r.sheet, row: at[0], col: at[1], said: [] });
+    cells.get(k).said.push(r);
+  }
+  // two sites written in one cell of the plan share one Progress cell: each report is there under its code
+  return { heads: [...heads.values()], updates: [...cells.values()].map(({ said, ...c }) => ({ ...c, sites: said.length, text: said.length > 1 ? said.map((r) => `${r.siteId}: ${r.text}`).join(' | ') : said[0].text })) };
 }
 
 function setCell(doc, sd, rowNum, col, text, header) {

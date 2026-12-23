@@ -1,0 +1,83 @@
+// Plans in the shapes people really send: other column names, other orders, no header, merged cells, two tables on a tab, sites across
+// instead of down... Each one: the tabs, and what somebody reading the sheet would take out of it (site: supplier, and more when it matters).
+import * as XLSX from 'xlsx';
+const known = { suppliers: ['Afro', 'Ecotel', 'Egytel', 'RED'], owners: ['Omar', 'Karim', 'Samir'] };
+const dm = (n) => { const d = new Date(Date.now() + n * 864e5); return `${d.getUTCDate()}-${d.getUTCMonth() + 1}`; }; // "22-12"
+export const SHAPES = [
+  { name: 'columns in another order, other names', tabs: { Plan: [['Subcontractor', 'Area', 'Site Code', 'Scope of work', 'Implementation Manager'], ['Afro', 'Cairo', 'LCAIE20001', 'Swap 3 AAU', 'Omar'], ['RED', 'Delta', 'LDELE34001', 'Add UBBPg3', 'Karim']] },
+    want: { LCAIE20001: { supplier: 'Afro', region: 'Cairo', action: 'Swap 3 AAU', owner: 'Omar' }, LDELE34001: { supplier: 'RED', region: 'Delta', owner: 'Karim' } } },
+  { name: 'Arabic headers', tabs: { 'بلان': [['م', 'كود الموقع', 'المقاول', 'المنطقة', 'المطلوب', 'المسؤول'], ['1', 'LCAIE20001', 'Afro', 'القاهرة', 'تركيب', 'Omar'], ['2', 'LCAIN12001', 'شركة النور', 'الدلتا', 'فك', 'Samir']] },
+    want: { LCAIE20001: { supplier: 'Afro', region: 'القاهرة', action: 'تركيب', owner: 'Omar' }, LCAIN12001: { supplier: 'شركة النور', owner: 'Samir' } } },
+  { name: 'no header row at all', tabs: { 'C-Band': [['LCAIE20001', 'Cairo', 'Swap 3 AAU', 'Afro'], ['LCAIN12001', 'Cairo', 'Add 1 AAU', 'Ecotel']] }, want: { LCAIE20001: { supplier: 'Afro' }, LCAIN12001: { supplier: 'Ecotel' } } },
+  { name: 'headers nobody has seen before', tabs: { 'C-Band': [['Location Ref', 'Crew Company', 'What to do'], ['LCAIE20001', 'Afro', 'Swap 3 AAU'], ['LCAIN12001', 'RED', 'Add 1 AAU']] }, want: { LCAIE20001: { supplier: 'Afro' }, LCAIN12001: { supplier: 'RED' } } },
+  { name: 'a long introduction above the table', tabs: { 'C-Band': [...Array.from({ length: 26 }, (_, i) => [`Note ${i + 1}: general information`]), ['Site Name', 'SBC', 'RAN action'], ['LCAIE20001', 'Afro', 'Swap']] }, want: { LCAIE20001: { supplier: 'Afro', action: 'Swap' } } },
+  { name: 'empty rows and columns around the table', tabs: { 'C-Band': [[], [], ['', '', 'Site Name', '', 'SBC'], [], ['', '', 'LCAIE20001', '', 'Afro'], [], ['', '', 'LCAIN12001', '', 'RED']] }, want: { LCAIE20001: { supplier: 'Afro' }, LCAIN12001: { supplier: 'RED' } } },
+  { name: 'two tables under each other, with other columns', tabs: { Today: [['C-Band'], ['Site Name', 'SBC', 'AAUs action'], ['LCAIE20001', 'Afro', 'Swap 3 AAU'], [], ['Refarming'], ['SBC', 'Region', 'Site_ID', 'Action'], ['RED', 'Delta', 'LDELE34001', 'Add UBBPg3']] },
+    want: { LCAIE20001: { supplier: 'Afro', kind: 'cband', action: 'Swap 3 AAU' }, LDELE34001: { supplier: 'RED', kind: 'refarm', region: 'Delta', action: 'Add UBBPg3' } } },
+  { name: 'both kinds in one table', tabs: { Sheet1: [['Site', 'Project', 'SBC', 'Action'], ['LCAIE20001', '5G C-Band', 'Afro', 'x'], ['LDELE34001', 'Refarming', 'RED', 'y'], ['LCAIN12001', 'C Band', 'Afro', 'z']] }, want: { LCAIE20001: { kind: 'cband' }, LDELE34001: { kind: 'refarm' }, LCAIN12001: { kind: 'cband', supplier: 'Afro' } } },
+  { name: 'the kind from the action when nothing else says it', tabs: { Sheet1: [['Site', 'SBC', 'Action'], ['LCAIE20001', 'Afro', 'Hot swap 3 AAU by 3 Dual AAU']], Sheet2: [['Site', 'SBC', 'Action'], ['LDELE34001', 'RED', 'Add UBBPgh3 + dismantle 1 UBBPg2']] }, want: { LCAIE20001: { kind: 'cband' }, LDELE34001: { kind: 'refarm' } } },
+  { name: 'supplier in merged cells', tabs: { 'C-Band': [['SBC', 'Site Name', 'RAN action'], ['Afro', 'LCAIE20001', 'a'], ['', 'LCAIN12001', 'b'], ['', 'LCAIE30001', 'c'], ['RED', 'LCAIE10001', 'd']] }, merges: { 'C-Band': ['A2:A4'] },
+    want: { LCAIE20001: { supplier: 'Afro' }, LCAIN12001: { supplier: 'Afro' }, LCAIE30001: { supplier: 'Afro' }, LCAIE10001: { supplier: 'RED' } } },
+  { name: 'one site over three rows, merged', tabs: { 'C-Band': [['Site Name', 'SBC', 'RAN action'], ['LCAIE20001', 'Afro', 'Swap 3 AAU'], ['', '', 'Add PSU'], ['', '', 'Add cabinet'], ['LCAIN12001', 'RED', 'x']] }, merges: { 'C-Band': ['A2:A4', 'B2:B4'] },
+    want: { LCAIE20001: { supplier: 'Afro', action: 'Swap 3 AAU + Add PSU + Add cabinet' }, LCAIN12001: { supplier: 'RED' } } },
+  { name: 'more work written under a site', tabs: { 'C-Band': [['Site Name', 'SBC', 'RAN action'], ['LCAIE20001', 'Afro', 'Swap 3 AAU'], ['', '', 'Add PSU'], ['LCAIN12001', 'RED', 'x']] }, want: { LCAIE20001: { action: 'Swap 3 AAU + Add PSU' }, LCAIN12001: { supplier: 'RED', action: 'x' } } },
+  { name: 'a header over two rows', tabs: { 'C-Band': [['Site Name', 'SBC', 'Actions', '', 'Owner'], ['', '', 'RAN', 'Power', ''], ['LCAIE20001', 'Afro', 'Swap', 'Add PSU', 'Samir']] }, merges: { 'C-Band': ['A1:A2', 'B1:B2', 'C1:D1', 'E1:E2'] }, want: { LCAIE20001: { supplier: 'Afro', action: 'Swap', owner: 'Samir' } } },
+  { name: 'site name in words, code in another column', tabs: { 'C-Band': [['Site Name', 'Site ID', 'SBC'], ['Maadi Club', 'LCAIE20001', 'Afro'], ['Nasr City 5', 'LCAIN12001', 'RED']] }, want: { LCAIE20001: { supplier: 'Afro', clean: true }, LCAIN12001: { supplier: 'RED', clean: true } } },
+  { name: 'only names, no codes', tabs: { 'C-Band': [['Site Name', 'SBC', 'Action'], ['Maadi Club', 'Afro', 'x'], ['Nasr City', 'RED', 'y'], ['Total', '2']] }, want: { 'MAADI CLUB': { supplier: 'Afro' }, 'NASR CITY': { supplier: 'RED' } } },
+  { name: 'more than the code in the site cell', tabs: { 'C-Band': [['Site', 'SBC'], ['LCAIE20001 - Maadi Club', 'Afro'], ['LCAIN12001_C-Band', 'RED'], ['lcaie 30001', 'Afro'], ['LCAIE-10001', 'RED']] }, want: { LCAIE20001: { supplier: 'Afro' }, LCAIN12001: { supplier: 'RED' }, LCAIE30001: { supplier: 'Afro' }, LCAIE10001: { supplier: 'RED' } } },
+  { name: 'two sites in one cell', tabs: { 'C-Band': [['Site', 'SBC', 'Action'], ['LCAIE20001 / LCAIN12001', 'Afro', 'Swap'], ['LCAIE30001', 'RED', 'x']] }, want: { LCAIE20001: { supplier: 'Afro', action: 'Swap' }, LCAIN12001: { supplier: 'Afro', action: 'Swap' }, LCAIE30001: { supplier: 'RED' } } },
+  { name: 'no site column, the DU ID holds the code', tabs: { Sheet1: [['DU ID', 'SBC', 'Action'], ['WL-5G C-Band-EXP-LCAIE20001-01-Region_A-Range_1-1', 'Afro', 'Swap BBU3910 by BBU5910'], ['WL-5G C-Band-EXP-LCAIN12001-03-Region_A-Range_1-1', 'RED', 'y']] }, want: { LCAIE20001: { supplier: 'Afro', kind: 'cband' }, LCAIN12001: { supplier: 'RED' } } },
+  { name: 'a tab for each supplier, no supplier column', tabs: { Afro: [['Site', 'Action'], ['LCAIE20001', 'Swap 3 AAU']], 'RED ': [['Site', 'Action'], ['LCAIN12001', 'Add 1 AAU']] }, want: { LCAIE20001: { supplier: 'Afro', kind: 'cband' }, LCAIN12001: { supplier: 'RED', kind: 'cband' } } },
+  { name: 'the supplier only in the title', tabs: { 'C-Band': [[`Daily plan - Ecotel - ${dm(0).replace('-', '/')}`], ['Site', 'Action'], ['LCAIE20001', 'Swap']] }, want: { LCAIE20001: { supplier: 'Ecotel' } }, day: new Date().toISOString().slice(5, 10) },
+  { name: 'the same supplier written in many ways', tabs: { 'C-Band': [['Site', 'SBC'], ['LCAIE20001', 'AFRO'], ['LCAIN12001', ' afro '], ['LCAIE30001', 'Egy-Tel'], ['LCAIE10001', 'Eco Tel']] }, want: { LCAIE20001: { login: 'afro' }, LCAIN12001: { login: 'afro' }, LCAIE30001: { supplier: 'Egytel' }, LCAIE10001: { supplier: 'Ecotel' } } },
+  { name: 'equipment vendor next to the SBC', tabs: { 'C-Band': [['Site', 'Vendor', 'SBC'], ['LCAIE20001', 'Huawei', 'Afro'], ['LCAIN12001', 'Huawei', 'RED']] }, want: { LCAIE20001: { supplier: 'Afro' }, LCAIN12001: { supplier: 'RED' } } },
+  { name: 'sites across, details down', tabs: { 'C-Band': [['Site Name', 'LCAIE20001', 'LCAIN12001', 'LCAIE30001'], ['SBC', 'Afro', 'RED', 'Afro'], ['RAN action', 'Swap', 'Add', 'x'], ['Region', 'Cairo', 'Delta', 'Cairo']] }, want: { LCAIE20001: { supplier: 'Afro', action: 'Swap', region: 'Cairo' }, LCAIN12001: { supplier: 'RED', region: 'Delta' }, LCAIE30001: { supplier: 'Afro' } } },
+  { name: 'total, notes and signatures under the table', tabs: { 'C-Band': [['Site', 'SBC', 'Action'], ['LCAIE20001', 'Afro', 'x'], ['Total', '1'], ['Total 130', ''], ['Prepared by Ahmed 2026'], ['Note: bring 300 clamps', '', '']] }, want: { LCAIE20001: { supplier: 'Afro' } } },
+  { name: 'tabs that are not a plan', tabs: { Summary: [['SBC', 'Count'], ['Afro', '3'], ['RED', '1']], Contacts: [['Name', 'Phone'], ['Ali', '01001234567']], 'C-Band': [['Site', 'SBC'], ['LCAIE20001', 'Afro']] }, want: { LCAIE20001: { supplier: 'Afro' } } },
+  { name: 'operator code next to the site code', tabs: { Refarming: [['MNO ID', 'Site_ID', 'SBC'], ['DEL0989', 'LDELE34001', 'Afro'], ['DEL0990', 'LDELE34002', 'RED']] }, want: { LDELE34001: { supplier: 'Afro' }, LDELE34002: { supplier: 'RED' } } },
+  { name: 'a numeric site id', tabs: { 'C-Band': [['Site ID', 'SBC'], [20001, 'Afro'], [12001, 'RED']] }, want: { 20001: { supplier: 'Afro' }, 12001: { supplier: 'RED' } } },
+  { name: 'CR and access under other names', tabs: { 'C-Band': [['Site', 'SBC', 'CR Status', 'Site Access'], ['LCAIE20001', 'Afro', 'Approved', 'Cleared'], ['LCAIN12001', 'RED', 'Mail Ready', '']] }, want: { LCAIE20001: { gate: 'approved clear' }, LCAIN12001: { gate: 'wait wait' } } },
+  { name: 'daily feedback column under another name', tabs: { 'C-Band': [['Site', 'SBC', 'Daily Feedback', 'Region'], ['LCAIE20001', 'Afro', 'team on site', 'Cairo']] }, want: { LCAIE20001: { supplier: 'Afro', progress: 'team on site' } } },
+  { name: 'two suppliers in one cell', tabs: { 'C-Band': [['Site', 'SBC'], ['LCAIE20001', 'Afro / RED'], ['LCAIN12001', 'RED']] }, want: { LCAIE20001: { supplier: 'Afro' }, LCAIN12001: { supplier: 'RED' } } },
+  { name: 'the same site twice in one kind, on two tabs', tabs: { 'C-Band Cairo': [['Site', 'SBC'], ['LCAIE20001', 'Afro']], 'C-Band Delta': [['Site', 'SBC'], ['LCAIE20001', 'RED'], ['LDELW14001', 'RED']] }, want: { LCAIE20001: { supplier: 'Afro' }, 'LCAIE20001#2': { supplier: 'RED' }, LDELW14001: { supplier: 'RED' } } },
+  { name: 'two tables next to each other', tabs: { Plan: [['C-Band', '', '', '', 'Refarming'], ['Site', 'SBC', 'Action', '', 'Site', 'SBC', 'Action'], ['LCAIE20001', 'Afro', 'a', '', 'LDELE34001', 'RED', 'b'], ['LCAIN12001', 'RED', 'c', '', '', '', '']] },
+    want: { LCAIE20001: { supplier: 'Afro', kind: 'cband', action: 'a' }, LCAIN12001: { supplier: 'RED', kind: 'cband' }, LDELE34001: { supplier: 'RED', kind: 'refarm', action: 'b' } } },
+  { name: 'a card for each site', tabs: { 'C-Band': [['Site Name', 'LCAIE20001'], ['SBC', 'Afro'], ['Action', 'Swap'], [], ['Site Name', 'LCAIN12001'], ['SBC', 'RED'], ['Action', 'Add']] }, want: { LCAIE20001: { supplier: 'Afro', action: 'Swap' }, LCAIN12001: { supplier: 'RED', action: 'Add' } } },
+  { name: 'supplier written once over its sites, not merged', tabs: { 'C-Band': [['SBC', 'Site', 'Action'], ['Afro', 'LCAIE20001', 'a'], ['', 'LCAIN12001', 'b'], ['RED', 'LCAIE30001', 'c'], ['', 'LCAIE10001', 'd']] }, want: { LCAIE20001: { supplier: 'Afro' }, LCAIN12001: { supplier: 'Afro' }, LCAIE30001: { supplier: 'RED' }, LCAIE10001: { supplier: 'RED' } } },
+  { name: 'supplier as a title between the rows', tabs: { 'C-Band': [['Site', 'Action'], ['Afro'], ['LCAIE20001', 'a'], ['LCAIN12001', 'b'], ['RED'], ['LCAIE30001', 'c']] }, want: { LCAIE20001: { supplier: 'Afro' }, LCAIN12001: { supplier: 'Afro' }, LCAIE30001: { supplier: 'RED' } } },
+  { name: 'an empty supplier stays empty', tabs: { 'C-Band': [['Site', 'SBC', 'owner'], ['LCAIE20001', 'Afro', 'Samir'], ['LCAIN12001', '', 'Samir'], ['LCAIE30001', 'RED', 'Omar']] }, want: { LCAIE20001: { supplier: 'Afro' }, LCAIN12001: { supplier: '', owner: 'Samir' }, LCAIE30001: { supplier: 'RED' } } },
+  { name: 'one tab for each day', tabs: { [dm(-1)]: [['Site', 'SBC'], ['LCAIE10001', 'RED']], [dm(0)]: [['Site', 'SBC'], ['LCAIE20001', 'Afro']] }, fileDay: new Date().toISOString().slice(0, 10), want: { LCAIE20001: { supplier: 'Afro' } } },
+  { name: 'a tab with everything and a tab for each supplier', tabs: { All: [['Site', 'SBC', 'Action'], ['LCAIE20001', 'Afro', 'Add 3 AAU'], ['LCAIN12001', 'RED', 'Add 3 AAU']], Afro: [['Site', 'Action'], ['LCAIE20001', 'Add 3 AAU']], RED: [['Site', 'Action'], ['LCAIN12001', 'Add 3 AAU']] }, want: { LCAIE20001: { supplier: 'Afro' }, LCAIN12001: { supplier: 'RED' } } },
+  { name: 'a hidden tab', tabs: { 'C-Band': [['Site', 'SBC'], ['LCAIE20001', 'Afro']], old: [['Site', 'SBC'], ['LCAIE10001', 'RED']] }, hide: ['old'], want: { LCAIE20001: { supplier: 'Afro' } } },
+  { name: 'the header printed again on every page', tabs: { 'C-Band': [['Site', 'SBC', 'Action'], ['LCAIE20001', 'Afro', 'a'], ['Site', 'SBC', 'Action'], ['LCAIN12001', 'RED', 'b']] }, want: { LCAIE20001: { supplier: 'Afro' }, LCAIN12001: { supplier: 'RED' } }, tables: 1 },
+  { name: 'groups written over the header', tabs: { 'C-Band': [['Site info', '', 'Work', ''], ['Site ID', 'SBC', 'RAN action', 'Power action'], ['LCAIE20001', 'Afro', 'Swap', 'Add PSU']] }, merges: { 'C-Band': ['A1:B1', 'C1:D1'] }, want: { LCAIE20001: { supplier: 'Afro', action: 'Swap' } } },
+  { name: 'a header over two rows, not merged', tabs: { 'C-Band': [['Site Name', 'SBC', 'Actions', '', 'Owner'], ['', '', 'RAN', 'Power', ''], ['LCAIE20001', 'Afro', 'Swap', 'Add PSU', 'Samir']] }, want: { LCAIE20001: { supplier: 'Afro', action: 'Swap', owner: 'Samir' } } },
+  { name: 'feedback columns of several days', tabs: { 'C-Band': [['Site', 'SBC', 'Feedback 21/12', 'Feedback 22/12'], ['LCAIE20001', 'Afro', 'team moved', 'done'], ['LCAIN12001', 'RED', 'x', '']] }, want: { LCAIE20001: { progress: 'done' }, LCAIN12001: { progress: '' } } },
+  { name: 'an old code in brackets, another site in the action', tabs: { 'C-Band': [['Site', 'SBC', 'Action'], ['LCAIE20001 (old LCAIE10009)', 'Afro', 'link to LCAIE30001'], ['LCAIN12001', 'RED', '']] }, want: { LCAIE20001: { supplier: 'Afro' }, LCAIN12001: { supplier: 'RED' } } },
+  { name: 'one site without its code', tabs: { 'C-Band': [['Site', 'SBC', 'Action'], ['LCAIE20001', 'Afro', 'a'], ['Maadi Club', 'RED', 'b'], ['LCAIN12001', 'Afro', 'c']] }, want: { LCAIE20001: {}, 'MAADI CLUB': { supplier: 'RED' }, LCAIN12001: {} } },
+  { name: 'only the maker of the equipment is named', tabs: { 'C-Band': [['Site', 'Vendor'], ['LCAIE20001', 'Huawei']] }, want: { LCAIE20001: { supplier: '' } } },
+  { name: 'one site only', tabs: { Sheet1: [['LCAIE20001', 'Afro', 'Swap 3 AAU']] }, want: { LCAIE20001: { supplier: 'Afro', kind: 'cband', action: 'Swap 3 AAU' } } },
+  { name: 'new suppliers, new owners', tabs: { 'C-Band': [['Site', 'SBC', 'owner'], ['LCAIE20001', 'Nile Tel', 'Mona'], ['LCAIN12001', 'Delta Group', 'Tarek'], ['LCAIE30001', 'Nile Tel', 'Tarek']] }, want: { LCAIE20001: { supplier: 'Nile Tel', owner: 'Mona' }, LCAIN12001: { supplier: 'Delta Group' }, LCAIE30001: { supplier: 'Nile Tel', owner: 'Tarek' } } },
+];
+export function book(shape, type = 'xlsx') {
+  const wb = XLSX.utils.book_new();
+  for (const [n, rows] of Object.entries(shape.tabs)) { const ws = XLSX.utils.aoa_to_sheet(rows); if (shape.merges?.[n]) ws['!merges'] = shape.merges[n].map((m) => XLSX.utils.decode_range(m)); XLSX.utils.book_append_sheet(wb, ws, n); }
+  if (shape.hide) wb.Workbook = { Sheets: wb.SheetNames.map((n) => ({ name: n, Hidden: shape.hide.includes(n) ? 1 : 0 })) };
+  return XLSX.write(wb, { type: 'buffer', bookType: type });
+}
+// what was read against what should have been: a list of differences
+export async function check(shape, parsed, { field, gateOf, ownerIn }) {
+  const got = {}, bad = [];
+  if (shape.tables && parsed.tabs.length !== shape.tables) bad.push(`${parsed.tabs.length} tables`);
+  if (shape.day && !parsed.day.endsWith(shape.day)) bad.push(`day "${parsed.day}"`);
+  for (const t of parsed.tabs.filter((x) => x.use !== false)) for (const s of t.sites) { if (got[s.key]) bad.push(`${s.key} read twice`); got[s.key] = { ...s, kind: t.kind }; }
+  for (const [k, w] of Object.entries(shape.want)) {
+    const s = got[k]; if (!s) { bad.push(`${k} missing`); continue; }
+    const g = gateOf(s.data, null, '2026-12-23');
+    const now = { supplier: s.supplier, login: s.supplier.toLowerCase(), kind: s.kind, region: field(s.data, 'region'), action: field(s.data, 'action'), owner: s.owner ?? ownerIn(s.data), progress: s.progress, gate: `${g.cr} ${g.access}`, clean: !s.flags.length };
+    for (const [f, v] of Object.entries(w)) if (now[f] !== v) bad.push(`${k} ${f}: "${now[f]}" instead of "${v}"`);
+  }
+  for (const k of Object.keys(got)) if (!shape.want[k]) bad.push(`${k} is not a site`);
+  return bad;
+}
+export { known };

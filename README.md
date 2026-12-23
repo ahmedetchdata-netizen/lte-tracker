@@ -5,7 +5,7 @@ Daily site feedback from suppliers (C-Band / Refarming), with a Cyber Notch admi
 ## Parts
 - `src/worker.js` - Cloudflare Worker: API, login, database (D1).
 - `public/` - pages: `login.html`, `app.html` (supplier, mobile), `admin.html` (dashboard).
-- `public/js/parser.js` - reads the plan by column names (site, SBC, Progress...). Missing columns are ignored; a Progress column is added on export when there is none.
+- `public/js/parser.js` - reads a plan of any shape (see Plans). What a header can be called is in `HEADS` in `public/js/shared.js`.
 - `public/js/export.js` - writes feedback into the Progress column of the original file (formatting kept).
 - `android/` - WebView APK. Build: `android/build-apk.sh https://<your-worker-url>`. Keep `android/lte.keystore`: updates must be signed with it.
 
@@ -21,6 +21,17 @@ Daily site feedback from suppliers (C-Band / Refarming), with a Cyber Notch admi
 1. Admin → Upload plan → check the preview (date, tabs, sites, rows to check) → Make this today's plan.
 2. Suppliers open the app, search a site by its last 4 digits, pick a status and write the details.
 3. Admin → Export: the same file, with that day's feedback in Progress. A site nobody reported keeps its Progress cell as it was.
+
+## Plans
+No fixed form is needed. Tables are found wherever they are, columns by their header in English or Arabic, or by what is in them when the header says
+nothing (site codes, names that have an account, actions, regions). It copes with: other names and order of columns, no header, a header over two rows,
+merged cells, a supplier written once over its sites, a tab for each supplier or each day, several tables on a tab, two next to each other, sites
+written across, several sites in a cell, rows that slid sideways, totals and notes, `.xls` and `.csv`. `test/shapes.mjs` has an example of each.
+
+The preview shows what was read before anything is uploaded: the column each thing came from, the first rows, rows to check, new names. A tab can be
+left out or added, any column can be picked by hand, and a table with no supplier can be given to one. Hidden tabs, tabs of another day and tabs that
+only repeat sites of others are not counted unless ticked. A site keeps the same key (`cband:<code>`) whatever tab it is on, so a corrected plan in
+another layout keeps its feedback.
 
 ## Days and history
 Every plan has a date, read from the file name (or a cell) and shown in the preview, where it can be changed.

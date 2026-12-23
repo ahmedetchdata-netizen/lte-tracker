@@ -66,7 +66,7 @@ export function when(iso) {
 }
 // typed on an Arabic keyboard: ٠١٢٣ -> 0123
 export const latinDigits = (s) => String(s ?? '').replace(/[٠-٩]/g, (d) => d.charCodeAt(0) - 0x660).replace(/[۰-۹]/g, (d) => d.charCodeAt(0) - 0x6F0);
-export { cairoDay, dayLabel, gateOf, guessDay, guessStatus, isDay, ownerIn, people, SHEET } from './shared.js';
+export { cairoDay, dayLabel, field, gateOf, guessDay, guessStatus, headRank, isDay, isHidden, ownerIn, people, SHEET } from './shared.js';
 export function progressText(f) {
   if (!f) return '';
   const s = STATUS[f.status]?.label || f.status;

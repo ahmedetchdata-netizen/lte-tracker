@@ -5,9 +5,11 @@ import JSZip from 'jszip';
 import * as XLSX from 'xlsx';
 import { DOMParser, XMLSerializer } from '@xmldom/xmldom';
 import { parseSheet, tabKind } from '../public/js/parser.js';
-import { writeProgress } from '../public/js/export.js';
-import { gateOf, guessDay, guessStatus, ownerIn, people } from '../public/js/shared.js';
-import { makePlan, parse, cband } from './plan.mjs';
+import { placesFor, writeProgress } from '../public/js/export.js';
+import { field, gateOf, guessDay, guessStatus, headRank, isHidden, ownerIn, people } from '../public/js/shared.js';
+import { parseWorkbook } from '../public/js/parser.js';
+import { ab, makePlan, parse, cband } from './plan.mjs';
+import { SHAPES, book, check, known } from './shapes.mjs';
 
 test('tab names', () => {
   for (const n of ['Refarming', 'Reframing', 'refarming ']) assert.equal(tabKind(n), 'refarm');
@@ -33,10 +35,8 @@ test('the same site on two rows keeps both', () => {
   assert.deepEqual(s.map((x) => x.key), ['LCAIE20001', 'LCAIE20001#2']);
 });
 test('export fills only the reported rows', async () => {
-  const buf = makePlan(), tabs = parse(buf).tabs, headers = {};
-  for (const t of tabs) headers[t.sheet] = { headerRow: t.headerRow, col: t.progressCol, add: t.progressAdded };
-  const { bytes, written } = await writeProgress(JSZip, DOMParser, XMLSerializer, buf, [
-    { sheet: 'C-Band', row: 2, text: 'Done - <ok> & "تمام"' }, { sheet: 'Reframing', row: 4, text: 'Working' }], headers);
+  const buf = makePlan(), { updates, heads } = placesFor(parse(buf).tabs, [{ sheet: 'C-Band', row: 2, key: 'LCAIE20001', text: 'Done - <ok> & "تمام"' }, { sheet: 'Reframing', row: 4, key: 'LDELE30002', text: 'Working' }]);
+  const { bytes, written } = await writeProgress(JSZip, DOMParser, XMLSerializer, buf, updates, heads);
   assert.equal(written, 2);
   const wb = XLSX.read(bytes), c = wb.Sheets['C-Band'], r = wb.Sheets.Reframing;
   assert.equal(c.J1.v, 'Progress'); assert.equal(c.J2.v, 'Done - <ok> & "تمام"'); assert.ok(!c.J3?.v);
@@ -67,4 +67,43 @@ test('owner names', () => {
   assert.deepEqual(people('Said /  Mohamed  Elsayed'), ['Said', 'Mohamed Elsayed']); assert.deepEqual(people('said, Said and Ali'), ['said', 'Ali']);
   for (const x of ['', '-', 'N/A', 'n / a', 'TBD', '12', null]) assert.deepEqual(people(x), []);
   assert.equal(ownerIn({ 'Site Name': 'x', 'Site Owner ': 'Hesham' }), 'Hesham'); assert.equal(ownerIn({ Owners: 'A. Ali & هشام' }), 'A. Ali / هشام'); assert.equal(ownerIn({ 'Owner phone': 'Ali' }), '');
+});
+
+// ---- plans of any shape (test/shapes.mjs)
+for (const s of SHAPES) test('plan: ' + s.name, async () => {
+  assert.deepEqual(await check(s, parseWorkbook(XLSX, ab(book(s)), { ...known, day: s.fileDay }), { field, gateOf, ownerIn }), []);
+});
+test('the same shapes as an old .xls and as .csv', async () => {
+  for (const s of SHAPES.filter((x) => !x.hide)) assert.deepEqual(await check(s, parseWorkbook(XLSX, ab(book(s, 'biff8')), { ...known, day: s.fileDay }), { field, gateOf, ownerIn }), [], s.name);
+  const csv = Buffer.from('كود الموقع,المقاول,المطلوب\nLCAIE20001,شركة النور,تركيب\n'), p = parseWorkbook(XLSX, ab(csv), known);
+  assert.equal(p.xlsx, false); assert.deepEqual(p.tabs[0].sites.map((x) => [x.siteId, x.supplier, field(x.data, 'action')]), [['LCAIE20001', 'شركة النور', 'تركيب']]);
+});
+test('each report lands on its site in the export, in every shape', async () => {
+  for (const s of SHAPES) {
+    const buf = book(s), tabs = parseWorkbook(XLSX, ab(buf), { ...known, day: s.fileDay }).tabs.filter((t) => t.use), rows = tabs.flatMap((t) => t.sites.map((x) => ({ sheet: t.sheet, kind: t.kind, row: x.excelRow, key: x.key, siteId: x.siteId, text: `R:${x.key}` })));
+    const { updates, heads } = placesFor(tabs, rows), { bytes, written } = await writeProgress(JSZip, DOMParser, XMLSerializer, buf, updates, heads);
+    assert.equal(written, rows.length, s.name);
+    // nothing the sheet had is lost, except Progress cells
+    const after = XLSX.read(bytes), was = XLSX.read(buf), put = new Set(updates.map((u) => `${u.sheet}|${XLSX.utils.encode_cell({ r: u.row - 1, c: u.col })}`));
+    for (const n of was.SheetNames) for (const [a, c] of Object.entries(was.Sheets[n])) if (a[0] !== '!' && c.v !== '' && !put.has(`${n}|${a}`)) assert.equal(after.Sheets[n][a]?.v, c.v, `${s.name} ${n} ${a}`);
+    // and each report is in the row (or, for sites written across, the column) of its site
+    for (const r of rows) {
+      const [a] = Object.entries(after.Sheets[r.sheet]).find(([, c]) => String(c?.v ?? '').split(' | ').some((x) => x === r.text || x.endsWith(`: ${r.text}`))) || []; assert.ok(a, `${s.name} ${r.key}`);
+      const at = XLSX.utils.decode_cell(a), near = Object.entries(was.Sheets[r.sheet]).filter(([k, c]) => k[0] !== '!' && (XLSX.utils.decode_cell(k).r === at.r || XLSX.utils.decode_cell(k).c === at.c) && String(c.v).toUpperCase().replace(/[\s-]/g, '').includes(r.siteId.replace(/[\s-]/g, '')));
+      assert.ok(near.length, `${s.name}: ${r.key} landed on ${a}`);
+    }
+  }
+});
+test('what the admin corrects by hand wins', () => {
+  const rows = [['Site', 'Who', 'Thing'], ['LCAIE20001', 'Nile', 'x'], ['LCAIN12001', 'Tel', 'y']], s = book({ tabs: { P: rows } }), read = (f) => parseWorkbook(XLSX, ab(s), { ...known, force: { 'P|1': f } }).tabs[0];
+  assert.deepEqual(read({}).sites.map((x) => x.supplier), ['', '']); assert.deepEqual(read({ sbc: 1 }).sites.map((x) => x.supplier), ['Nile', 'Tel']);
+  assert.deepEqual(read({ whole: 'Afro', sbc: -1 }).sites.map((x) => x.supplier), ['Afro', 'Afro']); assert.equal(field(read({ action: 2 }).sites[0].data, 'action'), 'x'); assert.equal(read({ progress: 2 }).sites[1].progress, 'y');
+});
+test('a tab coloured down to the last row is read quickly', () => {
+  const wb = XLSX.read(book({ tabs: { 'C-Band': [['Site', 'SBC'], ['LCAIE20001', 'Afro']] } })), t = Date.now(); wb.Sheets['C-Band']['!ref'] = 'A1:XFD1048576';
+  const p = parseWorkbook({ ...XLSX, read: () => wb }, ab(book({ tabs: { x: [['a']] } }))); assert.equal(p.tabs[0].sites.length, 1); assert.ok(Date.now() - t < 1500);
+});
+test('columns kept from the supplier are found under other names too', () => {
+  const h = isHidden(['owner', 'sbc', 'du id', 'progress', 'po']); for (const x of ['Owner', 'Implementation Manager', 'المقاول', 'DU_Name', 'PO', 'Daily Feedback']) assert.ok(h(x), x);
+  for (const x of ['Region', 'RAN action', 'Site Name', 'Contact', 'Access']) assert.ok(!h(x), x); assert.ok(!isHidden(['po'])('Owner')); assert.equal(headRank('site', 'Site Type'), -1);
 });

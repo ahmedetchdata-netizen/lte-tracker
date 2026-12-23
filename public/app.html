@@ -106,7 +106,7 @@
 <div class="sheet" id="sheet"></div>
 
 <script type="module">
-import { api, toast, esc, initTone, toggleTone, STATUS, REQ, CR, ACCESS, when, latinDigits, dayLabel, SHEET } from '/js/common.js';
+import { api, toast, esc, initTone, toggleTone, STATUS, REQ, CR, ACCESS, when, latinDigits, dayLabel, headRank, SHEET } from '/js/common.js';
 import { closePhoto, saveLink, thumbs } from '/js/photos.js';
 initTone();
 let data = { sites: [], tabs: [], requests: [] }, tab = 'all', me = null;
@@ -117,7 +117,7 @@ async function load() {
     me = me || await api('/api/me');
     if (me.role === 'owner' || (me.role === 'admin' && !new URLSearchParams(location.search).get('supplier'))) { location.replace('/admin.html'); return; }
     const sup = new URLSearchParams(location.search).get('supplier');
-    data = await api('/api/my/sites' + (sup ? `?supplier=${encodeURIComponent(sup)}` : ''));
+    data = { tabs: [], sites: [], requests: [], ...await api('/api/my/sites' + (sup ? `?supplier=${encodeURIComponent(sup)}` : '')) };
     $('who').textContent = sup || me.display;
     $('planline').textContent = data.plan ? `${data.plan.filename} · ${when(data.plan.uploadedAt)}` : 'No plan uploaded yet';
     chips(); render(); answers(); return true;
@@ -176,7 +176,7 @@ function answers() {
 const label = (s) => (data.tabs.find((t) => t.key === s.tab) || {}).label || s.tab;
 function siteName(id) { return `${esc(id.slice(0, -4))}<em>${esc(id.slice(-4))}</em>`; }
 // what to do on the site: the action columns (else the comment)
-function keyFields(s) { const a = s.fields.filter(([h, v]) => /action/i.test(h) && !/^not? need/i.test(v)); return a.length ? a : s.fields.filter(([h]) => /action|comment/i.test(h)); }
+function keyFields(s) { const act = s.fields.filter(([h]) => headRank('action', h) >= 0), a = act.filter(([, v]) => !/^not? need/i.test(v)); return a.length ? a : [...act, ...s.fields.filter(([h]) => /comment|remark|note|ملاحظ/i.test(h))]; }
 function render() {
   $('sAll').textContent = data.sites.length;
   const rep = data.sites.filter((s) => s.last?.today).length;

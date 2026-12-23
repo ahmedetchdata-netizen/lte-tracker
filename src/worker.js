@@ -1,7 +1,7 @@
 // LTE Site Tracker - Cloudflare Worker (API) + static pages from /public (packed by scripts/embed.mjs)
 import STATIC from './static.js';
 import { keepPhoto, servePhoto, takeWaiting, withLinks } from './photos.js';
-import { cairoDay, gateOf, guessDay, guessStatus, isDay, ownerIn, people, SHEET } from '../public/js/shared.js';
+import { cairoDay, gateOf, guessDay, guessStatus, headRank, isDay, isHidden, ownerIn, people, SHEET } from '../public/js/shared.js';
 const DEFAULT_PASSWORD = '1234';
 const SESSION_DAYS = 30;
 const PART = 900000; // characters of base64 per stored file part
@@ -15,7 +15,6 @@ const json = (data, status = 200, headers = {}) =>
 const fail = (msg, status = 400) => json({ error: msg }, status);
 const now = () => new Date().toISOString();
 const loginName = (s) => String(s || '').toLowerCase().replace(/\s+/g, ' ').trim();
-const normHead = (s) => String(s || '').toLowerCase().replace(/[^\p{L}\p{N}]+/gu, ' ').trim();
 // feedback goes into an Excel file: no control characters and no half emoji
 const cleanText = (s, max) => [...String(s || '').replace(/[\u0000-\u001F\u007F\uFFFE\uFFFF]|[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/g, ' ').replace(/\s+/g, ' ').trim()].slice(0, max).join('');
 
@@ -255,15 +254,15 @@ async function handle(req, env) {
   if (me.role === 'owner' && ['/api/my/sites', '/api/my/request'].includes(path)) return fail('For suppliers only', 403);
   if (path === '/api/my/sites' && method === 'GET') {
     const plan = await currentPlan(env);
-    if (!plan) return json({ plan: null, sites: [] });
+    if (!plan) return json({ plan: null, tabs: [], sites: [], requests: [] });
     const sup = me.role === 'admin' ? loginName(url.searchParams.get('supplier')) : me.username;
     const { results } = await env.DB.prepare('SELECT site_key, tab_key, kind, site_id, last4, data, flags FROM sites WHERE plan_id=? AND supplier=? ORDER BY kind, site_id')
       .bind(plan.id, sup).all();
-    const hidden = new Set((await hiddenColumns(env)).map(normHead));
+    const hidden = isHidden(await hiddenColumns(env));
     const last = await latestFeedback(env, plan, sup);
     const { results: cl } = await env.DB.prepare("SELECT * FROM clearance WHERE site_key IN (SELECT kind || ':' || site_id FROM sites WHERE plan_id=? AND supplier=?)").bind(plan.id, sup).all();
     const clearance = Object.fromEntries(cl.map((c) => [c.site_key, c]));
-    const tabs = plan.summary.tabs.map((t) => ({ key: t.key, label: t.label }));
+    const tabs = [...new Map(plan.summary.tabs.map((t) => [t.key, { key: t.key, label: t.label }])).values()]; // C-Band on two tabs of the sheet is one C-Band here
     // the latest access e-mail of each site stays with it while the access is clear
     const { results: pics } = await env.DB.prepare(`SELECT id, about, name, site_key, created_at FROM photos WHERE supplier=?2 AND about >= 'f:' AND about < 'f;'
       AND site_key IN (SELECT kind || ':' || site_id FROM sites WHERE plan_id=?1 AND supplier=?2) ORDER BY created_at DESC, rowid`).bind(plan.id, sup).all();
@@ -271,7 +270,7 @@ async function handle(req, env) {
     const mails = {}; for (const { about, site_key, created_at, ...p } of await withLinks(env, pics.filter((p) => newest[p.site_key] === p.about))) (mails[site_key] ||= { at: created_at, photos: [] }).photos.push(p);
     const sites = results.map((s) => {
       const data = JSON.parse(s.data);
-      const fields = Object.entries(data).filter(([h, v]) => v && !hidden.has(normHead(h)) && !/^column [a-z]+$/i.test(h));
+      const fields = Object.entries(data).filter(([h, v]) => v && !hidden(h) && !/^column [a-z]+$/i.test(h));
       const f = last[s.site_key], job = `${s.kind}:${s.site_id}`, gate = gateOf(data, clearance[job], plan.day);
       return { key: s.site_key, tab: s.tab_key, kind: s.kind, siteId: s.site_id, last4: s.last4, fields, shifted: s.flags.includes('columns_shifted'), gate, mail: gate.access === 'clear' ? mails[job] || null : null,
         last: f ? { status: f.status, text: f.text, at: f.created_at, day: f.day, today: isToday(f, plan) } : null };
@@ -367,12 +366,13 @@ async function handle(req, env) {
     const same = await planOf(env, day); // this day was uploaded before: this sheet corrects it
     const summary = { day, ...(same ? { baseId: same.base } : {}),
       tabs: body.tabs.map((t) => ({ key: t.key, sheet: t.sheet, kind: t.kind, label: t.label, headerRow: t.headerRow,
-        headers: t.headers, progressCol: t.progressCol, progressAdded: t.progressAdded, skipped: t.skipped, notes: t.notes, count: t.sites.length })) };
+        headers: t.headers, progressCol: t.progressCol, progressAdded: t.progressAdded, skipped: t.skipped, notes: t.notes, count: t.sites.length,
+        ...(t.across ? { across: true } : {}), ...(t.cells ? { cells: t.cells } : {}), ...(t.head ? { head: t.head } : {}) })) };
     const suppliers = new Map();
     const rows = new Map(), owned = [];
     for (const t of body.tabs) {
       for (const s of t.sites) {
-        const key = `${t.key}:${s.key || s.siteId}`;
+        const key = `${t.kind}:${s.key || s.siteId}`; // the same whatever tab it is on, so a corrected plan keeps its feedback
         if (!s.siteId || rows.has(key)) continue;
         const sup = loginName(s.supplier);
         if (sup) suppliers.set(sup, s.supplier);
@@ -443,22 +443,25 @@ async function handle(req, env) {
 
   // every day so far: its sites, each with the last feedback of that day; and the sites known from before the first plan
   if (path === '/api/admin/history' && method === 'GET') {
-    const { results: days } = await env.DB.prepare(`SELECT MAX(id) id, ${DAY} day, COALESCE(json_extract(summary, '$.baseId'), id) base, filename, uploaded_at
+    const { results: days } = await env.DB.prepare(`SELECT MAX(id) id, ${DAY} day, COALESCE(json_extract(summary, '$.baseId'), id) base, filename, uploaded_at,
+        (SELECT json_group_array(DISTINCT h.value) FROM json_each(summary, '$.tabs') t, json_each(t.value, '$.headers') h) heads
       FROM plans GROUP BY ${DAY} ORDER BY day DESC LIMIT 400`).all();
+    // which columns of each plan are its region and its action, the surest first
+    const namesOf = (role, heads) => JSON.parse(heads || '[]').map((h) => [headRank(role, h), h]).filter(([r]) => r >= 0).sort((a, b) => a[0] - b[0]).map(([, h]) => h);
     // the database packs each day into one text, so a long history stays light for the server
     const { results } = days.length ? await env.DB.prepare(`SELECT d.value->>'day' day, json_group_array(json_array(s.site_key, s.tab_key, s.kind, s.site_id, s.supplier,
-        (SELECT j.value FROM json_each(s.data) j WHERE lower(j.key) = 'region' LIMIT 1),
+        (SELECT j.value FROM json_each(d.value, '$.region') r CROSS JOIN json_each(s.data) j ON j.key = r.value WHERE j.value <> '' ORDER BY r.key LIMIT 1),
         COALESCE(o.owner, ''),
-        (SELECT j.value FROM json_each(s.data) j WHERE lower(j.key) LIKE '%action%' LIMIT 1),
+        (SELECT j.value FROM json_each(d.value, '$.action') r CROSS JOIN json_each(s.data) j ON j.key = r.value WHERE j.value <> '' ORDER BY r.key LIMIT 1),
         f.status, f.text, f.created_at, f.author, f.id)) sites
       FROM json_each(?1) d JOIN sites s ON s.plan_id = d.value->>'id'
       LEFT JOIN site_owner o ON o.site_key = s.kind || ':' || s.site_id
       LEFT JOIN feedback f ON f.id = (SELECT MAX(x.id) FROM feedback x WHERE x.site_key = s.site_key AND x.plan_id = d.value->>'base')
       WHERE ?2 IS NULL OR o.owner IN (SELECT value FROM json_each(?2))
-      GROUP BY d.key`).bind(JSON.stringify(days.map(({ id, day, base }) => ({ id, day, base }))), own).all() : { results: [] };
+      GROUP BY d.key`).bind(JSON.stringify(days.map(({ id, day, base, heads }) => ({ id, day, base, region: namesOf('region', heads), action: namesOf('action', heads) }))), own).all() : { results: [] };
     const { results: scope } = await env.DB.prepare(`SELECT c.site_key, c.kind, c.site_id, c.supplier, c.region, COALESCE(o.owner, '') owner, c.action, c.status, c.text, c.updated_at
       FROM scope c LEFT JOIN site_owner o ON o.site_key = c.site_key WHERE ?1 IS NULL OR o.owner IN (SELECT value FROM json_each(?1))`).bind(own).all();
-    return json({ scope, days: days.reverse(), sites: Object.fromEntries(results.map((r) => [r.day, r.sites])) });
+    return json({ scope, days: days.reverse().map(({ heads, ...d }) => d), sites: Object.fromEntries(results.map((r) => [r.day, r.sites])) });
   }
 
   // requests from suppliers: every open one, and the latest answered ones; what was set on each site; and the newest report (fid),
@@ -524,14 +527,14 @@ async function handle(req, env) {
     if (!plan) return fail('No plan yet', 404);
     const summary = JSON.parse(plan.summary), base = summary.baseId || id;
     const { results: parts } = await env.DB.prepare('SELECT b64 FROM plan_files WHERE plan_id=? ORDER BY part').bind(id).all();
-    const { results: sites } = await env.DB.prepare('SELECT site_key, sheet, excel_row, progress FROM sites WHERE plan_id=?').bind(id).all();
+    const { results: sites } = await env.DB.prepare('SELECT site_key, sheet, kind, site_id, excel_row, progress FROM sites WHERE plan_id=?').bind(id).all();
     // only the feedback of this plan's day: a site nobody reported keeps its Progress cell as it was in the sheet
     // (text that came from the sheet itself is already in its cell)
     const { results: fb } = await env.DB.prepare(`SELECT f.site_key, f.status, f.text, f.created_at, f.plan_id FROM feedback f
       JOIN (SELECT site_key, MAX(id) mid FROM feedback WHERE plan_id=? GROUP BY site_key) x ON f.id = x.mid WHERE f.author <> ?`).bind(base, SHEET).all();
     const fmap = {}; for (const f of fb) fmap[f.site_key] = f;
     return json({ filename: plan.filename, summary, fileB64: parts.map((p) => p.b64).join(''),
-      rows: sites.map((s) => ({ sheet: s.sheet, row: s.excel_row, original: s.progress, feedback: fmap[s.site_key] || null, planId: id })) });
+      rows: sites.map((s) => ({ sheet: s.sheet, kind: s.kind, key: s.site_key.slice(s.kind.length + 1), siteId: s.site_id, row: s.excel_row, original: s.progress, feedback: fmap[s.site_key] || null, planId: id })) });
   }
 
   if (path === '/api/admin/settings' && method === 'POST') {
