@@ -85,8 +85,8 @@ On a phone it opens the mail app, with text only.
 1. The sites: those of today's plan whose CR still waits, a sheet of sites, or pasted codes. A sheet uploaded here never becomes the plan.
 2. The CR number follows the work and the region. There are three: C-Band in Cairo, C-Band everywhere else (Delta and Sinai), and Refarming. The region
    comes from the letters of the site code (`regionOf` in `public/js/mail.js`), then from the Region column. The admin writes each number once.
-3. The technician: picked at random out of the names list (`deal` in `public/js/mail.js`), from the company of the site, or from the company picked on
-   top of the page. Nobody comes twice while there are others: first who was never in an e-mail, then whose turn was longest ago. A phone number with a
+3. The technician: picked at random out of the names list (`deal` in `public/js/mail.js`), from the company of the site (or the one with nearly the same name), or from
+   the company picked on top of the page. Nobody comes twice while there are others: first who was never in an e-mail, then whose turn was longest ago. A phone number with a
    digit missing is never picked. A sheet with Name and Mobile columns gives the person itself, and any site can be changed by hand.
 
 The files are Outlook's own kind, `.msg`, written by `public/js/outlook.js`: an e-mail that was not sent yet, without a sender, so it goes from the

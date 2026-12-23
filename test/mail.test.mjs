@@ -37,6 +37,7 @@ test('a technician for every e-mail, at random and nobody twice', () => {
   const many = {}; for (const p of deal(S(14), L).values()) many[p.name] = (many[p.name] || 0) + 1; assert.deepEqual(Object.values(many).sort(), [2, 2, 2, 2, 3, 3]); // more sites than people: in turns
   // the company picked on top; "A / B"; a company that is not in the list gets a contractor's people and not the office's
   assert.ok(of(deal([...S(2), ...S(1, 'RED')], L, { from: 'Red' })).every((p) => p.firm === 'RED')); for (let i = 0; i < 30; i++) { assert.equal(of(deal(S(1, 'RED / Someone'), L))[0].firm, 'RED'); assert.notEqual(of(deal(S(1, 'New Co'), L))[0].firm, 'Nokia'); }
+  for (let i = 0; i < 20; i++) assert.equal(of(deal(S(1, 'Afrotel'), L))[0].firm, 'Afro'); assert.ok(!sameFirm('Afro', 'Afrotel')); // nearly the same name is better than anybody
   assert.equal(of(deal(S(1, 'Nile'), L))[0].phone, '1000000501'); assert.equal(deal(S(3), []).size, 0); assert.equal(deal([], L).size, 0); // a number that is whole; no list, nobody
 });
 test('phones as the office writes them', () => {
