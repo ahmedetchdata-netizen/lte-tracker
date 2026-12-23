@@ -78,23 +78,26 @@ that need integration and CRs to close show on the admin panel (badge, banner, a
 panel is open) to the owner of the site and to the admin. Requests are answered Solved or Not solved with an optional reply, which the supplier sees.
 
 ## CR e-mails
-Admin panel → **CR e-mails** makes the e-mail that asks for the TCR of a site, one for each site, the way the office writes it. Nothing is sent from
-here. On a computer each e-mail is an `.eml` file (several come in one ZIP) that Outlook opens ready to send; on a phone it opens the mail app, with
-text only.
+Admin panel → **CR e-mails** makes the e-mail that asks for the TCR of a site, one for each site, the way the office writes it. The page opens with
+every e-mail ready: one press downloads them (several come in one ZIP), and Outlook opens each file with its Send button. Nothing is sent from here.
+On a phone it opens the mail app, with text only.
 
 1. The sites: those of today's plan whose CR still waits, a sheet of sites, or pasted codes. A sheet uploaded here never becomes the plan.
-2. The CR number follows the work and the region: one number for Refarming, and one for C-Band in each of Cairo, Delta and Sinai. The region comes from
-   the first letters of the site code (`STARTS` in `public/js/mail.js`, changeable on the page), then from the Region column.
-3. The name and phone: picked once for a company, from the names list or typed, and changeable for one site. A sheet with Name and Mobile columns gives
-   them itself. Next time the last name used for the company is offered.
+2. The CR number follows the work and the region. There are three: C-Band in Cairo, C-Band everywhere else (Delta and Sinai), and Refarming. The region
+   comes from the letters of the site code (`regionOf` in `public/js/mail.js`), then from the Region column. The admin writes each number once.
+3. The technician: picked at random out of the names list (`deal` in `public/js/mail.js`), from the company of the site, or from the company picked on
+   top of the page. Nobody comes twice while there are others: first who was never in an e-mail, then whose turn was longest ago. A phone number with a
+   digit missing is never picked. A sheet with Name and Mobile columns gives the person itself, and any site can be changed by hand.
+
+The files are Outlook's own kind, `.msg`, written by `public/js/outlook.js`: an e-mail that was not sent yet, without a sender, so it goes from the
+account of the person who opens it. Under the button there is a switch to `.eml` files (kept in that browser), and "Copy it instead" inside an e-mail
+puts it on the clipboard and opens a new one, for an Outlook that opens neither as a draft.
 
 What is the same in every e-mail is kept in the database and not in the code: the setting `mail` (To, Cc, subject, text, company, logo, CR numbers),
 `mail_names` (the people allowed on site: name, phone and company; the sheet is read in the browser and nothing else of it is sent, so no national ID
 is kept) and `mail_me:<login>` (the signature and own Cc of each person). The names list holds phone numbers, so it stays closed to a login that still
-has the first password (1234). The table `mails` notes which e-mails were made, by whom and when. The admin
-changes what is shared; an owner makes the e-mails of their own sites, with their own signature.
-
-Some versions of Outlook open an `.eml` as a received e-mail, with no Send button. "Copy it instead" puts the e-mail on the clipboard and opens a new one.
+has the first password (1234): the page then asks for a new one, on the spot. The table `mails` notes which e-mails were made, by whom and when. The
+admin changes what is shared; an owner makes the e-mails of their own sites, with their own signature.
 
 ## Who sees what
 | Login | Name | Sees |

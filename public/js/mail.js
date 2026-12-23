@@ -4,19 +4,17 @@
 import { plainHead } from './shared.js';
 
 // ---------- which CR number ----------
-// Refarming has one number everywhere; C-Band has one for each region, and the region is in the first letters of the site code
-export const CASES = [['refarm', 'Refarming', 'any region'], ['cairo', 'C-Band · Cairo'], ['delta', 'C-Band · Delta'], ['sinai', 'C-Band · Sinai']];
-export const STARTS = { cairo: 'LCAI', delta: 'LDEL', sinai: 'LSI, LSN' };
-export const REGION = { cairo: 'Cairo', delta: 'Delta', sinai: 'Sinai' };
+// There are three: C-Band has one for Cairo and one for everywhere else (Delta and Sinai), Refarming has one for all of them
+export const CASES = [['cairo', 'C-Band · Cairo', 'LCAI…'], ['delta', 'C-Band · Delta and Sinai', 'LDEL… and the rest'], ['refarm', 'Refarming', 'any region']];
+export const REGION = { cairo: 'Cairo', delta: 'Delta', sinai: 'Sinai', other: 'outside Cairo' };
 const SAID = { cairo: /cairo|giza|قاهر|جيز/i, delta: /delta|دلتا/i, sinai: /sinai|سينا/i };
-export const letters = (t) => String(t || '').toUpperCase().split(/[^A-Z]+/).filter(Boolean);
-export function regionOf(site, said = '', starts = {}) {
-  const code = String(site || '').toUpperCase(); let best = '', n = 0;
-  for (const k of Object.keys(STARTS)) for (const s of letters(starts[k] || STARTS[k])) if (code.startsWith(s) && s.length > n) { best = k; n = s.length; }
-  return best || Object.keys(SAID).find((k) => SAID[k].test(said)) || ''; // a code we do not know: what the plan says in its Region column
+// the region is in the letters of the site code; the Region column of the plan only says it for letters we do not know
+export function regionOf(site, said = '') {
+  const code = /[A-Z]{3,}/.exec(String(site || '').toUpperCase())?.[0] || '';
+  return (/CAI/.test(code) && 'cairo') || (/DEL/.test(code) && 'delta') || Object.keys(SAID).find((k) => SAID[k].test(said)) || (/^L?S[IN]/.test(code) && 'sinai') || (code && 'other');
 }
 // one of CASES, or '' when the work or the region is not known: then a person writes the number
-export const caseOf = (kind, region) => (kind === 'refarm' ? 'refarm' : kind === 'cband' ? region : '');
+export const caseOf = (kind, region) => (kind === 'refarm' ? 'refarm' : kind !== 'cband' || !region ? '' : region === 'cairo' ? 'cairo' : 'delta');
 
 // ---------- phones, addresses and the list of names ----------
 const digits = (t) => String(t ?? '').replace(/[٠-٩]/g, (d) => d.charCodeAt(0) - 0x660).replace(/[۰-۹]/g, (d) => d.charCodeAt(0) - 0x6F0);
@@ -63,6 +61,23 @@ export function readNames(XLSX, buf) {
   return [...out.values()];
 }
 export const sameFirm = (a, b) => { const k = (x) => plainHead(x).replace(/ /g, ''); return !!k(a) && k(a) === k(b); };
+
+// ---------- a technician for every e-mail ----------
+const OFFICE = /^(we|te|telecom egypt|nokia|huawei|ericsson|zte)$/; // on the list too, but they are not a contractor's technicians
+// Picked at random, and nobody twice while there are others: first who was never in an e-mail, then whose turn was longest ago.
+// sites = [{ id, sbc }]. from = the company picked for all of them; without it each site gets people of its own company, and any contractor's
+// people when that company is not in the list. used = { phone: the last day it was in an e-mail }, busy = phones that are in other e-mails now
+export function deal(sites, names, { from = '', used = {}, busy = [] } = {}, random = Math.random) {
+  const all = names.map(([name, phone, firm]) => ({ name, firm, phone: phoneOf(phone).text.split(' / ').find((p) => phoneOf(p).ok) })).filter((p) => p.phone); // a number with a digit missing is never picked
+  const crews = all.filter((p) => !OFFICE.test(plainHead(p.firm))), times = {}, out = new Map(), turn = (p) => `${String(times[p.phone] || 0).padStart(6, '0')} ${used[p.phone] || ''}`;
+  for (const p of busy) times[p] = (times[p] || 0) + 1;
+  for (const s of sites) {
+    const firms = [from || s.sbc || '', ...String(from || s.sbc || '').split(/[/&+,]/)], own = all.filter((p) => firms.some((f) => sameFirm(p.firm, f))), pool = own.length ? own : crews.length ? crews : all;
+    const next = pool.reduce((a, p) => (a === null || turn(p) < a ? turn(p) : a), null), L = pool.filter((p) => turn(p) === next), p = L[Math.floor(random() * L.length)];
+    if (p) { times[p.phone] = (times[p.phone] || 0) + 1; out.set(s.id, p); }
+  }
+  return out;
+}
 
 // ---------- the e-mail ----------
 export const SUBJECT = 'Open TCR // Site {site}';
@@ -112,6 +127,13 @@ export function mailText(m, set, me = {}) {
   return [...linesOf(m, set).map((l) => l.replace(/==(.+?)==/g, '$1').trim()).flatMap((l, i) => (i ? [l] : [l, ''])), '', ...COLUMNS.map(([h, k]) => `${h}: ${m[k]}`), '', me.name, me.phone].filter((l) => l !== undefined).join('\n').trim();
 }
 
+// What goes in the file of an e-mail, whatever kind of file it is; the picture is called by this name inside the HTML
+export const LOGO_ID = 'logo@lte.tracker';
+export function mailParts(m, set, me = {}) {
+  const [, type, b64] = /^data:(image\/(?:png|jpeg|gif));base64,([A-Za-z0-9+/=]+)$/.exec(set.logo || '') || [];
+  return { subject: subjectOf(m, set), to: addresses(set.to).list, cc: addresses(me.cc || set.cc).list, html: page(mailHtml(m, set, me, { logo: type ? `cid:${LOGO_ID}` : '' })), text: mailText(m, set, me), pic: type ? { type, b64, name: `logo.${type.slice(6)}` } : null };
+}
+
 // ---------- the draft file ----------
 const bytesOf = (t) => new TextEncoder().encode(t);
 function b64(bytes) { let s = ''; for (let i = 0; i < bytes.length; i += 0x8000) s += String.fromCharCode.apply(null, bytes.subarray(i, i + 0x8000)); return btoa(s); }
@@ -126,12 +148,11 @@ function word(t) {
 const person = ({ name, mail }) => (!name ? mail : `${plain(name) ? `"${name.replace(/["\\]/g, '\\$&')}"` : word(name)} <${mail}>`);
 // An .eml file. X-Unsent makes Outlook open it as an e-mail being written, with its Send button; with no sender in it, it goes from the person's own account
 export function mailFile(m, set, me = {}) {
-  const pic = /^data:(image\/(?:png|jpeg|gif));base64,([A-Za-z0-9+/=]+)$/.exec(set.logo || ''), subject = subjectOf(m, set), mark = 'lte_tracker_part';
-  const head = (name, text) => { const L = addresses(text).list; return L.length ? [`${name}: ${L.map(person).join(',\r\n ')}`] : []; };
-  const html = ['Content-Type: text/html; charset="utf-8"', 'Content-Transfer-Encoding: base64', '', rows(b64(bytesOf(page(mailHtml(m, set, me, { logo: pic ? 'cid:logo@lte.tracker' : '' })))))];
-  return ['X-Unsent: 1', ...head('To', set.to), ...head('Cc', me.cc || set.cc), `Subject: ${plain(subject) ? subject : word(subject)}`, 'MIME-Version: 1.0',
+  const { subject, to, cc, html: body, pic } = mailParts(m, set, me), mark = 'lte_tracker_part', head = (name, L) => (L.length ? [`${name}: ${L.map(person).join(',\r\n ')}`] : []);
+  const html = ['Content-Type: text/html; charset="utf-8"', 'Content-Transfer-Encoding: base64', '', rows(b64(bytesOf(body)))];
+  return ['X-Unsent: 1', ...head('To', to), ...head('Cc', cc), `Subject: ${plain(subject) ? subject : word(subject)}`, 'MIME-Version: 1.0',
     ...(!pic ? html : [`Content-Type: multipart/related; type="text/html"; boundary="${mark}"`, '', `--${mark}`, ...html, `--${mark}`,
-      `Content-Type: ${pic[1]}; name="logo.${pic[1].slice(6)}"`, 'Content-Transfer-Encoding: base64', 'Content-ID: <logo@lte.tracker>', `Content-Disposition: inline; filename="logo.${pic[1].slice(6)}"`, '', rows(pic[2]), `--${mark}--`]), ''].join('\r\n');
+      `Content-Type: ${pic.type}; name="${pic.name}"`, 'Content-Transfer-Encoding: base64', `Content-ID: <${LOGO_ID}>`, `Content-Disposition: inline; filename="${pic.name}"`, '', rows(pic.b64), `--${mark}--`]), ''].join('\r\n');
 }
 // a new e-mail in the mail app of the phone or the computer; Outlook on a computer wants ; between addresses, phones want ,
 export function mailLink(m, set, me = {}, { text = true, sep = ',' } = {}) {

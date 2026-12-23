@@ -1,8 +1,9 @@
-// npm test - the e-mail that asks for a CR: its number, the list of names, the text and the draft file. Every address, name and phone is made up.
+// npm test - the e-mail that asks for a CR: its number, who goes in it, the text and the file for Outlook. Every address, name and phone is made up.
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import * as XLSX from 'xlsx';
-import { addresses, caseOf, isNameHead, isPhoneHead, mailFile, mailHtml, mailLink, mailText, phoneOf, readNames, regionOf, sameFirm, showAddresses, subjectOf } from '../public/js/mail.js';
+import { addresses, CASES, caseOf, deal, isNameHead, isPhoneHead, mailFile, mailHtml, mailLink, mailParts, mailText, phoneOf, readNames, regionOf, sameFirm, showAddresses, subjectOf } from '../public/js/mail.js';
+import { compound, msgFile } from '../public/js/outlook.js';
 import { readList } from '../public/js/parser.js';
 
 const set = { to: 'Help Desk <desk@example.com>; Omar, Nabil Samir <omar.nabil@example.com>', cc: 'team@example.com', subject: '', text: '', company: 'Example Co', address: '1 First St', website: 'www.example.com', logo: '' };
@@ -17,11 +18,26 @@ function open(eml) {
   return { h, subject: words(h.subject), to: words(h.to), cc: words(h.cc), html: utf(parts[0][1]), parts };
 }
 
-test('the CR number goes by the work, then by the region in the site code', () => {
-  assert.deepEqual(['LCAIE20001', 'lcaiw10001', 'LDELM30001', 'LSINN40001', 'LALX50001'].map((x) => regionOf(x)), ['cairo', 'cairo', 'delta', 'sinai', '']);
-  assert.equal(regionOf('LALX50001', 'Delta'), 'delta'); assert.equal(regionOf('X1', 'القاهرة'), 'cairo'); assert.equal(regionOf('LCAIE20001', 'Delta'), 'cairo'); // the code is surer than the text
-  assert.equal(regionOf('LNSA1000', '', { sinai: 'LNS, LSS' }), 'sinai'); assert.equal(regionOf('LCAIE20001', '', { cairo: '' }), 'cairo'); assert.equal(regionOf('LCANS1000', '', { cairo: 'LCA', sinai: 'LCAN' }), 'sinai'); // the longer start wins
-  assert.deepEqual([['refarm', 'LDELE30001'], ['refarm', 'LCAIE20001'], ['refarm', 'ZZZ1'], ['cband', 'LCAIE20001'], ['cband', 'LDELE30001'], ['cband', 'ZZZ1'], ['other', 'LCAIE20001']].map(([k, s]) => caseOf(k, regionOf(s))), ['refarm', 'refarm', 'refarm', 'cairo', 'delta', '', '']);
+test('the CR number: C-Band in Cairo, C-Band everywhere else, Refarming', () => {
+  assert.deepEqual(['LCAIE20001', 'lcaiw10001', 'LDELM30001', 'LSINN40001', 'LALX50001', 'X1'].map((x) => regionOf(x)), ['cairo', 'cairo', 'delta', 'sinai', 'other', '']);
+  assert.equal(regionOf('LALX50001', 'Delta'), 'delta'); assert.equal(regionOf('X1', 'القاهرة'), 'cairo'); assert.equal(regionOf('X1', 'سيناء'), 'sinai'); assert.equal(regionOf('LCAIE20001', 'Delta'), 'cairo'); // the code is surer than the text
+  assert.deepEqual([['refarm', 'LDELE30001'], ['refarm', 'LCAIE20001'], ['refarm', 'X1'], ['cband', 'LCAIE20001'], ['cband', 'LDELE30001'], ['cband', 'LSINN40001'], ['cband', 'LALX50001'], ['cband', 'X1'], ['other', 'LCAIE20001']].map(([k, s]) => caseOf(k, regionOf(s))),
+    ['refarm', 'refarm', 'refarm', 'cairo', 'delta', 'delta', 'delta', '', '']);
+  assert.deepEqual(CASES.map(([k]) => k), ['cairo', 'delta', 'refarm']);
+});
+test('a technician for every e-mail, at random and nobody twice', () => {
+  const crew = (firm, n, from) => Array.from({ length: n }, (_, i) => [`${firm} ${i + 1}`, String(1000000000 + from + i), firm]), L = [...crew('Afro', 6, 100), ...crew('RED', 3, 200), ...crew('Nokia', 9, 300), ['Short', '10000004', 'Afro'], ['Two', '100000050 / 1000000501', 'Nile']];
+  const S = (n, sbc = 'Afro') => Array.from({ length: n }, (_, i) => ({ id: `${sbc}${i}`, sbc })), of = (m) => [...m.values()], seen = new Set();
+  for (let i = 0; i < 60; i++) { const d = of(deal(S(6), L)); assert.equal(new Set(d.map((p) => p.phone)).size, 6); assert.ok(d.every((p) => p.firm === 'Afro' && p.name !== 'Short')); seen.add(d.map((p) => p.name).join()); }
+  assert.ok(seen.size > 40, 'another order each time'); assert.deepEqual([0, 0.5, 0.999].map((x) => of(deal(S(1), L, {}, () => x))[0].name), ['Afro 1', 'Afro 4', 'Afro 6']);
+  // who was never in an e-mail first, then whose turn was longest ago; nobody who is in another e-mail now
+  const used = { 1000000100: '2026-12-20', 1000000101: '2026-12-18', 1000000102: '2026-12-21', 1000000103: '2026-12-19' };
+  for (let i = 0; i < 20; i++) { const d = of(deal(S(4), L, { used })).map((p) => p.name); assert.deepEqual(d.slice(0, 2).sort(), ['Afro 5', 'Afro 6']); assert.deepEqual(d.slice(2), ['Afro 2', 'Afro 4']); }
+  assert.deepEqual(of(deal(S(1), L, { busy: L.slice(0, 5).map((n) => n[1]) })).map((p) => p.name), ['Afro 6']);
+  const many = {}; for (const p of deal(S(14), L).values()) many[p.name] = (many[p.name] || 0) + 1; assert.deepEqual(Object.values(many).sort(), [2, 2, 2, 2, 3, 3]); // more sites than people: in turns
+  // the company picked on top; "A / B"; a company that is not in the list gets a contractor's people and not the office's
+  assert.ok(of(deal([...S(2), ...S(1, 'RED')], L, { from: 'Red' })).every((p) => p.firm === 'RED')); for (let i = 0; i < 30; i++) { assert.equal(of(deal(S(1, 'RED / Someone'), L))[0].firm, 'RED'); assert.notEqual(of(deal(S(1, 'New Co'), L))[0].firm, 'Nokia'); }
+  assert.equal(of(deal(S(1, 'Nile'), L))[0].phone, '1000000501'); assert.equal(deal(S(3), []).size, 0); assert.equal(deal([], L).size, 0); // a number that is whole; no list, nobody
 });
 test('phones as the office writes them', () => {
   for (const [t, want, ok] of [[1000000001, '1000000001', true], ['01000000001', '1000000001', true], ['+20 100 000 0001', '1000000001', true], ['0020-100-000-0001', '1000000001', true], ['٠١٠٠٠٠٠٠٠٠١', '1000000001', true],
@@ -60,6 +76,44 @@ test('the draft file opens as an e-mail being written, with everything in it', (
   const long = 'طلب فتح تصريح للموقع رقم LCAIE20001 وتحويله الى النظام الجديد بعد انتهاء الاعمال'; assert.equal(open(mailFile(m, { ...set, subject: long })).subject, long);
   const evil = mailFile({ ...m, site: 'A\r\nBcc: x@example.com' }, { ...set, to: 'a@example.com\r\nBcc: y@example.com' }); assert.ok(!/^Bcc/mi.test(evil)); // a line break cannot add a header
   assert.ok(!mailFile(m, { ...set, logo: 'https://example.com/x.png' }).includes('example.com/x.png')); assert.ok(!/^Cc/m.test(mailFile(m, { ...set, cc: '' })));
+});
+// the same for the file of Outlook itself: the folders and files in it, the tables of short properties, and the HTML out of the packed RTF
+const START = '{\\rtf1\\ansi\\mac\\deff0\\deftab720{\\fonttbl;}{\\f0\\fnil \\froman \\fswiss \\fmodern \\fscript \\fdecor MS Sans SerifSymbolArialTimes New RomanCourier{\\colortbl\\red0\\green0\\blue0\r\n\\par \\pard\\plain\\f0\\fs20\\b\\i\\u\\tab\\tx';
+function unpack(b) {
+  assert.equal(b.readUInt32LE(0), b.length - 4); assert.equal(b.toString('latin1', 8, 12), 'LZFu'); assert.equal(START.length, 207);
+  const book = Buffer.alloc(4096), out = []; book.write(START, 'latin1'); let w = 207, i = 16; const put = (c) => { out.push(c); book[w] = c; w = (w + 1) % 4096; };
+  for (;;) for (let k = 0, f = b[i++]; k < 8; k++, f >>= 1) {
+    if (!(f & 1)) { put(b[i++]); continue; }
+    const x = b.readUInt16BE(i); i += 2; if (x >> 4 === w) { assert.equal(i, b.length); assert.equal(out.length, b.readUInt32LE(4)); return Buffer.from(out).toString('latin1'); }
+    for (let j = 0; j < (x & 15) + 2; j++) put(book[((x >> 4) + j) % 4096]);
+  }
+}
+const { CFB } = XLSX.default; // another reader of such files
+const htmlOf = (rtf) => rtf.slice(rtf.indexOf('\\fs24 ') + 6, -1).replace(/\r\n/g, '').replace(/\\htmlrtf .*?\\htmlrtf0 /g, '').replace(/\{\\\*\\htmltag\d+ ((?:[^{}\\]|\\.)*)\}/g, '$1').replace(/\\u(-?\d+)\?|\\([\\{}])/g, (_, n, c) => c || String.fromCharCode(n & 0xffff));
+const flat = (h) => h.replace(/\s+/g, ' ').replace(/> </g, '><').trim();
+function outlook(bytes) {
+  const box = CFB.read(Buffer.from(bytes), { type: 'buffer' }), files = {}; box.FullPaths.forEach((p, i) => { files[p.replace(/^Root Entry\//, '')] = Buffer.from(box.FileIndex[i].content || []); });
+  const read = (at, head) => { const b = files[`${at}__properties_version1.0`], out = {}; assert.equal((b.length - head) % 16, 0);
+    for (let i = head; i < b.length; i += 16) { const tag = b.readUInt32LE(i), id = tag.toString(16).toUpperCase().padStart(8, '0'), kind = tag & 0xffff, f = files[`${at}__substg1.0_${id}`]; if (kind === 0x1f || kind === 0x102) assert.equal(b.readUInt32LE(i + 8), f.length + (kind === 0x1f ? 2 : 0), id); out[id] = kind === 0x1f ? f.toString('utf16le') : kind === 0x102 ? f : b.readUInt32LE(i + 8); }
+    return out; };
+  const part = (name) => Object.keys(files).filter((f) => new RegExp(`^__${name}_version1\\.0_#\\d{8}/__prop`).test(f)).sort().map((f) => read(f.replace(/__prop.*/, ''), 8));
+  return { files, count: [8, 12, 16, 20].map((i) => files['__properties_version1.0'].readUInt32LE(i)), mail: read('', 32), people: part('recip'), pics: part('attach') };
+}
+test('the Outlook file: not sent yet, with the people, the text, the table and the logo', () => {
+  const S2 = { ...set, logo: PNG, text: 'Dears,\nOpen {it} \\ now & ==go==.' }, x = { ...m, sbc: '<Afro> {1}' }, a = outlook(msgFile(x, S2, me)), p = a.mail;
+  assert.equal(p['001A001F'], 'IPM.Note'); assert.equal(p['0E070003'], 8 | 16); assert.equal(p['0037001F'], 'Open TCR // Site LCAIE20001'); assert.ok(!('0C1A001F' in p) && !('0E060040' in p), 'no sender and no time of sending');
+  assert.deepEqual(a.count, [3, 1, 3, 1]); assert.deepEqual(a.people.map((r) => [r['0C150003'], r['3001001F'], r['39FE001F'], r['3002001F']]), [[1, 'Help Desk', 'desk@example.com', 'SMTP'], [1, 'Omar, Nabil Samir', 'omar.nabil@example.com', 'SMTP'], [2, 'team@example.com', 'team@example.com', 'SMTP']]);
+  assert.ok(a.people.every((r) => r['0E0F000B'] === 0), 'nobody has delivered it yet'); assert.equal(p['0E04001F'], 'Help Desk; Omar, Nabil Samir'); assert.equal(p['0E03001F'], 'team@example.com'); assert.ok(p['1000001F'].includes('Name: أحمد على محمد\r\n'));
+  assert.equal(flat(htmlOf(unpack(p['10090102']))), flat(mailParts(x, S2, me).html)); // the same e-mail as on the page, letter by letter
+  assert.equal(a.pics.length, 1); assert.equal(a.pics[0]['3712001F'], 'logo@lte.tracker'); assert.equal(a.pics[0]['7FFE000B'], 1); assert.equal(a.pics[0]['37010102'].toString('base64'), PNG.split(',')[1]);
+  const b = outlook(msgFile(m, { ...set, to: 'منى على <mona@example.com>', cc: '' }, me)); assert.equal(b.mail['0E070003'], 8); assert.deepEqual(b.count, [1, 0, 1, 0]); assert.equal(b.people[0]['3001001F'], 'منى على'); assert.equal(b.pics.length, 0);
+});
+test('the container of the Outlook file, small and big', () => {
+  const big = (n, k) => Uint8Array.from({ length: n }, (_, i) => (i * k) & 255), F = [['a', big(0, 1)], ['bb', big(1, 3)], ['c', big(64, 5)], ['d', big(4095, 7)], ['e', big(4096, 9)], ['f/x', big(70000, 11)], ['f/yy', big(65, 13)], ['g/x', big(3, 15)], ...Array.from({ length: 40 }, (_, i) => [`h/${i}`, big(i * 40, 17)])];
+  for (const more of [0, 1500000]) {
+    const L = more ? [...F, ['z', big(more, 19)]] : F, b = Buffer.from(compound(L, new Uint8Array(16))), box = CFB.read(b, { type: 'buffer' }); assert.equal(b.length % 512, 0);
+    for (const [name, data] of L) { const f = CFB.find(box, `/${name}`); assert.ok(f, name); assert.ok(Buffer.from(f.content || []).equals(Buffer.from(data)), name); } assert.equal(box.FullPaths.filter((x) => !x.endsWith('/')).length, L.length);
+  }
 });
 test('a link for the mail app of the phone', () => {
   const l = mailLink(m, set, me); assert.ok(l.startsWith('mailto:desk@example.com,omar.nabil@example.com?cc=team@example.com&subject=Open%20TCR%20%2F%2F%20Site%20LCAIE20001&body=Dears%2C%0D%0A')); assert.ok(decodeURIComponent(l).includes('Name: أحمد على محمد'));

@@ -2,7 +2,7 @@
 import STATIC from './static.js';
 import { keepPhoto, servePhoto, takeWaiting, withLinks } from './photos.js';
 import { cairoDay, gateOf, guessDay, guessStatus, headRank, isDay, isHidden, ownerIn, people, SHEET } from '../public/js/shared.js';
-import { addresses, CASES, letters, phoneOf, showAddresses, STARTS } from '../public/js/mail.js';
+import { addresses, CASES, phoneOf, showAddresses } from '../public/js/mail.js';
 const DEFAULT_PASSWORD = '1234';
 const SESSION_DAYS = 30;
 const PART = 900000; // characters of base64 per stored file part
@@ -514,7 +514,9 @@ async function handle(req, env) {
     const { results: made } = await env.DB.prepare(`SELECT m.site_key key, m.site_id site, m.supplier sbc, m.cr, m.name, m.phone, m.created_at at, COALESCE(u.display, m.created_by) who
       FROM mails m LEFT JOIN users u ON u.username = m.created_by WHERE m.id IN (SELECT MAX(id) FROM mails GROUP BY site_key)
       AND (?1 IS NULL OR m.created_by = ?2 OR m.site_key IN (SELECT site_key FROM site_owner WHERE owner IN (SELECT value FROM json_each(?1)))) ORDER BY m.id DESC LIMIT 3000`).bind(own, me.username).all();
-    return json({ set: await setting(env, 'mail', {}), names: shut ? [] : names?.list || [], namesAt: names?.at || '', shut, me: mine || { name: me.role === 'admin' ? '' : me.display, phone: '', cc: '' }, made });
+    // whose turn was long ago comes first when the page picks names: the last day each phone was in an e-mail, whoever made it
+    const { results: used } = shut ? { results: [] } : await env.DB.prepare("SELECT phone, MAX(created_at) at FROM mails WHERE phone <> '' GROUP BY phone").all();
+    return json({ set: await setting(env, 'mail', {}), used: Object.fromEntries(used.map((u) => [u.phone, cairoDay(u.at)])), names: shut ? [] : names?.list || [], namesAt: names?.at || '', shut, me: mine || { name: me.role === 'admin' ? '' : me.display, phone: '', cc: '' }, made });
   }
   if (path === '/api/admin/mail' && method === 'POST') {
     const b = await req.json().catch(() => ({})), bad = [];
@@ -527,7 +529,6 @@ async function handle(req, env) {
       if (has('text')) set.text = x.text.trim().split(/\r?\n/).slice(0, 40).map((l) => cleanText(l, 500)).join('\n');
       if (has('logo')) { if (x.logo && !/^data:image\/(png|jpeg|gif);base64,[A-Za-z0-9+/=]{20,300000}$/.test(x.logo)) return fail('The logo must be a small picture (PNG or JPG)'); set.logo = x.logo; }
       for (const [k] of CASES) if (typeof x.codes?.[k] === 'string') { const c = x.codes[k].trim(); if (!/^[\w./-]{0,20}$/.test(c)) return fail(`This is not a CR number: ${cleanText(c, 30)}`); set.codes = { ...set.codes, [k]: c }; }
-      for (const k of Object.keys(STARTS)) if (typeof x.starts?.[k] === 'string') set.starts = { ...set.starts, [k]: letters(x.starts[k]).slice(0, 12).join(', ') };
       if (bad.length) return fail(`This is not an e-mail address: ${cleanText(bad[0], 60)}`);
       await putSetting(env, 'mail', set);
     }
