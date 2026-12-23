@@ -27,7 +27,7 @@ test('the CR number: C-Band in Cairo, C-Band everywhere else, Refarming', () => 
 });
 test('a technician for every e-mail, at random and nobody twice', () => {
   const crew = (firm, n, from) => Array.from({ length: n }, (_, i) => [`${firm} ${i + 1}`, String(1000000000 + from + i), firm]), L = [...crew('Afro', 6, 100), ...crew('RED', 3, 200), ...crew('Nokia', 9, 300), ['Short', '10000004', 'Afro'], ['Two', '100000050 / 1000000501', 'Nile']];
-  const S = (n, sbc = 'Afro') => Array.from({ length: n }, (_, i) => ({ id: `${sbc}${i}`, sbc })), of = (m) => [...m.values()], seen = new Set();
+  const S = (n, from = 'Afro') => Array.from({ length: n }, (_, i) => ({ id: `${from}${i}`, from })), of = (m) => [...m.values()], seen = new Set();
   for (let i = 0; i < 60; i++) { const d = of(deal(S(6), L)); assert.equal(new Set(d.map((p) => p.phone)).size, 6); assert.ok(d.every((p) => p.firm === 'Afro' && p.name !== 'Short')); seen.add(d.map((p) => p.name).join()); }
   assert.ok(seen.size > 40, 'another order each time'); assert.deepEqual([0, 0.5, 0.999].map((x) => of(deal(S(1), L, {}, () => x))[0].name), ['Afro 1', 'Afro 4', 'Afro 6']);
   // who was never in an e-mail first, then whose turn was longest ago; nobody who is in another e-mail now
@@ -35,9 +35,10 @@ test('a technician for every e-mail, at random and nobody twice', () => {
   for (let i = 0; i < 20; i++) { const d = of(deal(S(4), L, { used })).map((p) => p.name); assert.deepEqual(d.slice(0, 2).sort(), ['Afro 5', 'Afro 6']); assert.deepEqual(d.slice(2), ['Afro 2', 'Afro 4']); }
   assert.deepEqual(of(deal(S(1), L, { busy: L.slice(0, 5).map((n) => n[1]) })).map((p) => p.name), ['Afro 6']);
   const many = {}; for (const p of deal(S(14), L).values()) many[p.name] = (many[p.name] || 0) + 1; assert.deepEqual(Object.values(many).sort(), [2, 2, 2, 2, 3, 3]); // more sites than people: in turns
-  // the company picked on top; "A / B"; a company that is not in the list gets a contractor's people and not the office's
-  assert.ok(of(deal([...S(2), ...S(1, 'RED')], L, { from: 'Red' })).every((p) => p.firm === 'RED')); for (let i = 0; i < 30; i++) { assert.equal(of(deal(S(1, 'RED / Someone'), L))[0].firm, 'RED'); assert.notEqual(of(deal(S(1, 'New Co'), L))[0].firm, 'Nokia'); }
-  for (let i = 0; i < 20; i++) assert.equal(of(deal(S(1, 'Afrotel'), L))[0].firm, 'Afro'); assert.ok(!sameFirm('Afro', 'Afrotel')); // nearly the same name is better than anybody
+  // a company for each site; no company, or one that is not in the list: anybody of the contractors, and not the office's people
+  assert.deepEqual(of(deal([...S(2), ...S(1, 'red')], L)).map((p) => p.firm), ['Afro', 'Afro', 'RED']); assert.ok(!sameFirm('Afro', 'Afrotel'));
+  for (const from of ['', undefined, 'New Co']) { const all = new Set(); for (let i = 0; i < 80; i++) for (const p of deal(S(3, from).map((s) => ({ ...s, from })), L).values()) all.add(p.firm); assert.deepEqual([...all].sort(), ['Afro', 'Nile', 'RED']); }
+  const ten = of(deal(S(10, ''), L)); assert.equal(new Set(ten.map((p) => p.phone)).size, 10); assert.equal(new Set(of(deal(S(9, 'Nokia'), L)).map((p) => p.firm)).size, 1); // everybody once; the office's people when they are asked for
   assert.equal(of(deal(S(1, 'Nile'), L))[0].phone, '1000000501'); assert.equal(deal(S(3), []).size, 0); assert.equal(deal([], L).size, 0); // a number that is whole; no list, nobody
 });
 test('phones as the office writes them', () => {

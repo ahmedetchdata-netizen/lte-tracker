@@ -516,7 +516,7 @@ async function handle(req, env) {
       AND (?1 IS NULL OR m.created_by = ?2 OR m.site_key IN (SELECT site_key FROM site_owner WHERE owner IN (SELECT value FROM json_each(?1)))) ORDER BY m.id DESC LIMIT 3000`).bind(own, me.username).all();
     // whose turn was long ago comes first when the page picks names: the last day each phone was in an e-mail, whoever made it
     const { results: used } = shut ? { results: [] } : await env.DB.prepare("SELECT phone, MAX(created_at) at FROM mails WHERE phone <> '' GROUP BY phone").all();
-    return json({ set: await setting(env, 'mail', {}), used: Object.fromEntries(used.map((u) => [u.phone, cairoDay(u.at)])), names: shut ? [] : names?.list || [], namesAt: names?.at || '', count: names?.list.length || 0, shut, me: mine || { name: me.role === 'admin' ? '' : me.display, phone: '', cc: '' }, made });
+    return json({ set: await setting(env, 'mail', {}), used: Object.fromEntries(used.map((u) => [u.phone, cairoDay(u.at)])), names: shut ? [] : names?.list || [], namesAt: names?.at || '', count: names?.list.length || 0, shut, me: mine || { name: me.role === 'admin' ? '' : me.display, phone: '', cc: '' }, made: shut ? made.map((m) => ({ ...m, name: '', phone: '' })) : made });
   }
   if (path === '/api/admin/mail' && method === 'POST') {
     const b = await req.json().catch(() => ({})), bad = [];

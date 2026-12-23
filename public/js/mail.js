@@ -62,20 +62,18 @@ export function readNames(XLSX, buf) {
 }
 const firmKey = (t) => plainHead(t).replace(/ /g, '');
 export const sameFirm = (a, b) => !!firmKey(a) && firmKey(a) === firmKey(b);
-// "Afro" and "Afrotel": not the same name, but one is the start of the other
-const nearFirm = (a, b) => { const [x, y] = [firmKey(a), firmKey(b)].sort((m, n) => m.length - n.length); return x.length > 3 && y.startsWith(x); };
 
 // ---------- a technician for every e-mail ----------
 const OFFICE = /^(we|te|telecom egypt|nokia|huawei|ericsson|zte)$/; // on the list too, but they are not a contractor's technicians
 // Picked at random, and nobody twice while there are others: first who was never in an e-mail, then whose turn was longest ago.
-// sites = [{ id, sbc }]. from = the company picked for all of them; without it each site gets people of its own company, then of the one with nearly
-// the same name, then of any contractor. used = { phone: the last day it was in an e-mail }, busy = phones that are in other e-mails now
-export function deal(sites, names, { from = '', used = {}, busy = [] } = {}, random = Math.random) {
+// sites = [{ id, from }]. from = the company to take somebody of, or nothing for any contractor. It is not the company that does the site in the plan: the
+// CR is only a permit, and anybody on the list will do. used = { phone: the last day it was in an e-mail }, busy = phones that are in other e-mails now
+export function deal(sites, names, { used = {}, busy = [] } = {}, random = Math.random) {
   const all = names.map(([name, phone, firm]) => ({ name, firm, phone: phoneOf(phone).text.split(' / ').find((p) => phoneOf(p).ok) })).filter((p) => p.phone); // a number with a digit missing is never picked
   const crews = all.filter((p) => !OFFICE.test(plainHead(p.firm))), times = {}, out = new Map(), turn = (p) => `${String(times[p.phone] || 0).padStart(6, '0')} ${used[p.phone] || ''}`;
   for (const p of busy) times[p] = (times[p] || 0) + 1;
   for (const s of sites) {
-    const firms = [from || s.sbc || '', ...String(from || s.sbc || '').split(/[/&+,]/)], of = (is) => all.filter((p) => firms.some((f) => is(p.firm, f))), pool = [of(sameFirm), of(nearFirm), crews, all].find((L) => L.length) || [];
+    const pool = [s.from ? all.filter((p) => sameFirm(p.firm, s.from)) : [], crews, all].find((L) => L.length) || [];
     const next = pool.reduce((a, p) => (a === null || turn(p) < a ? turn(p) : a), null), L = pool.filter((p) => turn(p) === next), p = L[Math.floor(random() * L.length)];
     if (p) { times[p.phone] = (times[p.phone] || 0) + 1; out.set(s.id, p); }
   }

@@ -85,9 +85,14 @@ On a phone it opens the mail app, with text only.
 1. The sites: those of today's plan whose CR still waits, a sheet of sites, or pasted codes. A sheet uploaded here never becomes the plan.
 2. The CR number follows the work and the region. There are three: C-Band in Cairo, C-Band everywhere else (Delta and Sinai), and Refarming. The region
    comes from the letters of the site code (`regionOf` in `public/js/mail.js`), then from the Region column. The admin writes each number once.
-3. The technician: picked at random out of the names list (`deal` in `public/js/mail.js`), from the company of the site (or the one with nearly the same name), or from
-   the company picked on top of the page. Nobody comes twice while there are others: first who was never in an e-mail, then whose turn was longest ago. A phone number with a
-   digit missing is never picked. A sheet with Name and Mobile columns gives the person itself, and any site can be changed by hand.
+3. The technician: picked at random out of the names list (`deal` in `public/js/mail.js`), from any contractor. Who does the site in the plan has no say
+   in it: the CR is only a permit. A company picked on top of the page gives the people of every site, one picked on a site gives that site's, and the
+   SBC in the e-mail is the company of the person. Nobody comes twice while there are others: first who was never in an e-mail, then whose turn was
+   longest ago. A phone number with a digit missing is never picked. A sheet with Name and Mobile columns gives the person itself, and any site can be
+   changed by hand.
+
+An e-mail that was made once, alone or in a ZIP, is unticked and stays out of the next download, so nobody is asked twice. The page says which sites
+those are, and "Download all" puts the whole list in one ZIP again, with the same people in it.
 
 The files are Outlook's own kind, `.msg`, written by `public/js/outlook.js`: an e-mail that was not sent yet, without a sender, so it goes from the
 account of the person who opens it. Under the button there is a switch to `.eml` files (kept in that browser), and "Copy it instead" inside an e-mail
