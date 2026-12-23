@@ -4,7 +4,7 @@ set -euo pipefail
 URL="${1:?server URL needed}"; URL="${URL%/}"
 cd "$(dirname "$0")"
 SDK=/usr/lib/android-sdk/platforms/android-23/android.jar
-rm -rf build && mkdir -p build/gen build/classes build/dex
+rm -rf build && mkdir -p build/gen build/classes build/dex build/stubs
 cat > res/values/strings.xml <<XML
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
@@ -13,7 +13,8 @@ cat > res/values/strings.xml <<XML
 </resources>
 XML
 aapt package -f -m -J build/gen -M AndroidManifest.xml -S res -I "$SDK"
-javac -source 8 -target 8 -nowarn -Xlint:-options -bootclasspath "$SDK" -d build/classes build/gen/com/lte/tracker/R.java src/com/lte/tracker/MainActivity.java
+javac -source 8 -target 8 -nowarn -Xlint:-options -bootclasspath "$SDK" -d build/stubs stubs/android/webkit/RenderProcessGoneDetail.java
+javac -encoding UTF-8 -source 8 -target 8 -nowarn -Xlint:-options -bootclasspath "$SDK" -cp build/stubs -d build/classes build/gen/com/lte/tracker/R.java src/com/lte/tracker/MainActivity.java
 dalvik-exchange --dex --output=build/dex/classes.dex build/classes
 aapt package -f -0 arsc -M AndroidManifest.xml -S res -I "$SDK" -F build/unsigned.apk build/dex
 zipalign -f -p 4 build/unsigned.apk build/aligned.apk
