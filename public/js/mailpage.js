@@ -2,7 +2,7 @@
 // One press takes the e-mails, and Outlook opens each one ready to send. Nothing is sent from here. What the e-mail says and looks like is in mail.js,
 // the file that Outlook opens in outlook.js.
 import { api, cairoDay, esc, field, headRank, latinDigits, toast, when } from './common.js';
-import { addresses, CASES, caseOf, dayText, deal, isNameHead, isPhoneHead, mailFile, mailHtml, mailLink, mailText, nextMorning, phoneOf, preview, readNames, REGION, regionOf, sameFirm, SUBJECT, subjectOf, TEXT, timeText } from './mail.js';
+import { addresses, CASES, caseOf, dayText, deal, isNameHead, isPhoneHead, mailFile, mailHtml, mailLink, mailText, morningOf, nextMorning, phoneOf, preview, readNames, REGION, regionOf, sameFirm, SUBJECT, subjectOf, TEXT, timeText } from './mail.js';
 import { msgFile } from './outlook.js';
 import { KIND_LABEL, parseWorkbook, readList } from './parser.js';
 import { plainHead } from './shared.js';
@@ -14,17 +14,18 @@ const FILE = 'lte_mail_file'; // kept on this computer: which kind of file its O
 const both = (L) => (L.length > 1 ? `${L.slice(0, -1).join(', ')} and ${L[L.length - 1]}` : L.join(''));
 const inApp = () => !!window.AndroidBridge; // the Android app cannot keep an e-mail file: it opens the phone's mail app instead
 
-// x = what the admin panel lends: { $, here, nav, sites, known, gate, over, clear, jobKey, supName, region, sidHtml, plural, phone, boss, names, newPassword, openOver, closeOver }
+// x = what the admin panel lends: { $, here, nav, sites, known, gate, over, clear, jobKey, supName, region, sidHtml, plural, phone, boss, names, newPassword, openOver, closeOver, day, today, dayName, fullDay, planName }
+// The plan it writes for is the one of the day picked in the panel: x.day() is a day that is being prepared, or '' for the current plan (x.today()).
 export function mailPage(x) {
   const { $ } = x;
-  // what the server keeps: { set, me, names, used: phone -> the last day it was in an e-mail, made: site -> its last e-mail, shut: the names are closed to this login }
+  // what the server keeps: { set, me, names, used: phone -> the last day it was in an e-mail, made: site -> its e-mails, the last one first, each with the day it is for, shut: the names are closed to this login }
   let D = null, readAt = 0;
-  let src = 'plan', other = null, pasting = false; // the sites of today's plan, or { name, rows } out of a sheet or pasted
+  let at = '', src = 'plan', other = null, pasting = false; // the picked day, and the sites of its plan, or { name, rows } out of a sheet or pasted
   let from = '', given = new Map(), by = {}, open = '', all = false; // the company picked on top for the technicians ('' = any), who each site got, what was changed on a row, the row that is open, sites that need no CR shown too
 
-  let late = 'next', lateAt = ''; // Delay Delivery, for every e-mail: 'next' = the next 8 in the morning, 'pick' = the day and time in lateAt, 'no' = none. A new visit starts with 'next' again
+  let late = '', lateAt = ''; // Delay Delivery, for every e-mail: 'next' = 8 in the morning, 'pick' = the day and time in lateAt, 'no' = none, '' = what fits the day (usual)
 
-  async function read() { const d = await api('/api/admin/mail'); D = { ...d, made: new Map(d.made.map((m) => [m.key, m])) }; readAt = Date.now(); }
+  async function read() { const d = await api('/api/admin/mail'), made = new Map(); for (const m of d.made) made.set(m.key, [...(made.get(m.key) || []), m]); D = { ...d, made }; readAt = Date.now(); }
 
   // ---------- the sites, and what goes in the e-mail of each ----------
   const col = (data, is) => { for (const [h, v] of Object.entries(data || {})) if (String(v ?? '').trim() && is(h)) return String(v).trim(); return ''; };
@@ -32,19 +33,19 @@ export function mailPage(x) {
   const person = (data) => { const name = col(data, isNameHead), phone = phoneOf(col(data, isPhoneHead)).text; return name && phone ? { name, phone } : {}; };
   const rows = () => (src === 'other' ? other?.rows || [] : planRows());
   function planRows() {
-    const seen = new Set();
+    const seen = new Set(), d = x.day(); // the same site on two days is two e-mails: what is ticked or changed on one is not on the other
     return x.sites().filter((s) => { const k = x.jobKey(s); return !seen.has(k) && seen.add(k); })
-      .map((s) => { const g = x.gate(s); return { id: s.site_key, site: s.site_id, kind: s.kind, sbc: s.supplier ? x.supName(s.supplier) : '', said: x.region(s), cr: g.cr === 'wait' && x.over(s) ? 'over' : g.cr, note: g.crText, ...person(s.data) }; });
+      .map((s) => { const g = x.gate(s); return { id: d ? `${d}|${s.site_key}` : s.site_key, day: d || x.today(), site: s.site_id, kind: s.kind, sbc: s.supplier ? x.supName(s.supplier) : '', said: x.region(s), cr: g.cr === 'wait' && x.over(s) ? 'over' : g.cr, note: g.crText, ...person(s.data) }; });
   }
   const shown = () => rows().filter((r) => all || r.cr === 'wait' || src === 'other');
   const firmOf = (phone) => (phone && D.names.find((n) => phoneOf(n[1]).text === phoneOf(phone).text)?.[2]) || '';
   // The person: who was typed or picked on the row, else who the sheet says, else who came at random, else who was in its last e-mail. The company in the
   // e-mail (SBC) is the company of that person. Who does the site in the plan has no say in it: the CR is only a permit, for anybody on the list
   function val(r) {
-    const e = by[r.id] || {}, kind = e.kind || (r.kind in WORKS ? r.kind : ''), key = `${kind || 'other'}:${r.site}`, was = D.made.get(key), c = x.clear(key);
+    const e = by[r.id] || {}, kind = e.kind || (r.kind in WORKS ? r.kind : ''), key = `${kind || 'other'}:${r.site}`, was = (D.made.get(key) || []).find((y) => !r.day || y.day === r.day), c = x.clear(key); // a site of the plan: the e-mail for that very day
     const reg = regionOf(r.site, r.said) || e.reg || '', k = caseOf(kind, reg);
     // an e-mail made before the CR was closed was for earlier work
-    const made = was && !(c?.cr === 'closed' && c.cr_day && cairoDay(was.at) <= c.cr_day) ? was : null;
+    const made = was && !(c?.cr === 'closed' && c.cr_day && was.day <= c.cr_day) ? was : null;
     const hand = e.random ? null : e.name !== undefined ? e : r.name ? r : null, who = hand || given.get(r.id) || made || {}, sbc = (e.sbc ?? (who.firm || who.sbc || firmOf(who.phone) || r.sbc || '')).trim();
     const cr = ((e.no || '').trim() || r.no || D.set.codes?.[k] || '').trim(), p = phoneOf(who.phone), name = (who.name || '').trim();
     const ok = r.cr !== 'wait' || (src === 'other' && c?.cr === 'approved'); // it has its CR already
@@ -73,16 +74,20 @@ export function mailPage(x) {
   const mails = (n) => x.plural(n, 'e-mail');
 
   // ---------- when they leave ----------
-  const due = () => (late === 'no' ? 0 : late === 'next' ? nextMorning() : new Date(lateAt).getTime()), dueSay = (d = due()) => `${dayText(d)}, ${timeText(d)}`; // 0 = no delay
-  const lateBad = () => (late === 'pick' && !(due() > Date.now()) ? (lateAt ? 'This time is over. Pick a later one' : 'Pick the day and the time') : '');
+  // What is for a day to come leaves at 8 in the morning of that day. What is for today leaves at 8 too, and at once when it is later than that
+  const dayOf = () => x.day() || x.today(), toCome = () => dayOf() > cairoDay(), sameDay = (ms, n = 0) => new Date(ms).toDateString() === new Date(Date.now() + n * 864e5).toDateString();
+  const eight = () => (toCome() ? morningOf(dayOf()) : nextMorning()), usual = () => (src === 'plan' && dayOf() && !toCome() && !sameDay(eight()) ? 'no' : 'next'), how = () => late || usual();
+  const due = () => (how() === 'no' ? 0 : how() === 'next' ? eight() : new Date(lateAt).getTime()), dueSay = (d = due()) => `${dayText(d)}, ${timeText(d)}`; // 0 = no delay
+  const lateBad = () => (how() === 'pick' && !(due() > Date.now()) ? (lateAt ? 'This time is over. Pick a later one' : 'Pick the day and the time') : '');
   const local = (ms) => new Date(ms - new Date(ms).getTimezoneOffset() * 60000).toISOString().slice(0, 16); // as a date box of the browser writes it
-  const nextText = () => { const d = nextMorning(); return `${new Date(d).getDate() === new Date().getDate() ? 'Today' : 'Tomorrow'} ${timeText(d)} · ${dayText(d)}`; };
-  const lateHtml = () => (lateBad() ? `<span class="flag">⚠ ${lateBad()}.</span>` : x.phone.matches ? (late === 'no' ? 'What you download has no delay in it.' : `What you download leaves <b>${dueSay()}</b>, from Outlook on a computer. What you write in your mail app goes at once.`)
-    : late === 'no' ? 'Open each file and press Send: it goes at once.' : `Open each file and press Send: it waits in your Outbox and leaves <b>${dueSay()}</b>. Outlook must be open at that time.${asEml() ? ' <span class="flag">⚠ An .eml file may open without this time: look at Options, Delay Delivery.</span>' : ''}`);
+  const lateOpts = () => { const d = eight(), next = ['next', `${sameDay(d) ? 'Today ' : sameDay(d, 1) ? 'Tomorrow ' : ''}${timeText(d)} · ${dayText(d)}`], pick = ['pick', 'Another day and time…'], no = usual() === 'no' ? ['no', 'No delay: they go at once'] : ['no', 'No delay'];
+    return (usual() === 'no' ? [no, next, pick] : [next, pick, no]).map(([k, l]) => `<option value="${k}" ${k === how() ? 'selected' : ''}>${l}</option>`).join(''); };
+  const lateHtml = () => (lateBad() ? `<span class="flag">⚠ ${lateBad()}.</span>` : x.phone.matches ? (how() === 'no' ? 'What you download has no delay in it.' : `What you download leaves <b>${dueSay()}</b>, from Outlook on a computer. What you write in your mail app goes at once.`)
+    : how() === 'no' ? 'Open each file and press Send: it goes at once.' : `Open each file and press Send: it waits in your Outbox and leaves <b>${dueSay()}</b>. Outlook must be open at that time.${asEml() ? ' <span class="flag">⚠ An .eml file may open without this time: look at Options, Delay Delivery.</span>' : ''}`);
   // these texts follow the clock: tomorrow becomes today, and a time that was picked passes
   function later() {
-    const say = $('mails')?.querySelector('[data-late]'), first = $('mdue')?.options[0]; if (!say) return; const h = lateHtml(), n = nextText();
-    $('mat').hidden = late !== 'pick'; if (first.textContent !== n) first.textContent = n; if (say.dataset.v !== h) { say.dataset.v = h; say.innerHTML = h; }
+    const say = $('mails')?.querySelector('[data-late]'), box = $('mdue'); if (!say) return; const h = lateHtml(), o = lateOpts();
+    $('mat').hidden = how() !== 'pick'; if (box.said !== o) { box.said = o; box.innerHTML = o; } if (say.dataset.v !== h) { say.dataset.v = h; say.innerHTML = h; }
   }
   setInterval(later, 20000);
 
@@ -121,7 +126,7 @@ export function mailPage(x) {
   // everything a person needs is here: how many are ready, the button, and where the names come from
   const topHtml = (V) => `<div class="card mtop"><div class="mgo"><div class="msay" data-bar>${barText(V).html}</div>${inApp() ? '' : '<button class="btn primary" data-get></button><button class="btn" data-getall hidden></button>'}</div>
       ${D.names.length || !inApp() ? `<div class="mfrom">${D.names.length ? `<label for="mfrom">Technicians from</label><select class="input" id="mfrom"><option value="">Any company</option>${crews().map(([c, n]) => `<option value="${esc(c)}" ${c === from ? 'selected' : ''}>${esc(c)} (${n})</option>`).join('')}</select><button class="btn" data-other>↻ Other names</button>` : ''}${
-        inApp() ? '' : `<label for="mdue">Delay Delivery</label><select class="input" id="mdue">${[['next', nextText()], ['pick', 'Another day and time…'], ['no', 'No delay']].map(([k, l]) => `<option value="${k}" ${k === late ? 'selected' : ''}>${l}</option>`).join('')}</select><input type="datetime-local" class="input" id="mat" aria-label="The day and time they leave" value="${esc(lateAt)}" min="${local(Date.now())}" ${late === 'pick' ? '' : 'hidden'}>`}</div>` : ''}${inApp() ? '' : `<div class="mlate" data-late>${lateHtml()}</div>`}
+        inApp() ? '' : `<label for="mdue">Delay Delivery</label><select class="input" id="mdue">${lateOpts()}</select><input type="datetime-local" class="input" id="mat" aria-label="The day and time they leave" value="${esc(lateAt)}" min="${local(Date.now())}" ${how() === 'pick' ? '' : 'hidden'}>`}</div>` : ''}${inApp() ? '' : `<div class="mlate" data-late>${lateHtml()}</div>`}
       <div class="muted mtip">${x.phone.matches ? `Names are picked at random. Press "See the e-mail", then write it in your mail app and press Send. The table${inApp() ? ', the logo and Delay Delivery' : ' and the logo'} come out from a computer only.`
         : `Names are picked at random, nobody twice. The SBC in the e-mail is the technician's company, not the one in the plan. <button class="mlink" data-filekind>${asEml() ? 'Go back to Outlook files (.msg)' : 'The files do not open? Make .eml files'}</button>`}</div></div>`;
   // the names are closed to a login that still has the first password. One step opens them: in the middle of the page, and in Arabic too
@@ -133,6 +138,7 @@ export function mailPage(x) {
 
   // a form being filled in, and what is open, stay as they are when the page is drawn again
   const held = (saved) => ['mcodes', 'mme', 'mset', 'mlist'].filter((id) => $(id)).map((id) => [id, $(id).open, id === saved ? [] : [...$(id).querySelectorAll('[data-f]')].filter((i) => i.value !== i.defaultValue).map((i) => [i.dataset.f, i.value])]);
+  const planSay = () => { const n = dayOf() ? x.planName(dayOf()) : "today's plan"; return n[0].toUpperCase() + n.slice(1); };
   function draw(saved) {
     if (!D) { $('view').innerHTML = '<div class="card"><div class="muted">Loading…</div></div>'; return; }
     fill();
@@ -143,11 +149,11 @@ export function mailPage(x) {
       ${D.shut ? shutHtml() : D.names.length ? '' : `<div class="banner"><span>There is no names list yet.${x.boss() ? ' Upload it once, and the names come by themselves.' : ' The admin uploads it.'}</span>${x.boss() ? '<button class="btn" data-newnames>⇪ Upload the list</button>' : ''}</div>`}
       ${allCodes() ? '' : codesHtml()}
       ${V.length ? topHtml(V) : ''}
-      <div class="toolbar"><div class="chips" style="display:flex;gap:8px">${chip('plan', "Today's plan", wait, src === 'plan' && !pasting)}${other ? chip('other', esc(other.name), other.rows.length, src === 'other' && !pasting) : ''}${chip('file', '⇪ Upload a sheet', '', false)}${chip('paste', 'Paste site codes', '', pasting)}</div></div>
+      <div class="toolbar"><div class="chips" style="display:flex;gap:8px">${chip('plan', esc(planSay()), wait, src === 'plan' && !pasting)}${other ? chip('other', esc(other.name), other.rows.length, src === 'other' && !pasting) : ''}${chip('file', '⇪ Upload a sheet', '', false)}${chip('paste', 'Paste site codes', '', pasting)}</div></div>
       ${pasting ? `<div class="card"><textarea class="input" id="mpaste" rows="6" dir="auto" placeholder="Paste the site codes, or rows copied from Excel"></textarea><div class="sbtns"><button class="btn primary" data-readpaste>Read the sites</button><button class="btn ghost" data-src="${other ? 'other' : 'plan'}">Cancel</button></div></div>` : ''}
       ${lost.length ? `<div class="banner"><span>${lost.length === 1 ? `${esc(lost[0].site)}: what type of work is it?` : `${lost.length} sites have no type of work. What are they?`}</span>${Object.entries(WORKS).map(([k, l]) => `<button class="btn" data-allkind="${k}">${l}</button>`).join('')}</div>` : ''}
       ${R.length ? `<div class="card mco"><label class="check mhead"><input type="checkbox" data-every><b>${x.plural(R.length, 'site')}</b></label>${R.map(rowHtml).join('')}</div>`
-        : pasting ? '' : `<div class="card"><div class="muted">${src === 'other' ? 'No sites here.' : plan.length ? 'No site here waits for a CR ✓' : "No sites in today's plan. Upload a sheet or paste the codes."}</div></div>`}
+        : pasting ? '' : `<div class="card"><div class="muted">${src === 'other' ? 'No sites here.' : plan.length ? 'No site here waits for a CR ✓' : `No sites in ${esc(dayOf() ? x.planName(dayOf()) : "today's plan")}. Upload a sheet or paste the codes.`}</div></div>`}
       ${src === 'plan' && plan.length > wait ? `<button class="btn ghost more" data-all>${all ? 'Hide the sites that need no CR now' : `Show ${x.plural(plan.length - wait, 'more site')}: CR approved, or work finished`}</button>` : ''}
       ${allCodes() ? codesHtml() : ''}${setHtml()}<datalist id="mfirms">${firms().map((f) => `<option value="${esc(f)}">`).join('')}</datalist></div>`;
     const el = $('mails');
@@ -213,7 +219,7 @@ export function mailPage(x) {
     if (t.id === 'mfile' || t.id === 'mnames' || t.id === 'mlogo') { const f = t.files[0]; t.value = ''; if (f) await ({ mfile: fromFile, mnames: newNames, mlogo: newLogo })[t.id](f); }
     else if (t.id === 'mfrom') { from = t.value; for (const e2 of Object.values(by)) delete e2.from; others(); } // for all of them, whatever was picked on a row before
     else if (t.id === 'mdue') {
-      late = t.value; $('mat').min = local(Date.now()); if (lateBad()) $('mat').value = lateAt = local(nextMorning()); later();
+      late = t.value; $('mat').min = local(Date.now()); if (lateBad()) $('mat').value = lateAt = local(eight()); later();
       if (late === 'pick') { $('mat').focus(); try { $('mat').showPicker(); } catch { /* this browser opens it with a press */ } }
     }
     else if (t.matches('[data-firm]')) { firmFor(id, t.value); if (open === id) redraw(id); else patch(); }
@@ -287,14 +293,14 @@ export function mailPage(x) {
     if (!L.length || !complete(L[0])) return; if (lateBad()) { toast(lateBad(), true); $('mat').scrollIntoView({ block: 'center', behavior: 'smooth' }); $('mat').focus({ preventScroll: true }); return; }
     const at = due(), goes = at ? `${L.length > 1 ? '. They leave' : '. It leaves'} ${dueSay(at)}` : '', used = new Map(), kind = asEml() ? '.eml' : '.msg', files = L.map((v) => { let n = fileName(v, L.some((w) => w !== v && w.site === v.site)); const k = (used.get(n) || 0) + 1; used.set(n, k); if (k > 1) n += ` (${k})`; return [n + kind, (kind === '.eml' ? mailFile : msgFile)(v, D.set, D.me, { due: at })]; });
     if (files.length === 1) keep(files[0][0], files[0][1], kind === '.eml' ? 'message/rfc822' : 'application/vnd.ms-outlook');
-    else { const z = new window.JSZip(); for (const [n, t] of files) z.file(n, t); keep(`CR e-mails ${cairoDay().slice(8)}-${cairoDay().slice(5, 7)}.zip`, await z.generateAsync({ type: 'blob', compression: 'DEFLATE' }), 'application/zip'); }
+    else { const z = new window.JSZip(); for (const [n, t] of files) z.file(n, t); const d = toCome() ? dayOf() : cairoDay(); keep(`CR e-mails ${d.slice(8)}-${d.slice(5, 7)}.zip`, await z.generateAsync({ type: 'blob', compression: 'DEFLATE' }), 'application/zip'); }
     toast((files.length === 1 ? 'Open the file: Outlook shows the e-mail, press Send' : `${files.length} e-mails in one ZIP ✓ Open each one and press Send`) + goes); await noted(L); if ($('mails')) draw();
   }
   // a record of what was made, so nobody asks for the same site twice
   async function noted(L) {
     try {
-      const r = await api('/api/admin/mails', { method: 'POST', body: { items: L.map((v) => ({ key: v.key, site: v.site, sbc: v.sbc, cr: v.cr, name: v.name, phone: v.phone })) } });
-      for (const v of L) { const m = { key: v.key, site: v.site, sbc: v.sbc, cr: v.cr, name: v.name, phone: v.phone, at: r.at, who: r.who }; D.made.set(v.key, m); D.used[v.phone] = cairoDay(r.at); if (by[v.r.id]) delete by[v.r.id].on; }
+      const items = L.map((v) => ({ key: v.key, site: v.site, sbc: v.sbc, cr: v.cr, name: v.name, phone: v.phone, day: v.r.day || x.day() })), r = await api('/api/admin/mails', { method: 'POST', body: { items } });
+      for (const [i, v] of L.entries()) { const m = { ...items[i], at: r.at, who: r.who, day: items[i].day || cairoDay(Date.parse(r.at) + 16 * 36e5) }; D.made.set(v.key, [m, ...(D.made.get(v.key) || [])]); D.used[v.phone] = cairoDay(r.at); if (by[v.r.id]) delete by[v.r.id].on; }
     } catch (e) { toast(`The e-mail is made, but it could not be noted here: ${e.message}`, true); }
   }
   // the e-mail with its table on the clipboard; a new e-mail opens with the addresses and the subject, and Ctrl+V puts it in
@@ -309,11 +315,11 @@ export function mailPage(x) {
   function see(v) {
     const small = x.phone.matches, A = (t) => esc(addresses(t).list.map((p) => p.name || p.mail).join('; ')) || '-', full = (t) => esc(addresses(t).list.map((p) => p.mail).join('; '));
     $('drawer').innerHTML = `<div class="dh" style="display:flex;align-items:center;gap:10px"><h2 style="margin:0;flex:1;font-size:22px">${x.sidHtml(v.site)}</h2><button class="btn ghost" id="dx" aria-label="Close">✕</button></div>
-      <div class="fields"><div><span>To</span><b title="${full(D.set.to)}">${A(D.set.to)}</b></div><div><span>Cc</span><b title="${full(D.me.cc || D.set.cc)}">${A(D.me.cc || D.set.cc)}</b></div><div><span>Subject</span><b>${esc(subjectOf(v, D.set))}</b></div>${small ? '' : `<div><span>Delay Delivery</span><b>${lateBad() ? `<span class="flag">⚠ ${lateBad()}</span>` : late === 'no' ? 'No delay' : dueSay()}</b></div>`}</div>
+      <div class="fields"><div><span>To</span><b title="${full(D.set.to)}">${A(D.set.to)}</b></div><div><span>Cc</span><b title="${full(D.me.cc || D.set.cc)}">${A(D.me.cc || D.set.cc)}</b></div><div><span>Subject</span><b>${esc(subjectOf(v, D.set))}</b></div>${small ? '' : `<div><span>Delay Delivery</span><b>${lateBad() ? `<span class="flag">⚠ ${lateBad()}</span>` : how() === 'no' ? 'No delay' : dueSay()}</b></div>`}</div>
       <div class="mshow"><iframe sandbox="allow-same-origin" title="The e-mail"></iframe></div>${v.badPhone ? '<div class="flag" style="margin-top:10px">⚠ This phone number is not complete. Check it before you send.</div>' : ''}
       ${D.me.name && D.me.phone ? '' : '<div class="flag" style="margin-top:10px">Your name or phone is missing in the signature: write them once in "My signature" at the end of the page.</div>'}
       <div class="sbtns">${small ? `<a class="btn primary" id="mgo" href="${esc(mailLink(v, D.set, D.me))}">✉ Write it in my mail app</a>` : ''}${inApp() ? '' : `<button class="btn ${small ? '' : 'primary'}" id="mdl">⇩ ${small ? 'Download the file' : 'Open in Outlook'}</button>`}${small ? '' : '<button class="btn" id="mcp">Copy it instead</button>'}</div>
-      <div class="muted" style="font-size:12.5px;margin-top:12px;line-height:1.6">${small ? 'A mail app on the phone takes the text only, without the table and the logo.' : '<b>Open in Outlook</b> downloads the e-mail: open the file and press Send.<br><b>Copy it instead</b> if the file does not open ready to send: a new e-mail opens with the addresses and the subject, press Ctrl+V in it.' + (late === 'no' ? '' : ' Delay Delivery is not in that one: set it yourself.')}</div>`;
+      <div class="muted" style="font-size:12.5px;margin-top:12px;line-height:1.6">${small ? 'A mail app on the phone takes the text only, without the table and the logo.' : '<b>Open in Outlook</b> downloads the e-mail: open the file and press Send.<br><b>Copy it instead</b> if the file does not open ready to send: a new e-mail opens with the addresses and the subject, press Ctrl+V in it.' + (how() === 'no' ? '' : ' Delay Delivery is not in that one: set it yourself.')}</div>`;
     const f = $('drawer').querySelector('iframe'); f.srcdoc = preview(v, D.set, D.me);
     f.onload = () => { const k = Math.min(1, f.parentElement.clientWidth / 640), h = f.contentDocument.documentElement.scrollHeight; f.style.cssText = `width:640px;height:${h}px;transform:scale(${k})`; f.parentElement.style.height = `${Math.ceil(h * k)}px`; };
     $('drawer').scrollTop = 0; x.openOver($('drawer')); $('dx').onclick = x.closeOver;
@@ -369,7 +375,7 @@ export function mailPage(x) {
   return {
     usesPlan: () => src === 'plan',
     // read again when the page is opened after a while; not under somebody who has started to type
-    view() { draw(); if (!D || D.shut || Date.now() - readAt > 60000) read().then(() => { if (x.here() && !$('mails')?.contains(document.activeElement)) draw(); }).catch((e) => toast(e.message, true)); },
+    view() { if (x.day() !== at) { at = x.day(); src = 'plan'; pasting = all = false; open = late = ''; } draw(); if (!D || D.shut || Date.now() - readAt > 60000) read().then(() => { if (x.here() && !$('mails')?.contains(document.activeElement)) draw(); }).catch((e) => toast(e.message, true)); },
   };
 }
 

@@ -15,6 +15,10 @@
   .who b { font-size: 18px; letter-spacing: .03em; display: block; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   .who span { font-size: 12.5px; color: var(--ink2); display: block; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   .icon-btn { width: 44px; height: 44px; border-radius: 12px; border: 1px solid var(--edge-a); background: var(--surface); display: grid; place-items: center; cursor: pointer; flex: none; }
+  .days { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin-top: 12px; }
+  .days button { min-height: 54px; padding: 6px 12px; border-radius: 14px; border: 1.5px solid var(--edge-a); background: var(--card2); cursor: pointer; text-align: center; line-height: 1.35; } .days b { font-size: 15px; display: block; } .days span { font-size: 12.5px; color: var(--ink2); }
+  .days .soon { border: 1.5px dashed color-mix(in srgb, var(--s3) 65%, transparent); } .days .on { color: #fff; border: 1.5px solid transparent; background: linear-gradient(120deg, var(--sig1), var(--sig2)); } .days .soon.on { background: linear-gradient(120deg, #96500A, #B0620B); } .days .on span { color: rgba(255,255,255,.9); }
+  .soonline { padding: 12px 14px; border-radius: 14px; font-size: 14px; line-height: 1.6; background: color-mix(in srgb, var(--s3) 13%, var(--card2)); border: 1px solid color-mix(in srgb, var(--s3) 45%, transparent); } .soonline bdi { display: block; }
   .search { position: relative; margin-top: 12px; }
   .search .input { padding-left: 42px; height: 50px; font-size: 18px; letter-spacing: .1em; }
   .search .input::placeholder { font-size: 15px; font-weight: 400; }
@@ -87,6 +91,7 @@
     <button class="icon-btn" id="refresh" aria-label="Refresh"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M21 12a9 9 0 1 1-3-6.7L21 8"/><path d="M21 3v5h-5"/></svg></button>
     <button class="icon-btn" id="menu" aria-label="Menu"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="12" cy="8" r="4"/><path d="M4 21a8 8 0 0 1 16 0"/></svg></button>
   </div>
+  <div class="days" id="days" hidden></div>
   <div class="search">
     <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>
     <input class="input num" id="q" inputmode="numeric" maxlength="10" placeholder="Last 4 digits · آخر 4 أرقام" autocomplete="off">
@@ -94,7 +99,7 @@
   <div class="chips" id="chips"></div>
 </div></header>
 <div class="wrap">
-<div class="stats">
+<div class="stats" id="stats">
   <button class="stat" data-k="all"><b class="num" id="sAll">0</b><span>My sites</span></button>
   <button class="stat" data-k="rep"><b class="num" id="sDone" style="color:var(--good)">0</b><span>Reported</span></button>
   <button class="stat" data-k="todo"><b class="num" id="sLeft" style="color:var(--warn)">0</b><span>Waiting</span></button>
@@ -109,23 +114,36 @@
 import { api, toast, esc, initTone, toggleTone, STATUS, REQ, CR, ACCESS, when, latinDigits, dayLabel, headRank, SHEET } from '/js/common.js';
 import { closePhoto, saveLink, thumbs } from '/js/photos.js';
 initTone();
-let data = { sites: [], tabs: [], requests: [] }, tab = 'all', me = null;
+// soon: the page shows the plan of the next day, to prepare for it. It starts by itself at 12 at night; before that there is nothing to report on it
+let data = { sites: [], tabs: [], requests: [] }, tab = 'all', me = null, soon = new URLSearchParams(location.search).get('ahead') === '1', seq = 0;
 const $ = (id) => document.getElementById(id);
 
 async function load() {
   try {
     me = me || await api('/api/me');
     if (me.role === 'owner' || (me.role === 'admin' && !new URLSearchParams(location.search).get('supplier'))) { location.replace('/admin.html'); return; }
-    const sup = new URLSearchParams(location.search).get('supplier');
-    data = { tabs: [], sites: [], requests: [], ...await api('/api/my/sites' + (sup ? `?supplier=${encodeURIComponent(sup)}` : '')) };
+    const sup = new URLSearchParams(location.search).get('supplier'), ask = Object.entries({ supplier: sup, ahead: soon ? 1 : '' }).filter(([, v]) => v).map(([k, v]) => `${k}=${encodeURIComponent(v)}`).join('&'), mine = ++seq;
+    const got = await api('/api/my/sites' + (ask ? '?' + ask : '')); if (mine !== seq) return false; // the other day was pressed meanwhile
+    data = { tabs: [], sites: [], requests: [], ...got }; if (soon !== !!data.ahead) { soon = !!data.ahead; tab = 'all'; }
     $('who').textContent = sup || me.display;
     $('planline').textContent = data.plan ? `${data.plan.filename} · ${when(data.plan.uploadedAt)}` : 'No plan uploaded yet';
-    chips(); render(); answers(); return true;
+    days(); chips(); render(); answers(); return true;
   } catch (e) { toast(e.message, true); if (!data.plan) $('planline').textContent = 'Not loaded - press ↻'; }
 }
+// today's plan and the next one, apart
+const enDay = (d) => dayLabel(d, { weekday: 'short', day: 'numeric', month: 'short' }), arDay = (d) => new Date(d + 'T12:00:00Z').toLocaleDateString('ar-EG', { weekday: 'long', timeZone: 'UTC' });
+const isNext = () => data.next && Date.parse(data.next.day) - Date.parse(data.today) === 864e5; // it is tomorrow, and not a day after it
+function days() {
+  const el = $('days'); el.hidden = !data.next; if (!data.next) return;
+  el.innerHTML = `<button class="${soon ? '' : 'on'}" data-day=""><b>${data.day === data.today ? 'Today · النهارده' : 'Now · الحالي'}</b><span>${enDay(data.day)}</span></button>
+    <button class="soon${soon ? ' on' : ''}" data-day="1"><b>${isNext() ? 'Tomorrow · بكرة' : `Next · ${arDay(data.next.day)}`}</b><span>${enDay(data.next.day)} · ${data.next.n} site${data.next.n === 1 ? '' : 's'}</span></button>`;
+  el.querySelectorAll('[data-day]').forEach((b) => b.onclick = async () => { if (soon === !!b.dataset.day) return; const was = soon; soon = !was; tab = 'all'; el.querySelectorAll('button').forEach((y) => y.classList.toggle('on', y === b)); if ((await load()) === undefined) { soon = was; days(); } else scrollTo(0, 0); });
+}
 function chips() {
+  $('stats').hidden = soon;
   const kinds = [...new Map(data.sites.map((s) => [s.tab, (data.tabs.find((t) => t.key === s.tab) || {}).label || s.tab]))];
-  const list = [['all', 'All'], ['ready', 'Ready · جاهز'], ...(kinds.length > 1 ? kinds : []), ['issue', 'Issues']];
+  const list = soon ? [['all', 'All'], ...(kinds.length > 1 ? kinds : [])] : [['all', 'All'], ['ready', 'Ready · جاهز'], ...(kinds.length > 1 ? kinds : []), ['issue', 'Issues']];
+  $('chips').hidden = list.length < 2;
   $('chips').innerHTML = list.map(([k, l]) => `<button class="chip ${k === tab ? 'on' : ''}" data-k="${esc(k)}">${esc(l)}</button>`).join('');
   document.querySelectorAll('.chip, .stat').forEach((b) => b.onclick = () => { tab = b.dataset.k; chips(); render(); });
   document.querySelectorAll('.stat').forEach((b) => b.classList.toggle('on', b.dataset.k === tab && tab !== 'all'));
@@ -150,6 +168,7 @@ const over = (s) => s.last?.today && ['integration', 'done'].includes(s.last.sta
 const mark = (m, k) => `<span class="pill" style="--c:${m[k].c}"><span class="dot"></span>${m[k].label} · ${m[k].ar}</span>`;
 // CR and access of the site, and whether the team can start
 function gateHtml(s) {
+  if (soon) return `<div class="gate">${mark(CR, s.gate.cr)}${mark(ACCESS, s.gate.access)}</div>${s.gate.note ? `<div class="go-line" style="--c:var(--main)"><small dir="auto" style="margin:0">${esc(s.gate.note)}</small></div>` : ''}`;
   const g = s.gate, why = [g.cr !== 'approved' && 'CR', g.access !== 'clear' && 'access'].filter(Boolean).join(' + ');
   return `<div class="gate">${mark(CR, g.cr)}${mark(ACCESS, g.access)}</div>${over(s) ? '' : `<div class="go-line" style="--c:${g.ready ? 'var(--good)' : 'var(--warn)'}">${g.ready ? '✓ Ready to work · تقدر تبدأ شغل' : `Do not start yet, waiting for ${why} · متبدأش لسه`}${g.note ? `<small dir="auto">${esc(g.note)}</small>` : ''}</div>`}`;
 }
@@ -163,6 +182,10 @@ function answers() {
   if (me.role === 'admin') return;
   const seen = new Set(JSON.parse(localStorage.getItem('lte_answers') || '[]')), done = data.requests.filter((r) => r.state !== 'open'), fresh = done.filter((r) => !seen.has(`${r.id}:${r.closed_at}`));
   localStorage.setItem('lte_answers', JSON.stringify(done.map((r) => `${r.id}:${r.closed_at}`)));
+  if (!soon) readyNow(); // what may start is said of today's sites only
+  if (fresh.length) toast(fresh.length > 1 ? `${fresh.length} requests answered · اترد على ${fresh.length} طلبات` : `${fresh[0].site_id}: ${REQ[fresh[0].state].label} · طلبك ${REQ[fresh[0].state].ar}`, fresh[0].state === 'rejected');
+}
+function readyNow() {
   // and once when a site becomes ready to work
   const old = localStorage.getItem('lte_ready'), ready = data.sites.filter((s) => s.gate.ready && !over(s)).map((s) => s.key), now = old === null ? [] : ready.filter((k) => !JSON.parse(old).includes(k)).map((k) => data.sites.find((s) => s.key === k).siteId);
   localStorage.setItem('lte_ready', JSON.stringify(ready));
@@ -171,7 +194,6 @@ function answers() {
   localStorage.setItem('lte_mails', JSON.stringify(mails.map((s) => s.key + s.mail.at)));
   if (got.length) toast(got.length > 1 ? `Access e-mails for ${got.length} sites · الأكسس اتحل في ${got.length} سايت` : `${got[0].siteId}: access clear, the e-mail is here · الأكسس اتحل والميل موجود`);
   else if (now.length) toast(now.length > 1 ? `${now.length} sites are ready to work · ${now.length} سايت جاهزين للشغل` : `${now[0]} is ready to work · جاهز، تقدر تبدأ`);
-  if (fresh.length) toast(fresh.length > 1 ? `${fresh.length} requests answered · اترد على ${fresh.length} طلبات` : `${fresh[0].site_id}: ${REQ[fresh[0].state].label} · طلبك ${REQ[fresh[0].state].ar}`, fresh[0].state === 'rejected');
 }
 const label = (s) => (data.tabs.find((t) => t.key === s.tab) || {}).label || s.tab;
 function siteName(id) { return `${esc(id.slice(0, -4))}<em>${esc(id.slice(-4))}</em>`; }
@@ -184,17 +206,17 @@ function render() {
   const list = shown();
   if (!data.plan) { $('list').innerHTML = '<div class="empty">No plan yet. Press ↻ later · لسه مفيش بلان</div>'; return; }
   if (!list.length) { $('list').innerHTML = `<div class="empty">${$('q').value ? 'No site with these digits · مفيش سايت بالرقم ده' : tab === 'todo' ? 'All your sites are reported ✓ · كله تمام' : 'Nothing here · مفيش حاجة هنا'}</div>`; return; }
-  $('list').innerHTML = list.map((s) => {
+  $('list').innerHTML = (soon ? `<div class="soonline"><b>${isNext() ? "Tomorrow's plan" : `The plan of ${enDay(data.next.day)}`}, to prepare for it.</b> Do not start before ${enDay(data.next.day)}. You report on it when it starts.<bdi dir="rtl"><b>${isNext() ? 'دي بلانة بكرة' : `دي بلانة يوم ${arDay(data.next.day).replace(/^يوم /, '')}`}، للتحضير بس.</b> متبدأش فيها قبل ميعادها، والفيدباك بيفتح لما اليوم يبدأ.</bdi></div>` : '') + list.map((s) => {
     const acts = keyFields(s);
     const st = s.last ? STATUS[s.last.status] : null;
     return `<article class="card site" data-k="${esc(s.key)}">
       <div class="top"><div class="sid num">${siteName(s.siteId)}</div><span class="kind">${esc(label(s))}</span></div>
       <div class="acts">${acts.map(([h, v]) => `<div><span>${esc(h)}</span><b style="font-weight:500">${esc(v)}</b></div>`).join('')}</div>
-      ${gateHtml(s)}${over(s) ? '' : mailHtml(s)}
+      ${gateHtml(s)}${over(s) || soon ? '' : mailHtml(s)}
       ${s.last ? `<div class="lastfb"><div class="l1"><span class="pill" style="--c:${st?.c}"><span class="dot"></span>${esc(st?.label || s.last.status)}</span>
         <span class="muted">${s.last.today ? esc(when(s.last.at)) : 'last report · ' + dayLabel(s.last.day)}</span></div>${s.last.text ? `<p dir="auto">${esc(s.last.text)}</p>` : ''}</div>` : ''}
       ${asked(s)[0] ? `<div class="lastfb"><div class="l1"><b style="font-weight:600">Request · طلب</b>${reqPill(asked(s)[0])}</div><p dir="auto">${esc(asked(s)[0].text)}</p>${asked(s)[0].reply ? `<p class="muted" dir="auto">↳ ${esc(asked(s)[0].reply)}</p>` : ''}${thumbs(asked(s)[0].photos, data.files)}</div>` : ''}
-      ${!s.last?.today ? '<div class="need">Waiting for feedback · محتاج فيدباك</div>' : ''}
+      ${!s.last?.today && !soon ? '<div class="need">Waiting for feedback · محتاج فيدباك</div>' : ''}
     </article>`;
   }).join('');
   $('list').querySelectorAll('.site').forEach((el) => el.onclick = (e) => { if (!e.target.closest('a')) openSite(el.dataset.k); });
@@ -216,13 +238,13 @@ async function openSite(key) {
   pick = mine ? s.last.status : null;
   openSheet(`<h3 class="num" style="flex:1">${siteName(s.siteId)}</h3><span class="kind">${esc(label(s))}</span>`, `
     <div class="acts">${keyFields(s).map(([h, v]) => `<div><span>${esc(h)}</span><b style="font-weight:500">${esc(v)}</b></div>`).join('')}</div>
-    ${gateHtml(s)}${mailHtml(s, true)}
-    ${s.last?.today && s.last.status === 'done' ? '<div class="note" style="--warn:var(--good)">✓ The office marked this site Done · السايت خلص</div>' : ''}
+    ${gateHtml(s)}${soon ? '' : mailHtml(s, true)}
+    ${soon ? `<div class="note">This site starts on ${enDay(data.next.day)}. You can ask for what it needs from now; the feedback opens when the day starts.<br><bdi dir="rtl">السايت ده ميعاده ${isNext() ? 'بكرة' : `يوم ${arDay(data.next.day).replace(/^يوم /, '')}`}. تقدر تطلب اللي محتاجه من دلوقتي، والفيدباك بيفتح لما اليوم يبدأ.</bdi></div>` : `${s.last?.today && s.last.status === 'done' ? '<div class="note" style="--warn:var(--good)">✓ The office marked this site Done · السايت خلص</div>' : ''}
     <div class="sec">What happened today? · إيه اللي حصل؟</div>
     <div class="st-grid" style="margin-top:8px">${CHOICES.map(([k, v]) =>
       `<button class="st ${k === pick ? 'on' : ''}" data-s="${k}" style="--c:${v.c}"><span class="dot"></span><span><b>${v.label}</b><small>${v.ar}</small></span></button>`).join('')}</div>
     <textarea class="input" id="txt" dir="auto" maxlength="1000" placeholder="Write the details… اكتب التفاصيل">${esc(mine ? s.last.text : '')}</textarea>
-    <button class="btn primary send" id="send">Send feedback · ابعت</button>
+    <button class="btn primary send" id="send">Send feedback · ابعت</button>`}
     ${asked(s).length ? `<div class="sec">My requests · طلباتي</div><div class="hist">${asked(s).map((r) => `<div>${reqPill(r)} <span class="muted">${esc(when(r.created_at))}</span><p dir="auto" style="margin:5px 0 0">${esc(r.text)}</p>${r.reply ? `<p class="muted" dir="auto" style="margin:4px 0 0">↳ ${esc(r.reply)}</p>` : ''}${thumbs(r.photos, data.files)}</div>`).join('')}</div>` : ''}
     <button class="btn ask" id="ask">＋ Request something · اطلب حاجة للسايت</button>
     <div id="askBox" hidden>${QUICK.map(([en, ar]) => `<button class="btn quick" data-quick="${en}">${en} · ${ar}</button>`).join('')}
@@ -235,7 +257,7 @@ async function openSite(key) {
   $('sheet').querySelectorAll('.st').forEach((b) => b.onclick = () => {
     pick = b.dataset.s; $('sheet').querySelectorAll('.st').forEach((x) => x.classList.toggle('on', x === b));
   });
-  $('send').onclick = async () => {
+  if (!soon) $('send').onclick = async () => {
     if (!pick) { toast('Pick a status first · اختار الحالة', true); return; }
     $('send').disabled = true;
     try {
@@ -247,7 +269,7 @@ async function openSite(key) {
   const ask = async (text) => {
     if (!text.trim()) { toast('Write what you need · اكتب الطلب', true); return; }
     const all = $('askBox').querySelectorAll('button'); all.forEach((x) => x.disabled = true);
-    try { const r = await api('/api/my/request', { method: 'POST', body: { key: s.key, text } }); toast(r.already ? 'Already asked, waiting for the answer · الطلب ده متبعت ومستني الرد' : 'Request sent ✓ · الطلب اتبعت'); closeSheet(); load(); }
+    try { const r = await api('/api/my/request', { method: 'POST', body: { key: s.key, text, ...(soon ? { ahead: 1 } : {}) } }); toast(r.already ? 'Already asked, waiting for the answer · الطلب ده متبعت ومستني الرد' : 'Request sent ✓ · الطلب اتبعت'); closeSheet(); load(); }
     catch (e) { toast(e.message, true); all.forEach((x) => x.disabled = false); }
   };
   $('rsend').onclick = () => ask($('rtxt').value);

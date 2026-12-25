@@ -145,7 +145,8 @@ CREATE TABLE IF NOT EXISTS mails (
   name TEXT NOT NULL,
   phone TEXT NOT NULL,
   created_at TEXT NOT NULL,
-  created_by TEXT NOT NULL            -- login name
+  created_by TEXT NOT NULL,           -- login name
+  day TEXT NOT NULL DEFAULT ''        -- the day of work it is for; '' = made before this was kept
 );
 CREATE INDEX IF NOT EXISTS mails_site ON mails (site_key);
 -- the e-mail loop: every site of a plan day from the TCR request to the closed TCR. Excel on the office computer does it in Outlook and reports here

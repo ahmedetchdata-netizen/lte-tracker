@@ -83,6 +83,7 @@ export function deal(sites, names, { used = {}, busy = [] } = {}, random = Math.
 // ---------- when it leaves ----------
 // "Delay Delivery" of Outlook: after Send the e-mail waits in the Outbox until this time. The office wants 8 in the morning: the next one to come
 export function nextMorning(now = Date.now(), hour = 8) { const d = new Date(now); d.setHours(hour, 0, 0, 0); if (d <= now) d.setDate(d.getDate() + 1); return d.getTime(); }
+export const morningOf = (day, hour = 8) => { const [y, m, d] = day.split('-').map(Number); return new Date(y, m - 1, d, hour).getTime(); }; // 8 in the morning of a day
 // "Thu 24 Dec" and "8:00 AM", by the clock of this computer, the way its Outlook shows them
 export const dayText = (due, now = Date.now()) => { const d = new Date(due); return d.toLocaleDateString('en-GB', { weekday: 'short', day: 'numeric', month: 'short', ...(d.getFullYear() === new Date(now).getFullYear() ? {} : { year: 'numeric' }) }).replace(',', ''); };
 export function timeText(due) {

@@ -124,6 +124,23 @@
   .cal-g button { aspect-ratio: 1; min-height: 40px; border-radius: 12px; border: 1px solid transparent; background: none; color: var(--ink2); font-size: 14px; padding: 0; opacity: .5; }
   .cal-g button.has { opacity: 1; cursor: pointer; color: var(--ink); font-weight: 700; border-color: var(--edge-a); background: color-mix(in srgb, var(--main) calc(12% + var(--p) * .5), var(--card2)); }
   .cal-g button.on { background: linear-gradient(120deg, var(--sig1), var(--sig2)); color: #fff; }
+  /* today and the days to come, apart: which plan the page is about */
+  .daytabs { display: flex; gap: 10px; margin-bottom: 14px; }
+  .daytab { flex: 0 1 330px; min-width: 0; display: grid; grid-template-columns: auto minmax(0, 1fr); align-items: center; gap: 0 13px; text-align: left; padding: 10px 16px; min-height: 62px; border-radius: 16px; border: 1.5px solid var(--edge-a);
+    background: linear-gradient(180deg, var(--card), var(--card2)); cursor: pointer; }
+  .daytab svg { grid-row: 1 / 3; color: var(--main-l); } [data-tone="day"] .daytab svg { color: var(--main); }
+  .daytab b { font-size: 16.5px; align-self: end; display: flex; align-items: center; gap: 9px; } .daytab span { font-size: 12.5px; color: var(--ink2); align-self: start; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .daytab i { font-style: normal; font-size: 11px; font-weight: 600; padding: 2px 9px; border-radius: 99px; color: var(--s3); background: color-mix(in srgb, var(--s3) 16%, transparent); } .daytab em { font-style: normal; color: var(--s3); font-weight: 700; }
+  .daytab.soon { border: 1.5px dashed color-mix(in srgb, var(--s3) 60%, transparent); } .daytab.soon svg { color: var(--s3) !important; }
+  .daytab.on { color: #fff; border: 1.5px solid transparent; background: linear-gradient(120deg, var(--sig1), var(--sig2)); } .daytab.soon.on { background: linear-gradient(120deg, #96500A, #B0620B); }
+  .daytab.on svg { color: #fff !important; } .daytab.on span, .daytab.on em { color: rgba(255,255,255,.9); } .daytab.on i { color: #fff; background: rgba(255,255,255,.22); }
+  /* a day that is being prepared */
+  .g-prep { grid-template-columns: minmax(0, 1.25fr) minmax(0, 1fr); } .hero.prep .txt { align-self: center; }
+  .hero.prep { background: linear-gradient(125deg, #5E2F05, #8F4A08 55%, #B0620B); box-shadow: 0 16px 34px color-mix(in srgb, #8F4A08 40%, transparent); align-items: stretch; } .hero.prep .bloom2 { background: rgba(255,190,90,.22); }
+  .steps { position: relative; list-style: none; margin: 0; padding: 0 0 0 22px; display: grid; gap: 15px; align-content: center; flex: 0 1 285px; font-size: 13px; } .steps::before { content: ""; position: absolute; left: 6px; top: 12%; bottom: 12%; width: 2px; background: rgba(255,255,255,.35); }
+  .steps li { position: relative; display: grid; gap: 1px; } .steps li::before { content: ""; position: absolute; left: -21px; top: 4px; width: 10px; height: 10px; border-radius: 50%; background: #8F4A08; border: 2px solid #fff; } .steps li.at::before { background: #fff; box-shadow: 0 0 0 4px rgba(255,255,255,.25); } .steps b { font-size: 14px; } .steps span { opacity: .85; line-height: 1.45; }
+  .cks { display: grid; } .ck { display: grid; grid-template-columns: 26px minmax(0, 1fr) auto; gap: 2px 12px; align-items: center; padding: 11px 0; border-top: 1px solid var(--grid); } .ck:first-child { border: 0; padding-top: 2px; } .ck:last-child { padding-bottom: 0; }
+  .ck > i { width: 26px; height: 26px; border-radius: 50%; display: grid; place-items: center; font-style: normal; font-weight: 700; font-size: 13.5px; color: var(--c); background: color-mix(in srgb, var(--c) 18%, transparent); } .ck b { font-size: 14.5px; font-weight: 600; } .ck span { display: block; font-size: 12.5px; line-height: 1.5; color: var(--ink2); margin-top: 2px; } .ck .btn { min-height: 40px; }
   .days td, .days th { text-align: right !important; white-space: nowrap; } .days td:first-child, .days th:first-child { text-align: left !important; }
   .days .rk-track { min-width: 60px; }
   .tl { border-left: 2px solid var(--line); margin-left: 5px; display: grid; gap: 12px; font-size: 13px; } .tl > div { padding-left: 14px; position: relative; }
@@ -200,6 +217,8 @@
     #view.dash { display: flex; flex-direction: column; gap: 12px; } /* issues and who is late come before the charts */
     #view.dash .g-alerts { order: 1; } #view.dash .logc { order: 2; } #view.dash .g-3 { order: 3; } #view.dash .g-2 { order: 4; } #view.dash .heatc { order: 5; }
     .strip { margin: 0 -14px 12px; padding: 0 14px; }
+    .daytabs { gap: 8px; margin-bottom: 12px; overflow-x: auto; scrollbar-width: none; } .daytab { flex: 1 0 calc(50% - 4px); padding: 8px 12px; min-height: 58px; grid-template-columns: minmax(0, 1fr); } .daytab svg, .daytab i { display: none; } .daytab b { font-size: 16px; } .daytab span { font-size: 12.5px; }
+    .g-prep { grid-template-columns: minmax(0, 1fr); } .hero.prep { flex-direction: column; } .steps { flex: none; gap: 11px; } .ck { grid-template-columns: 26px minmax(0, 1fr); } .ck .btn { grid-column: 2; justify-self: start; margin-top: 7px; min-height: 44px; }
     .pickbar { gap: 8px; margin-bottom: 12px; } .pickbar label { flex: 1 1 0; display: grid; gap: 4px; font-size: 12.5px; }
     .cal { top: auto; bottom: 0; left: 0; width: 100%; transform: translateY(20px); border-radius: 20px 20px 0 0; border-bottom: 0; padding-bottom: calc(20px + env(safe-area-inset-bottom)); } .cal.open { transform: none; }
     .days { font-size: 13px; } .days td, .days th { padding: 11px 5px !important; } .days .bar { display: none; }
@@ -256,6 +275,7 @@
     <button class="btn" id="goUpload" hidden>⇪ Upload plan</button>
     <button class="btn primary" id="export">⇩ <span class="tx">Export</span></button>
   </div>
+  <div class="daytabs" id="dayTabs" hidden></div>
   <div class="banner" id="pwBanner" hidden><span>You still use the default password 1234. Anyone who knows the link can open this panel.</span><button class="btn" id="pwGo">Change it</button></div>
   <div class="banner ask" id="askBanner" hidden><span></span><button class="btn">Open</button></div>
   <div class="banner ask" id="ownBanner" hidden><span></span><button class="btn">Choose an owner</button></div>
@@ -273,7 +293,7 @@
 <script src="/vendor/xlsx.full.min.js"></script>
 <script src="/vendor/jszip.min.js"></script>
 <script type="module">
-import { api, toast, esc, initTone, toggleTone, STATUS, NO_FB, ISSUE, REQ, CR, ACCESS, gateOf, people, when, progressText, latinDigits, cairoDay, dayLabel, field, guessDay, guessStatus, headRank, isDay, isHidden, ownerIn, SHEET } from '/js/common.js';
+import { api, toast, esc, initTone, toggleTone, STATUS, NO_FB, ISSUE, REQ, CR, ACCESS, fromDay, gateOf, people, when, progressText, latinDigits, cairoDay, dayLabel, field, guessDay, guessStatus, headRank, isDay, isHidden, ownerIn, SHEET } from '/js/common.js';
 import { ring, donut, rankBars, capsules, area, radar, spark, CHART_CSS } from '/js/charts.js';
 import { colLetter, numbered, parseWorkbook } from '/js/parser.js';
 import { placesFor, writeProgress } from '/js/export.js';
@@ -283,10 +303,10 @@ import { closePhoto, photoBox, photosFor, sent as sentOff, takePhotos, thumbs, u
 initTone();
 document.head.insertAdjacentHTML('beforeend', `<style>${CHART_CSS}${MAIL_CSS}${LOOP_CSS}</style>`);
 const $ = (id) => document.getElementById(id);
-// live = the plan suppliers see now; hist = every day so far; ov = what the page shows, by `day`:
+// live = the plan suppliers see now; hist = every day so far; ahead = the days after it, still being prepared; ov = what the page shows, by `day`:
+// null = the current plan, 'YYYY-MM-DD' = an earlier day or one that is being prepared, 'all' = everything together
 // ME = who is signed in; boss = the general admin. An owner (implementation manager) gets only their own sites from the server.
-// null = the current plan, 'YYYY-MM-DD' = an earlier day, 'all' = everything together
-let weakPw = false, live = null, hist = null, ov = null, day = null, past = {}, view = 'dash', F = { sup: '', reg: '', own: '' }, ME = {}, boss = false, siteFilter = { q: '', st: 'all' }, pending = null;
+let weakPw = false, live = null, hist = null, ahead = [], ov = null, day = null, past = {}, view = 'dash', F = { sup: '', reg: '', own: '' }, ME = {}, boss = false, siteFilter = { q: '', st: 'all' }, pending = null;
 const ICON = {
   dash: '<path d="M3 13h8V3H3zM13 21h8V11h-8zM3 21h8v-6H3zM13 3v6h8V3z"/>',
   cband: '<path d="M12 20V10"/><path d="M8.5 6.5a5 5 0 0 1 7 0"/><path d="M5.5 3.5a9 9 0 0 1 13 0"/>',
@@ -297,6 +317,7 @@ const ICON = {
  loop: '<path d="M17 2l4 4-4 4"/><path d="M3 11V9a4 4 0 0 1 4-4h14M7 22l-4-4 4-4"/><path d="M21 13v2a4 4 0 0 1-4 4H3"/>',
   mail: '<rect x="3" y="5" width="18" height="14" rx="3"/><path d="m4 7 8 6 8-6"/>',
   cal: '<rect x="3" y="5" width="18" height="16" rx="3"/><path d="M3 10h18M8 3v4M16 3v4"/>',
+  sun: '<circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/>', prep: '<rect x="5" y="4" width="14" height="17" rx="2.5"/><path d="M9 4V2.8h6V4M8.7 12.6l2.2 2.2 4.4-4.6"/>',
   upload: '<path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><path d="m17 8-5-5-5 5"/><path d="M12 3v12"/>',
   set: '<circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/>',
   ok: '<path d="M20 6 9 17l-5-5"/>', warn: '<path d="M12 9v4M12 17h.01"/><path d="M10.3 3.9 1.8 18a2 2 0 0 0 1.7 3h17a2 2 0 0 0 1.7-3L13.7 3.9a2 2 0 0 0-3.4 0z"/>',
@@ -318,8 +339,8 @@ const owners = () => live.users.filter((u) => u.role === 'owner' && u.active).ma
 const byWho = (f, sup) => (f.author === SHEET || f.author === sup ? '' : ` · by ${f.author === ME.username ? 'you' : supName(f.author)}`);
 const supName = (u) => (live.users.find((x) => x.username === u) || {}).display || u || '(no supplier)';
 const action = (s) => field(s.data, 'action');
-// the feedback that counts on this page: given on the shown day, or ever when all days are shown
-const today = (s) => (s.last && s.last.plan_id === ov.plan.baseId ? s.last : null);
+// the feedback that counts for a site: given on the day it is shown for (s.of: the plan of that day), or ever when all days are shown
+const today = (s) => (s.last && s.last.plan_id === s.of ? s.last : null);
 const stOf = (s) => (today(s) ? today(s).status : 'none');
 const stInfo = (k) => (k === 'none' ? NO_FB : STATUS[k]);
 const tabLabel = (s) => (ov.plan.tabs.find((t) => t.key === s.tab_key) || {}).label || { cband: 'C-Band', refarm: 'Refarming' }[s.kind] || s.tab_key;
@@ -338,21 +359,44 @@ function stamp(f, shown = ov.plan.day) {
   return `${c === shown ? '' : dayLabel(c) + ' '}${clock(f.created_at)}`;
 }
 
-let lastSeen = '', seq = 0;
+// ---------- today, and the days to come ----------
+// Today's plan is the work. The plan of a day that has not come yet waits beside it (`ahead`), to be prepared: what is done there never touches
+// today's, and at 12 at night (Cairo) it takes over by itself.
+const isAhead = (d = day) => !!d && d !== 'all' && !!live?.plan && d > live.plan.day;
+const dayAfter = (d) => new Date(Date.parse(d) + 864e5).toISOString().slice(0, 10), fullDay = (d) => dayLabel(d, { weekday: 'short', day: 'numeric', month: 'short' });
+const dayName = (d) => (d === cairoDay() ? 'Today' : d === dayAfter(cairoDay()) ? 'Tomorrow' : weekday(d, 'long')); // Today, Tomorrow, Sunday
+const planName = (d) => (d === cairoDay() ? "today's plan" : d === dayAfter(cairoDay()) ? "tomorrow's plan" : `the plan of ${fullDay(d)}`), cap = (t) => t[0].toUpperCase() + t.slice(1);
+// the plan of one day. A site of a day that is being prepared carries that day
+async function planOfDay(d) {
+  const p = (past[d] ||= await api('/api/admin/overview?day=' + d));
+  for (const s of p.sites) { s.of = p.plan.baseId; if (isAhead(d)) s.ahead = d; }
+  return p;
+}
+// a site by its key, or by its work and code: from the plan of day `d`, else the page's own, else wherever it was planned last, else a day to come
+async function siteOf(key, d) {
+  const is = (x) => x.site_key === key || jobKey(x) === key;
+  if (d && isAhead(d)) return (await planOfDay(d)).sites.find(is);
+  const s = (d ? live : ov).sites.find(is) || together().sites.find((x) => x.site_key === key || x.planKey === key), a = s ? null : ahead.find((x) => (hist.sites[x.day] || []).some(is));
+  return a ? (await planOfDay(a.day)).sites.find(is) : s;
+}
+
+let lastSeen = '', seq = 0, loadedOn = '';
 // quiet: true = only redraw when something changed; 'data' = never redraw, the caller does
 async function load(quiet) {
   try {
-    const fresh = await api('/api/admin/overview'), sig = JSON.stringify(fresh);
-    if (quiet && sig === lastSeen) return;
-    if (!quiet || !hist || fresh.plan?.id !== live?.plan?.id || fresh.sites.length !== live.sites.length) { readHist(await api('/api/admin/history')); past = {}; }
-    lastSeen = sig; live = fresh;
+    const fresh = await api('/api/admin/overview'), sig = JSON.stringify(fresh), date = cairoDay(), turned = date !== loadedOn; loadedOn = date;
+    if (quiet && sig === lastSeen && !turned) return;
+    if (!quiet || !hist || fresh.plan?.id !== live?.plan?.id || fresh.next?.id !== live?.next?.id || fresh.sites.length !== live.sites.length) { readHist(await api('/api/admin/history'), fresh.plan?.day); past = {}; }
+    lastSeen = sig; live = fresh; for (const s of live.sites) s.of = live.plan.baseId;
+    if (day && day === live.plan?.day) day = null; // the day that was being prepared has started
     if (live.plan) hist.sites[live.plan.day] = live.sites.map((s) => ({ ...s, region: region(s), action: action(s), last: s.last && s.last.plan_id === live.plan.baseId ? s.last : null }));
-    if (quiet === 'data') { if (!day) ov = live; else if (day === 'all') ov = together(); }
-    else if (!quiet || !day || day === 'all') await show();
+    if (quiet === 'data') { if (!day) ov = live; else if (day === 'all') ov = together(); else if (isAhead()) ov = await planOfDay(day); }
+    else if (!quiet || !day || day === 'all' || isAhead()) await show();
   } catch (e) { if (!quiet) toast(e.message, true); }
 }
-function readHist(h) {
-  hist = { days: h.days.filter((d, i) => h.sites[d.day] || i === h.days.length - 1), scope: h.scope, sites: {} };
+function readHist(h, now) { // now = the day of the current plan
+  hist = { days: h.days.filter((d) => d.day === now || (d.day < now && h.sites[d.day])), scope: h.scope, sites: {} };
+  ahead = h.days.filter((d) => d.day > now);
   for (const d of h.days) {
     hist.sites[d.day] = JSON.parse(h.sites[d.day] || '[]').map(([site_key, tab_key, kind, site_id, supplier, region, owner, action, status, text, created_at, author, id]) =>
       ({ site_key, tab_key, kind, site_id, supplier, region: region || '', owner: owner || '', action: action || '', last: status ? { id, status, text, created_at, author, day: d.day } : null }));
@@ -365,7 +409,7 @@ const jobKey = (r) => `${r.kind}:${r.site_id}`; // one job = one site in one tab
 function together() {
   const m = new Map();
   const put = (r) => { const k = jobKey(r); let s = m.get(k);
-    if (!s) m.set(k, s = { site_key: k, site_id: r.site_id, last4: r.site_id.slice(-4), kind: r.kind, tab_key: r.kind, supplier: '', owner: '', data: {}, flags: [], days: [], reports: 0, last: null });
+    if (!s) m.set(k, s = { site_key: k, of: 'all', site_id: r.site_id, last4: r.site_id.slice(-4), kind: r.kind, tab_key: r.kind, supplier: '', owner: '', data: {}, flags: [], days: [], reports: 0, last: null });
     s.supplier = r.supplier || s.supplier; s.owner = r.owner || s.owner; for (const [h, v] of [['Region', r.region], ['Owner', r.owner], ['Action', r.action]]) if (v) s.data[h] = v;
     return s; };
   for (const r of hist.scope) { const s = put(r); s.listed = r; if (r.status) s.last = { status: r.status, text: r.text, created_at: r.updated_at, plan_id: 'all' }; }
@@ -391,13 +435,14 @@ async function show() {
   const mine = ++seq;
   if (day && day === live.plan?.day) day = null;
   try {
-    const next = !day || !live.plan ? live : day === 'all' ? together() : (past[day] ||= await api('/api/admin/overview?day=' + day));
+    const next = !day || !live.plan ? live : day === 'all' ? together() : await planOfDay(day);
     if (mine !== seq) return; // another day was picked meanwhile
     ov = next;
   } catch (e) { toast(e.message, true); day = null; ov = live; }
   const p = ov.plan;
   if (!p) { $('dataline').textContent = boss ? 'No plan uploaded yet - upload today\'s plan to start' : 'No plan uploaded yet'; if (boss && !['upload', 'set', 'sup', 'mail', 'loop'].includes(view)) view = 'upload'; }
   else if (day === 'all') $('dataline').textContent = `Since ${dayLabel(hist.days[0].day)} · ${hist.days.length} day${hist.days.length > 1 ? 's' : ''} · ${ov.sites.length} sites`;
+  else if (isAhead()) $('dataline').textContent = `${phone.matches ? '' : `${dayName(p.day)} · `}${fullDay(p.day)} · in preparation · ${p.filename}${phone.matches ? '' : ` · uploaded ${when(p.uploadedAt)} by ${p.uploadedBy}`}`;
   else $('dataline').textContent = phone.matches ? `${p.filename} · ${dayLabel(p.day)}` : `Plan: ${p.filename} · ${dayLabel(p.day)} · uploaded ${when(p.uploadedAt)} by ${p.uploadedBy} · ${ov.sites.length} sites`;
   if (!boss) $('dataline').textContent = `${ME.display} · ${$('dataline').textContent}`; // the phone has no side bar to say whose page this is
   fillFilters(); render();
@@ -418,14 +463,16 @@ $('fClear').onclick = () => { F = { sup: '', reg: '', own: '' }; fillFilters(); 
 
 // ---------- moving around: the phone's back button closes what is open, then goes to the page before ----------
 // (what is open sits on its own history step, which the next page takes over)
+const DAYVIEWS = ['dash', 'cband', 'refarm', 'sites', 'loop', 'mail', 'sup']; // the pages of one day; the others are about today, or about no day
 function go(v, d = day) {
+  if (d && (d === live?.plan?.day || (isAhead(d) && !DAYVIEWS.includes(v)))) d = null;
   const over = history.state?.over; closeNow();
   if (v !== view || d !== day || over) history[over ? 'replaceState' : 'pushState']({ v, day: d }, '');
   const other = d !== day; view = v; day = d;
   if (other && live) show(); else render();
   scrollTo(0, 0);
 }
-function openOver(el) { el.classList.add('open'); $('shade').classList.add('open'); history.pushState({ v: view, day, over: 1 }, ''); }
+function openOver(el) { el.classList.add('open'); $('shade').classList.add('open'); history[history.state?.over ? 'replaceState' : 'pushState']({ v: view, day, over: 1 }, ''); } // one step back closes it, also when it took the place of another
 function closeNow() { ['drawer', 'tools', 'cal', 'shade'].forEach((i) => $(i).classList.remove('open')); }
 function closeOver() { if (history.state?.over) history.back(); else closeNow(); }
 window.addEventListener('popstate', (e) => {
@@ -436,6 +483,8 @@ window.addEventListener('popstate', (e) => {
 });
 $('openTools').onclick = () => openOver($('tools'));
 
+// the rows of the e-mail loop of a day that is being prepared, or of today with what is still open from before
+const loopOf = (d) => { const now = [cairoDay(), live?.plan?.day || ''].sort().at(-1); return loopRows.filter((j) => (d ? j.day === d : j.day <= now)); };
 function navRender() {
   const T = todo(), todoN = T.n;
   $('nav').innerHTML = VIEWS.filter(([k]) => boss || !['sup', 'upload'].includes(k)).map(([k, l, ic]) => {
@@ -443,7 +492,7 @@ function navRender() {
     if (ov?.plan && (k === 'cband' || k === 'refarm')) n = ov.sites.filter((s) => s.kind === k).length;
     if (ov?.plan && k === 'sites') n = ov.sites.length;
     if ((k === 'cband' || k === 'refarm') && ov?.plan && !n) return '';
-    const sub = ['cband', 'refarm', ...(boss ? ['set'] : [])].includes(k), wait = k === 'req' ? todoN : k === 'loop' ? loopRows.filter((j) => j.need && !j.skip).length : 0, on = k === view || (phone.matches && k === 'dash' && ['cband', 'refarm'].includes(view));
+    const sub = ['cband', 'refarm', ...(boss ? ['set'] : [])].includes(k), wait = k === 'req' ? todoN : k === 'loop' ? loopOf(isAhead() ? day : '').filter((j) => j.need && !j.skip).length : 0, on = k === view || (phone.matches && k === 'dash' && ['cband', 'refarm'].includes(view));
     return `<button class="${on ? 'on' : ''}${sub ? ' sub' : ''}" data-v="${k}">${svg(ic)}<span>${phone.matches ? { sites: 'Sites', upload: 'Upload', mail: 'E-mails', loop: 'Loop' }[k] || l : l}</span>${wait ? `<b class="nb num">${wait}</b>` : ''}<span class="count num">${n}</span></button>`;
   }).join('');
   $('nav').querySelectorAll('button').forEach((b) => b.onclick = () => go(b.dataset.v));
@@ -452,9 +501,10 @@ function navRender() {
   if (anySup !== (view === 'mail')) { anySup = view === 'mail'; if (ov) fillFilters(); }
   $('lSup').hidden = anySup || (!boss && !F.sup && new Set(ov?.sites?.map((s) => s.supplier)).size < 2); $('lOwn').hidden = !boss;
   $('pickbar').hidden = !ov?.plan || ($('lSup').hidden && $('lOwn').hidden) || ['sup', 'upload', 'set', 'loop'].includes(view) || (view === 'mail' && !mails.usesPlan()); for (const i of ['fSup', 'fOwn']) $(i).classList.toggle('on', !!$(i).value);
-  stripRender();
+  tabsRender(); stripRender();
   $('pwBanner').hidden = !weakPw || !['dash', 'set'].includes(view);
-  $('askBanner').hidden = !todoN || !['dash', 'cband', 'refarm'].includes(view);
+  const soon = isAhead(), dashes = ['dash', 'cband', 'refarm'].includes(view); // what waits today is not shown over the preparation of another day
+  $('askBanner').hidden = !todoN || !dashes || soon;
   if (todoN) {
     const all = [...T.acc.map((s) => [owner(s), s.supplier, s.site_id]), ...T.req.map((x) => [owner(x), x.supplier, x.site_id]), ...T.int.filter((x) => !x.sent).map(({ s }) => [owner(s), s.supplier, s.site_id]), ...T.close.map((s) => [owner(s), s.supplier, s.site_id])];
     const by = {}; for (const [o] of all) by[o || 'no owner'] = (by[o || 'no owner'] || 0) + 1;
@@ -462,10 +512,10 @@ function navRender() {
     $('askBanner').firstElementChild.textContent = `🔔 ${what}${all.length === 1 ? ` · ${supName(all[0][1])} · ${all[0][2]}` : ''}${boss && !F.own ? ` · ${Object.entries(by).map(([o, n]) => (all.length > 1 ? `${o} (${n})` : o)).join(', ')}` : ''}`;
   }
   const lost = boss && live?.plan ? live.sites.filter((s) => !owner(s)).length : 0; // nobody but the admin sees these
-  $('ownBanner').hidden = !lost || !['dash', 'cband', 'refarm'].includes(view);
-  $('ownBanner').firstElementChild.textContent = `${plural(lost, 'site')} in the plan ${lost === 1 ? 'has' : 'have'} no owner: only you see ${lost === 1 ? 'it' : 'them'}.`;
-  const L = $('loopStrip'); L.hidden = !loopRows.length || !['dash', 'cband', 'refarm'].includes(view) || !!day; // the e-mail loop in one line; a press opens its page
-  if (!L.hidden) { L.innerHTML = `<b>E-mail loop</b>${countsOf(loopRows).filter((g) => g.n).map((g) => `<span style="--c:${g.c}"><b class="num">${g.n}</b> ${g.l}</span>`).join('') || '<span>No e-mail has gone out yet</span>'}`; L.onclick = () => { loops.show('all'); go('loop'); }; }
+  $('ownBanner').hidden = !lost || !dashes || soon;
+  $('ownBanner').firstElementChild.textContent = `${plural(lost, 'site')} in ${live?.plan ? planName(live.plan.day) : 'the plan'} ${lost === 1 ? 'has' : 'have'} no owner: only you see ${lost === 1 ? 'it' : 'them'}.`;
+  const L = $('loopStrip'), now = loopOf(''); L.hidden = !now.length || !dashes || !!day; // the e-mail loop of today in one line; a press opens its page
+  if (!L.hidden) { L.innerHTML = `<b>E-mail loop</b>${countsOf(now).filter((g) => g.n).map((g) => `<span style="--c:${g.c}"><b class="num">${g.n}</b> ${g.l}</span>`).join('') || '<span>No e-mail has gone out yet</span>'}`; L.onclick = () => { loops.show('all'); go('loop'); }; }
   const kinds = ov?.plan ? ['cband', 'refarm'].filter((k) => ov.sites.some((s) => s.kind === k)) : [];
   $('seg').hidden = !kinds.length || !['dash', 'cband', 'refarm'].includes(view);
   $('seg').innerHTML = [['dash', 'All types'], ...kinds.map((k) => [k, k === 'cband' ? 'C-Band' : 'Refarming'])].map(([k, l]) => `<button class="${k === view ? 'on' : ''}" data-s="${k}">${l}</button>`).join('');
@@ -474,24 +524,35 @@ function navRender() {
 }
 function render() {
   navRender();
-  $('title').textContent = phone.matches && view === 'upload' ? 'Upload' : VIEWS.find((v) => v[0] === view)[1];
+  $('title').textContent = phone.matches && view === 'upload' ? 'Upload' : view === 'dash' && isAhead() ? phone.matches ? dayName(day) : cap(planName(day)).replace(/^The p/, 'P') : VIEWS.find((v) => v[0] === view)[1];
   if (!ov) return;
   if (boss && !ov.plan && !['upload', 'set', 'sup', 'mail', 'loop'].includes(view)) view = 'upload';
-  $('export').hidden = !ov.plan || ['mail', 'loop'].includes(view);
+  $('export').hidden = !ov.plan || ['mail', 'loop'].includes(view) || isAhead(); // nobody reported on a day that did not start
   $('view').className = ['dash', 'cband', 'refarm'].includes(view) ? 'dash' : '';
   if (!boss && !ov.plan && !['set', 'mail', 'loop'].includes(view)) { $('view').innerHTML = '<div class="card"><div class="muted">No plan yet. Your sites show here once the admin uploads it.</div></div>'; return; }
-  const main = day === 'all' ? overall : dash;
+  const main = day === 'all' ? overall : isAhead() ? prep : dash;
   ({ dash: () => main(''), cband: () => main('cband'), refarm: () => main('refarm'), sites: sitesView, req: reqView, loop: loops.view, mail: mails.view, sup: supView, upload: uploadView, set: setView })[view]();
 }
 
 // ---------- days ----------
 const weekday = (d, w = 'short') => dayLabel(d, { weekday: w });
+const sitesOn = (d) => (hist.sites[d] || []).filter((r) => (anySup || !F.sup || r.supplier === F.sup) && (!F.reg || r.region === F.reg) && fitsOwn(r.owner));
+function tabsRender() {
+  const el = $('dayTabs'), now = live?.plan?.day; el.hidden = !now || !hist || !DAYVIEWS.includes(view) || (!boss && !ahead.length);
+  if (el.hidden) return;
+  const cur = isAhead() ? day : !day || ['loop', 'mail'].includes(view) ? now : '', isNow = now === cairoDay();
+  const tab = (d) => { const soon = d > now, R = sitesOn(d), fix = (soon && boss && R.some((r) => !r.owner || !r.supplier)) || ((soon || view === 'loop') && loopOf(soon ? d : '').some((j) => j.need && !j.skip));
+    return `<button class="daytab${soon ? ' soon' : ''}${d === cur ? ' on' : ''}" data-d="${d}">${svg(soon ? 'prep' : 'sun', 24)}<b>${soon || isNow ? dayName(d) : 'Current plan'}${soon ? '<i>preparation</i>' : ''}</b><span>${fullDay(d)} · ${plural(R.length, 'site')}${fix ? ' <em>⚠</em>' : ''}</span></button>`; };
+  el.innerHTML = [now, ...ahead.map((x) => x.day)].map(tab).join('') + (boss && !ahead.length ? `<button class="daytab soon" data-up>${svg('prep', 24)}<b>${isNow ? 'Tomorrow' : 'Next plan'}</b><span>${phone.matches ? 'Upload its plan' : 'Upload its plan to prepare it'}</span></button>` : '');
+  el.querySelectorAll('[data-d]').forEach((b) => b.onclick = () => go(view, b.dataset.d === now ? null : b.dataset.d));
+  if (el.querySelector('[data-up]')) el.querySelector('[data-up]').onclick = () => go('upload');
+}
 const shareOf = (d) => { const r = hist.sites[d] || []; return r.length ? Math.round((r.filter((s) => s.last).length / r.length) * 100) : 0; };
 function stripRender() {
-  const el = $('strip'); el.hidden = !live?.plan || !hist || ['upload', 'set', 'req', 'mail', 'loop'].includes(view);
+  const el = $('strip'); el.hidden = !live?.plan || !hist || isAhead() || ['upload', 'set', 'req', 'mail', 'loop'].includes(view);
   if (el.hidden) return;
-  const cur = day || live.plan.day, days = hist.days.map((d) => d.day).reverse();
-  const near = days.slice(0, 12); if (cur !== 'all' && !near.includes(cur)) near.push(cur);
+  const cur = day || live.plan.day, days = hist.days.map((d) => d.day).reverse().filter((d) => $('dayTabs').hidden || d !== live.plan.day); // the current day has its own big button
+  const near = days.slice(0, 12); if (days.includes(cur) && !near.includes(cur)) near.push(cur);
   const all = ov?.plan ? progress('') : null;
   el.innerHTML = `<button class="dchip ico" data-cal aria-label="Pick a day">${svg('cal', 21)}</button>
     <button class="dchip ${cur === 'all' ? 'on' : ''}" data-d="all" style="--p:${all?.total ? (all.done / all.total) * 100 : 0}%"><span>Overall</span><b class="num">${all ? `${all.done} of ${all.total}` : ''}</b><i></i></button>
@@ -502,17 +563,17 @@ function stripRender() {
 }
 let calMonth = '';
 function calRender() {
-  const have = new Set(hist.days.map((d) => d.day)), months = [...have].map((d) => d.slice(0, 7)).sort(), cur = day || live.plan.day;
+  const have = new Set([...hist.days, ...ahead].map((d) => d.day)), months = [...have].map((d) => d.slice(0, 7)).sort(), cur = day || live.plan.day;
   const step = (n) => { const d = new Date(calMonth + '-15T12:00:00Z'); d.setUTCMonth(d.getUTCMonth() + n); return d.toISOString().slice(0, 7); };
   const first = new Date(calMonth + '-01T12:00:00Z'), n = new Date(Date.UTC(first.getUTCFullYear(), first.getUTCMonth() + 1, 0)).getUTCDate(), lead = (first.getUTCDay() + 1) % 7; // weeks start on Saturday
   $('cal').innerHTML = `<div class="cal-h"><button class="btn ghost" data-m="-1" aria-label="Month before" ${step(-1) < months[0] ? 'disabled' : ''}>‹</button><b>${dayLabel(calMonth + '-01', { month: 'long', year: 'numeric' })}</b>
     <button class="btn ghost" data-m="1" aria-label="Month after" ${step(1) > months.at(-1) ? 'disabled' : ''}>›</button></div>
     <div class="cal-g">${['Sa', 'Su', 'Mo', 'Tu', 'We', 'Th', 'Fr'].map((x) => `<span>${x}</span>`).join('')}${'<span></span>'.repeat(lead)}${Array.from({ length: n }, (_, i) => {
       const d = `${calMonth}-${String(i + 1).padStart(2, '0')}`;
-      return `<button class="num ${have.has(d) ? 'has' : ''} ${d === cur ? 'on' : ''}" ${have.has(d) ? `data-d="${d}" style="--p:${shareOf(d)}%" title="${shareOf(d)}% reported"` : 'disabled'}>${i + 1}</button>`; }).join('')}</div>
+      return `<button class="num ${have.has(d) ? 'has' : ''} ${d === cur ? 'on' : ''}" ${have.has(d) ? `data-d="${d}" style="--p:${shareOf(d)}%" title="${isAhead(d) ? 'in preparation' : `${shareOf(d)}% reported`}"` : 'disabled'}>${i + 1}</button>`; }).join('')}</div>
     <div class="muted" style="font-size:12.5px;margin-top:12px">Marked days have a plan. The stronger the colour, the more sites were reported.</div>`;
   $('cal').querySelectorAll('[data-m]').forEach((b) => b.onclick = () => { calMonth = step(Number(b.dataset.m)); calRender(); });
-  $('cal').querySelectorAll('[data-d]').forEach((b) => b.onclick = () => go(['upload', 'set', 'mail', 'loop'].includes(view) ? 'dash' : view, b.dataset.d === live.plan.day ? null : b.dataset.d));
+  $('cal').querySelectorAll('[data-d]').forEach((b) => b.onclick = () => go(['upload', 'set', 'mail', 'loop', 'req'].includes(view) ? 'dash' : view, b.dataset.d === live.plan.day ? null : b.dataset.d));
 }
 
 // ---------- dashboard ----------
@@ -521,7 +582,7 @@ const tile = (c, ic, cap, fig, note, sp = '') => `<div class="card tile" style="
     <div class="row"><div><div class="fig num">${fig}</div><div class="note">${note}</div></div>${sp}</div></div>`;
 const ORDER = ['working', 'team_on_site', 'integration', 'done', 'access_ok', 'access', 'material', 'hold', 'not_started', 'none'];
 const busyNote = (c) => `${c.team_on_site || 0} on site · ${c.working || 0} working${c.integration ? ` · ${c.integration} need integration` : ''}`;
-const noMatch = () => { $('view').innerHTML = `<div class="card"><div class="muted">${ov.sites.length || boss ? 'No sites match these filters.' : `No site is under your name ${day ? 'on this day' : "in today's plan"}.`}</div></div>`; };
+const noMatch = () => { $('view').innerHTML = `<div class="card"><div class="muted">${ov.sites.length || boss ? 'No sites match these filters.' : `No site is under your name ${day ? 'on this day' : `in ${planName(live.plan.day)}`}.`}</div></div>`; };
 function wireDash() {
   $('view').querySelectorAll('[data-k]').forEach((el) => el.onclick = () => openSite(el.dataset.k));
   $('view').querySelectorAll('[data-click]').forEach((el) => el.onclick = () => { F.sup = el.dataset.click; fillFilters(); render(); });
@@ -579,6 +640,59 @@ function overall(kind) {
     ${open.length > most ? `<button class="btn ghost more" id="allOpen">See all ${S.length} sites</button>` : ''}</div>`;
   $('chDone').innerHTML = hist.days.length < 2 ? `<div class="muted empty-chart">${P.done} of ${S.length} so far. The line starts from the second day.</div>` : area(hist.days.slice(-30).map(({ day: d }) => ({ label: dayLabel(d), value: P.byDay[d] })), { w: Math.max($('chDone').clientWidth, 240), h: phone.matches ? 190 : Math.min(320, 120 + days.length * 38), mean: false, color: 'var(--good)' });
   if ($('allOpen')) $('allOpen').onclick = () => go('sites');
+  wireDash();
+}
+// a day that is being prepared: what is still missing before it starts, and its sites. Nothing here touches today's work
+const jobOf = (s) => loopRows.find((j) => j.day === s.ahead && j.site_key === jobKey(s));
+const EIGHT = '8:00 AM';
+function prepPill(s) {
+  const j = jobOf(s), g = gate(s), [l, c] = !j ? [CR[g.cr].label, CR[g.cr].c] : j.skip ? ['Left out of the loop', 'var(--ink2)'] : j.need ? ['Needs you', 'var(--bad)']
+    : { later: [`TCR leaves ${EIGHT}`, 'var(--main)'], asked: ['TCR sent', 'var(--main)'], open: ['TCR open', 'var(--good)'], problem: ['TCR problem', 'var(--bad)'] }[j.tcr] || (g.cr === 'approved' ? [CR.approved.label, CR.approved.c] : ['TCR not sent yet', 'var(--ink2)']);
+  return `<span class="pill" style="--c:${c}"><span class="dot"></span>${esc(l)}</span>`;
+}
+const twin = (s) => (s.ahead ? byJob().get(jobKey(s)) : null); // the same site in today's plan
+function prep(kind) {
+  const S = filtered(kind); if (!S.length) return noMatch();
+  const d = day, now = live.plan.day, next = d === dayAfter(cairoDay()), todays = planName(now), sum = (f) => { const m = new Map(); for (const s of S) for (const k of [f(s)].flat()) m.set(k, (m.get(k) || 0) + 1); return [...m].sort((x, y) => y[1] - x[1]); };
+  const jobs = S.map(jobOf).filter(Boolean), said = (f) => jobs.filter((j) => !j.skip && !j.need && f(j)).length, need = jobs.filter((j) => j.need && !j.skip).length, wait = said((j) => !j.tcr), later = said((j) => j.tcr === 'later'), went = said((j) => ['asked', 'open', 'problem'].includes(j.tcr));
+  const lost = S.filter((s) => !owner(s)), none = S.filter((s) => !s.supplier), odd = S.filter((s) => s.supplier && s.flags.length), both = S.filter(twin), asks = openReqs().filter((r) => r.day === d && (!kind || r.kind === kind)).length;
+  const moves = boss ? both.filter((s) => !s.set_owner && ownerIn(s.data) && ownerIn(s.data) !== owner(s)) : [], ids = (L) => L.slice(0, 3).map((s) => s.site_id).join(', ') + (L.length > 3 ? ` and ${L.length - 3} more` : '');
+  const it = (n, one, many) => (n === 1 ? one : many), OK = ['✓', 'var(--good)'], FIX = ['!', 'var(--s3)'], INFO = ['i', 'var(--main)'];
+  const list = [
+    ...(boss && lost.length ? [[FIX, `${plural(lost.length, 'site')} with no owner`, `Only you see ${it(lost.length, 'it', 'them')}, and the e-mail loop leaves ${it(lost.length, 'it', 'them')} out.`, 'Choose an owner', 'own']] : []),
+    ...(none.length ? [[FIX, `${plural(none.length, 'site')} with no company`, `No contractor will see ${it(none.length, 'it', 'them')}. Correct the sheet and upload it again.`, 'See', 'flag']] : []),
+    ...((boss && lost.length) || none.length ? [] : [[OK, boss ? 'Every site has an owner and a company' : 'Every site has a company', '']]),
+    ...(odd.length ? [[FIX, `${plural(odd.length, 'row')} to check`, 'Read from a shifted or broken row of the sheet.', 'See', 'flag']] : []),
+    ...(!jobs.length ? [[INFO, 'The TCR e-mails', `Write them now: Outlook keeps them and they leave at ${EIGHT} on ${fullDay(d)}.`, 'Write them', 'mail']] : [
+      ...(need ? [[FIX, `${plural(need, 'TCR e-mail')} ${it(need, 'needs', 'need')} you`, 'The e-mail loop says what is missing.', 'Open the loop', 'loop']] : []),
+      ...(wait ? [[INFO, `${plural(wait, 'TCR e-mail')} not sent yet`, `Excel writes ${it(wait, 'it', 'them')}. In "Review first" ${it(wait, 'it waits', 'they wait')} for you on its Send sheet.`, need ? '' : 'Open the loop', 'loop']] : []),
+      ...(later ? [[OK, `${plural(later, 'TCR e-mail')} ready`, `${it(later, 'It leaves', 'They leave')} at ${EIGHT} on ${fullDay(d)}.`]] : []), ...(went ? [[OK, `${plural(went, 'TCR e-mail')} sent`, '']] : [])]),
+    ...(both.length ? [[INFO, `${plural(both.length, 'site')} in ${todays} too`, `The work of today goes on apart from this.${jobs.length ? ` If the TCR of today is still open, the new one waits until it is closed.` : ''}`, 'See', 'both']] : []),
+    ...(moves.length ? [[INFO, `${plural(moves.length, 'site')} ${it(moves.length, 'goes', 'go')} to another owner`, `When the day starts: ${moves.slice(0, 3).map((s) => `${s.site_id} (${owner(s) || 'no owner'} → ${ownerIn(s.data)})`).join(', ')}${moves.length > 3 ? ` and ${moves.length - 3} more` : ''}.`]] : []),
+    ...(asks ? [[FIX, `${plural(asks, 'request')} for this day`, 'A contractor asked for something.', 'Answer', 'req']] : []),
+  ];
+  const left = list.filter(([k]) => k === FIX).length, bars = (L, of) => rankBars(L.map(([k, n], i) => ({ label: of(k), value: n, max: S.length, note: plural(n, 'site'), color: SERIES[i % SERIES.length] })), { unit: 'n' });
+  const kinds = [...new Set(S.map((s) => s.tab_key))].map((k) => `${tabLabel(S.find((s) => s.tab_key === k))} ${S.filter((s) => s.tab_key === k).length}`), most = phone.matches ? 10 : 60;
+  $('view').innerHTML = `<div class="grid g-prep">
+    <div class="card hero prep"><span class="bloom1"></span><span class="bloom2"></span>
+      <div class="txt"><div class="eyebrow">${esc(dayName(d))} · in preparation</div><h2>${dayLabel(d, { weekday: 'long', day: 'numeric', month: 'long' })}</h2>
+        <div class="big num">${S.length}</div><div class="sub">${it(S.length, 'site', 'sites')} · ${esc(kinds.join(' · '))}</div><span class="chg">${left ? `${plural(left, 'thing')} to fix before it starts` : 'Ready ✓'}</span></div>
+      <ol class="steps"><li class="at"><b>Now</b><span>You prepare it. ${esc(cap(todays))} is not touched, and the contractors can look at this one but not report on it.</span></li>
+        <li><b>${next ? '12 at night' : `${fullDay(d)}, 12 at night`}</b><span>It becomes today's plan by itself.</span></li><li><b>${EIGHT}</b><span>The TCR e-mails of this day leave.</span></li></ol></div>
+    <div class="card"><div class="card-head"><span class="card-title">Before the day starts</span></div>
+      <div class="cks">${list.map(([[ic, c], b, t, btn, to]) => `<div class="ck" style="--c:${c}"><i>${ic}</i><div><b>${esc(b)}</b>${t ? `<span>${esc(t)}</span>` : ''}</div>${btn ? `<button class="btn${ic === '!' ? '' : ' ghost'}" data-to="${to}">${esc(btn)}</button>` : ''}</div>`).join('')}</div></div></div>
+  <div class="grid ${boss ? 'g-3' : 'g-2'}" style="margin-top:16px">
+    <div class="card"><div class="card-head"><span class="card-title">By company</span></div>${bars(sum((s) => s.supplier), (k) => (k ? supName(k) : 'No company'))}</div>
+    ${boss ? `<div class="card"><div class="card-head"><span class="card-title">By owner</span></div>${bars(sum((s) => (people(owner(s)).length ? people(owner(s)) : [''])), (k) => k || 'No owner')}</div>` : ''}
+    <div class="card"><div class="card-head"><span class="card-title">By region</span></div>${bars(sum(region).slice(0, 7), (k) => k || 'No region')}</div></div>
+  <div class="card logc" style="margin-top:16px"><div class="card-head"><span class="card-title">The sites</span><span class="card-sub">${plural(S.length, 'site')}</span></div>
+    <div class="alert-list">${S.slice(0, most).map((s) => `<div class="al" data-k="${esc(s.site_key)}">${sidHtml(s.site_id)}<span style="justify-self:end">${prepPill(s)}</span>
+      <div class="t">${[tabLabel(s), supName(s.supplier), boss && (owner(s) || 'no owner'), region(s), action(s), twin(s) && `in ${todays} too`].filter(Boolean).map(esc).join(' · ')}</div></div>`).join('')}</div>
+    ${S.length > most ? `<button class="btn ghost more" id="allSoon">See all ${S.length} sites</button>` : ''}</div>`;
+  const to = { own: () => { F = { sup: '', reg: '', own: '-' }; siteFilter = { q: '', st: 'all' }; fillFilters(); go('sites'); }, flag: () => { siteFilter = { q: '', st: 'flag' }; go('sites'); }, both: () => { siteFilter = { q: '', st: 'both' }; go('sites'); },
+    mail: () => go('mail'), loop: () => { loops.show(need ? 'need' : 'all'); go('loop'); }, req: () => { reqTab = 'req'; go('req'); } };
+  $('view').querySelectorAll('[data-to]').forEach((b) => b.onclick = to[b.dataset.to]);
+  if ($('allSoon')) $('allSoon').onclick = () => { siteFilter = { q: '', st: 'all' }; go('sites'); };
   wireDash();
 }
 let allLog = false; // the phone shows the first few updates
@@ -691,24 +805,25 @@ function flagText(flags) {
 // ---------- sites ----------
 function sitesView() {
   const S = filtered('');
-  const q = latinDigits(siteFilter.q).trim().toUpperCase();
-  const list = S.filter((s) => (!q || s.site_id.includes(q) || s.last4.includes(q) || supName(s.supplier).toUpperCase().includes(q))
-    && (siteFilter.st === 'all' || (siteFilter.st === 'flag' ? s.flags.length : stOf(s) === siteFilter.st)));
-  const chips = [['all', 'All'], ['none', 'No feedback'], ...Object.entries(STATUS).map(([k, v]) => [k, v.label]), ['flag', 'Rows to check']];
+  const q = latinDigits(siteFilter.q).trim().toUpperCase(), soon = isAhead(); // nobody reports on a day that is being prepared
+  const chips = [['all', 'All'], ...(soon ? [['both', `In ${planName(live.plan.day)} too`]] : [['none', 'No feedback'], ...Object.entries(STATUS).map(([k, v]) => [k, v.label])]), ['flag', 'Rows to check']];
+  if (!chips.some(([k]) => k === siteFilter.st)) siteFilter.st = 'all';
+  const is = (s, k) => k === 'all' || (k === 'flag' ? s.flags.length > 0 : k === 'both' ? !!twin(s) : stOf(s) === k);
+  const list = S.filter((s) => (!q || s.site_id.includes(q) || s.last4.includes(q) || supName(s.supplier).toUpperCase().includes(q)) && is(s, siteFilter.st));
   $('view').innerHTML = `<div class="toolbar"><input class="input" id="sq" placeholder="Search site, last 4 or supplier" value="${esc(siteFilter.q)}">
-    <div class="chips" style="display:flex;gap:8px">${chips.filter(([k]) => k === 'all' || k === siteFilter.st || S.some((s) => (k === 'flag' ? s.flags.length : stOf(s) === k))).map(([k, l]) => `<button class="chip ${siteFilter.st === k ? 'on' : ''}" data-st="${k}">${esc(l)}</button>`).join('')}</div></div>
+    <div class="chips" style="display:flex;gap:8px">${chips.filter(([k]) => k === 'all' || k === siteFilter.st || S.some((s) => is(s, k))).map(([k, l]) => `<button class="chip ${siteFilter.st === k ? 'on' : ''}" data-st="${k}">${esc(l)}</button>`).join('')}</div></div>
     ${boss && F.own === '-' && list.length ? `<div class="bulk"><select class="input" id="giveTo" style="width:auto;max-width:100%"><option value="">Give ${list.length === 1 ? 'this site' : `these ${list.length} sites`} to…</option>${owners().map((o) => `<option>${esc(o)}</option>`).join('')}</select></div>` : ''}
     <div class="cards">${list.map((s) => { const f = s.last;
-      return `<div class="sc" data-k="${esc(s.site_key)}"><div class="r1">${sidHtml(s.site_id)}${pillSt(stOf(s))}</div>
+      return `<div class="sc" data-k="${esc(s.site_key)}"><div class="r1">${sidHtml(s.site_id)}${soon ? prepPill(s) : pillSt(stOf(s))}</div>
         <div class="r2">${siteLine(s)}${boss ? ` · ${esc(owner(s) || 'no owner')}` : ''}${s.flags.length ? ' · <span class="flag">⚠ check row</span>' : ''}${askMark(s)}</div>${gateMark(s)}
         <div class="r3">${esc(action(s))}</div>
-        ${f ? `<div class="r4">${esc(f.text || STATUS[f.status]?.label)} <span class="muted">· ${esc(stamp(f))}</span></div>` : ''}${s.days ? `<div class="r2">${s.days.length ? plural(s.days.length, 'day') + ' in the plan · ' + plural(s.reports, 'report') : 'not planned yet'}</div>` : ''}</div>`; }).join('') || '<div class="muted" style="text-align:center;padding:26px">No site matches</div>'}</div>
+        ${f ? `<div class="r4">${soon ? '<span class="muted">Last report: </span>' : ''}${esc(f.text || STATUS[f.status]?.label)} <span class="muted">· ${esc(stamp(f))}</span></div>` : ''}${s.days ? `<div class="r2">${s.days.length ? plural(s.days.length, 'day') + ' in the plan · ' + plural(s.reports, 'report') : 'not planned yet'}</div>` : ''}</div>`; }).join('') || '<div class="muted" style="text-align:center;padding:26px">No site matches</div>'}</div>
     <div class="card tablecard" style="padding:0;overflow:hidden"><div class="scroll-x" style="max-height:70vh;overflow-y:auto"><table class="list">
-    <tr><th>Site</th><th>Tab</th><th>Supplier</th><th>Region</th><th>Action</th><th>Status</th><th>Feedback</th><th>When</th></tr>
+    <tr><th>Site</th><th>Tab</th><th>Supplier</th><th>Region</th><th>Action</th><th>${soon ? 'TCR' : 'Status'}</th><th>${soon ? 'Last report before this day' : 'Feedback'}</th><th>When</th></tr>
     ${list.map((s) => { const f = s.last;
       return `<tr data-k="${esc(s.site_key)}"><td>${sidHtml(s.site_id)}${s.flags.length ? '<div class="flag">⚠ check row</div>' : ''}${askMark(s, '<br>')}</td><td style="white-space:nowrap">${esc(tabLabel(s))}</td><td><b>${esc(supName(s.supplier))}</b>${boss ? `<div class="muted" style="font-size:12px;white-space:nowrap">${esc(owner(s) || 'no owner')}</div>` : ''}</td>
-      <td>${esc(region(s))}</td><td style="max-width:260px">${esc(action(s))}</td><td>${pillSt(stOf(s))}${gateMark(s)}</td>
-      <td style="max-width:280px">${f ? esc(f.text) + (today(s) ? '' : ' <span class="muted">(earlier day)</span>') : '<span class="muted">-</span>'}</td><td class="muted" style="white-space:nowrap">${f ? esc(stamp(f)) : ''}${s.days ? `<div>${plural(s.days.length, 'day')} in the plan</div>` : ''}</td></tr>`; }).join('')}
+      <td>${esc(region(s))}</td><td style="max-width:260px">${esc(action(s))}</td><td>${soon ? prepPill(s) : pillSt(stOf(s))}${gateMark(s)}</td>
+      <td style="max-width:280px">${f ? esc(f.text || STATUS[f.status]?.label) + (today(s) || soon ? '' : ' <span class="muted">(earlier day)</span>') : '<span class="muted">-</span>'}</td><td class="muted" style="white-space:nowrap">${f ? esc(stamp(f)) : ''}${s.days ? `<div>${plural(s.days.length, 'day')} in the plan</div>` : ''}</td></tr>`; }).join('')}
     </table></div></div><div class="muted" style="margin-top:10px;font-size:12.5px">${list.length} of ${S.length} sites</div>`;
   if ($('giveTo')) $('giveTo').onchange = async () => { const to = $('giveTo').value; $('giveTo').blur(); if (to && confirm(`Give ${plural(list.length, 'site')} to ${to}?`)) { F.own = ''; await giveOwner(list, to).catch((e) => toast(e.message, true)); } else sitesView(); };
   $('sq').oninput = (e) => { siteFilter.q = e.target.value; const p = e.target.selectionStart; sitesView(); $('sq').focus(); $('sq').setSelectionRange(p, p); };
@@ -717,22 +832,24 @@ function sitesView() {
 }
 
 // ---------- one site: requests, feedback on the supplier's behalf (phone calls), the days it was planned, every field ----------
-async function openSite(key) {
-  const s = ov.sites.find((x) => x.site_key === key) || together().sites.find((x) => x.site_key === key || x.planKey === key); if (!s) return;
-  const planned = s.days ? s.days.at(-1) : ov.plan.day, planKey = s.days ? s.planKey : s.site_key; // the day a report is saved under
+// d = the day it is opened for, when that is not the day of the page
+async function openSite(key, d) {
+  let s = null; try { s = live?.plan ? await siteOf(key, d) : null; } catch (e) { return toast(e.message, true); } if (!s) return toast('This site is not in the plan');
+  const soon = s.ahead, too = twin(s); // soon: a day that is being prepared. There is nothing to report on it yet
+  const planned = soon || (s.days ? s.days.at(-1) : s.of === live.plan.baseId ? live.plan.day : ov.plan.day), planKey = s.days ? s.planKey : s.site_key; // the day a report is saved under
   const cur = planned === live.plan.day, last = today(s);
   let st = last?.status || null;
-  const mine = reqs.filter((r) => jobKey(r) === jobKey(s));
+  const mine = reqs.filter((r) => jobKey(r) === jobKey(s) && (!soon || r.day === soon));
   $('drawer').innerHTML = `<div class="dh" style="display:flex;align-items:center;gap:10px"><h2 style="margin:0;flex:1;font-size:22px">${sidHtml(s.site_id)}</h2><button class="btn ghost" id="dx" aria-label="Close">✕</button></div>
-    <div style="margin-top:6px;display:flex;gap:8px;flex-wrap:wrap">${pillSt(stOf(s))}<span class="pill" style="--c:var(--ink2)">${esc(tabLabel(s))}</span><span class="pill co" style="--c:var(--s3)">${esc(supName(s.supplier))}</span>${boss ? '' : owner(s) && people(owner(s)).length > 1 ? `<span class="pill" style="--c:var(--ink2)">${esc(owner(s))}</span>` : ''}${s.excel_row ? `<span class="pill" style="--c:var(--ink2)">Row ${s.excel_row}</span>` : ''}</div>
+    <div style="margin-top:6px;display:flex;gap:8px;flex-wrap:wrap">${soon ? `<span class="pill" style="--c:var(--s3)"><span class="dot"></span>${esc(dayName(soon))} · ${fullDay(soon)}</span>${prepPill(s)}` : pillSt(stOf(s))}<span class="pill" style="--c:var(--ink2)">${esc(tabLabel(s))}</span><span class="pill co" style="--c:var(--s3)">${esc(supName(s.supplier))}</span>${boss ? '' : owner(s) && people(owner(s)).length > 1 ? `<span class="pill" style="--c:var(--ink2)">${esc(owner(s))}</span>` : ''}${s.excel_row ? `<span class="pill" style="--c:var(--ink2)">Row ${s.excel_row}</span>` : ''}</div>
     ${s.flags.length ? `<div class="flag" style="margin-top:10px">⚠ ${esc(flagText(s.flags))}</div>` : ''}
-    <div id="dtodo"></div>
+    <div id="dtodo">${too ? `<div class="sec">In ${planName(live.plan.day)} too</div><div class="rq" style="--c:var(--main)"><div class="r1"><span>${fullDay(live.plan.day)}</span>${pillSt(stOf(too))}</div><div class="r2">That work goes on apart. What you see here is about ${fullDay(soon)} only.</div><div class="go one"><button class="btn ghost" id="dtwin">Open it</button></div></div>` : ''}</div>
     ${mine.length ? `<div class="sec">Requests</div><div class="rqs">${mine.map((r) => reqHtml(r, true)).join('')}</div>` : ''}
     <div id="down"></div><div class="sec">CR and access</div><div id="dg"></div><div id="dmail"></div>
-    <div class="sec">${cur ? 'Add feedback (from a call)' : planned ? `Correct the report of ${dayLabel(planned)}` : 'Update this site'}</div>
+    ${soon ? '' : `<div class="sec">${cur ? 'Add feedback (from a call)' : planned ? `Correct the report of ${dayLabel(planned)}` : 'Update this site'}</div>
     <div class="st-grid">${Object.entries(STATUS).map(([k, v]) => `<button class="st ${k === st ? 'on' : ''}" data-s="${k}" style="--c:${v.c}"><span class="dot"></span>${v.label}</button>`).join('')}</div>
     <textarea class="input" id="ftxt" style="margin-top:10px;min-height:80px" dir="auto" placeholder="What happened on site">${esc(last?.text || '')}</textarea>
-    <button class="btn primary" id="fsend" style="margin-top:10px;width:100%">Save</button>
+    <button class="btn primary" id="fsend" style="margin-top:10px;width:100%">Save</button>`}
     <div class="sec">Day by day</div><div class="tl" id="fh"><div class="muted">Loading…</div></div>
     <div class="sec">Plan</div><div class="fields" id="fd"></div>`;
   $('drawer').scrollTop = 0; openOver($('drawer'));
@@ -740,13 +857,14 @@ async function openSite(key) {
   wireReqs($('drawer'), closeOver);
   const job = todoAll(), wi = job.int.find((x) => jobKey(x.s) === jobKey(s)), wc = job.close.find((x) => jobKey(x) === jobKey(s));
   const bad = job.acc.find((x) => jobKey(x) === jobKey(s));
-  $('dtodo').innerHTML = bad ? `<div class="sec">To do</div>${accHtml(bad, true)}` : wi ? `<div class="sec">To do</div>${intHtml(wi, true)}` : wc ? `<div class="sec">To do</div>${closeHtml(wc, true)}` : '';
+  if (!soon) $('dtodo').innerHTML = bad ? `<div class="sec">To do</div>${accHtml(bad, true)}` : wi ? `<div class="sec">To do</div>${intHtml(wi, true)}` : wc ? `<div class="sec">To do</div>${closeHtml(wc, true)}` : '';
   wireTodo($('dtodo'), closeOver);
   // any site can get its e-mail before there is an issue
-  if (!bad && byJob().has(jobKey(s))) { $('dmail').innerHTML = `<details class="mailbox" ${photosFor('a:' + jobKey(s)).length ? 'open' : ''}><summary>📷 Send the access e-mail</summary><div class="rq" style="--c:var(--good)">${mailForm(jobKey(s), gate(s))}</div></details>`; wireTodo($('dmail'), closeOver); }
+  if ($('dtwin')) $('dtwin').onclick = () => { closeNow(); openSite(too.site_key, live.plan.day); };
+  if (!soon && !bad && byJob().has(jobKey(s))) { $('dmail').innerHTML = `<details class="mailbox" ${photosFor('a:' + jobKey(s)).length ? 'open' : ''}><summary>📷 Send the access e-mail</summary><div class="rq" style="--c:var(--good)">${mailForm(jobKey(s), gate(s))}</div></details>`; wireTodo($('dmail'), closeOver); }
   gatePick($('dg'), s); if (boss) ownerPick($('down'), s);
   $('drawer').querySelectorAll('.st').forEach((b) => b.onclick = () => { st = b.dataset.s; $('drawer').querySelectorAll('.st').forEach((x) => x.classList.toggle('on', x === b)); });
-  $('fsend').onclick = async () => {
+  if (!soon) $('fsend').onclick = async () => {
     if (!st) return toast('Pick a status', true);
     $('fsend').disabled = true;
     try {
@@ -760,13 +878,13 @@ async function openSite(key) {
   const box = $('fh'); // another site may be opened before the answer comes
   try {
     const [h, full] = await Promise.all([planned ? api('/api/my/history?key=' + encodeURIComponent(planKey)) : { history: [] },
-      !s.days || !planned ? null : cur ? live : (past[planned] ||= await api('/api/admin/overview?day=' + planned))]);
+      !s.days || !planned ? null : cur ? live : planOfDay(planned)]);
     if (!box.isConnected) return;
     if (full) fields(full.sites.find((x) => x.site_key === planKey) || s);
-    const on = new Set(hist.days.map((d) => d.day).filter((d) => (hist.sites[d] || []).some((r) => jobKey(r) === jobKey(s))));
+    const on = new Set([...hist.days, ...ahead].map((d) => d.day).filter((d) => (hist.sites[d] || []).some((r) => jobKey(r) === jobKey(s))));
     const days = [...new Set([...on, ...h.history.map((f) => f.day)])].sort().reverse(), listed = s.listed || hist.scope.find((r) => jobKey(r) === jobKey(s));
     box.innerHTML = days.map((d) => { const L = h.history.filter((f) => f.day === d);
-      return `<div style="--c:${L.length ? stInfo(L[0].status).c : 'var(--line)'}"><b>${weekday(d)} ${dayLabel(d)}</b>${L.map((f) => `<p>${pillSt(f.status)} <span class="muted">${esc(stamp(f, d))}${f.author === SHEET ? '' : ' · ' + esc(f.author === ME.username ? 'you' : supName(f.author))}</span>${f.text ? `<br><span dir="auto">${esc(f.text)}</span>` : ''}</p>${thumbs(f.photos, filesUrl)}`).join('') || '<p class="muted">Planned, nobody reported</p>'}</div>`; }).join('')
+      return `<div style="--c:${L.length ? stInfo(L[0].status).c : 'var(--line)'}"><b>${weekday(d)} ${dayLabel(d)}</b>${L.map((f) => `<p>${pillSt(f.status)} <span class="muted">${esc(stamp(f, d))}${f.author === SHEET ? '' : ' · ' + esc(f.author === ME.username ? 'you' : supName(f.author))}</span>${f.text ? `<br><span dir="auto">${esc(f.text)}</span>` : ''}</p>${thumbs(f.photos, filesUrl)}`).join('') || `<p class="muted">${isAhead(d) ? 'Being prepared, not started yet' : 'Planned, nobody reported'}</p>`}</div>`; }).join('')
       + (listed ? `<div style="--c:${listed.status ? stInfo(listed.status).c : 'var(--line)'}"><b>Before the daily plans</b><p>${pillSt(listed.status || 'none')}${listed.text ? ` <span dir="auto">${esc(listed.text)}</span>` : ''}</p></div>` : '');
   } catch (e) { box.innerHTML = `<div class="muted">${esc(e.message)}</div>`; }
 }
@@ -783,25 +901,25 @@ async function giveOwner(list, name) {
   await load(); await loadReqs(); render();
 }
 function ownerPick(el, s) {
-  const now = byJob().get(jobKey(s)) || s, set = now.set_owner || '', cur = owner(now), names = [...new Set([...owners(), ...(set ? [set] : [])])];
-  el.innerHTML = `<label class="mgr"><span class="muted">Owner</span><select class="input" id="own1"><option value="">${set ? 'Back to the plan' : esc(cur ? `${cur} (from the plan)` : 'No owner yet')}</option>${names.map((o) => `<option ${o === set ? 'selected' : ''}>${esc(o)}</option>`).join('')}</select></label>`;
-  $('own1').onchange = async () => { const to = $('own1').value; $('own1').blur(); try { await giveOwner([s], to); if (el.isConnected) ownerPick(el, ov.sites.find((x) => jobKey(x) === jobKey(s)) || s); } catch (e) { toast(e.message, true); } };
+  const now = (!s.ahead && byJob().get(jobKey(s))) || s, set = now.set_owner || '', cur = owner(now), names = [...new Set([...owners(), ...(set ? [set] : [])])];
+  el.innerHTML = `<label class="mgr"><span class="muted">Owner</span><select class="input" id="own1"><option value="">${set ? 'Back to the plan' : esc(cur ? `${cur} (from the plan)` : 'No owner yet')}</option>${names.map((o) => `<option ${o === set ? 'selected' : ''}>${esc(o)}</option>`).join('')}</select></label>${twin(s) ? `<div class="muted" style="font-size:12.5px;margin-top:6px">A new owner here gets the work of today on this site too.</div>` : ''}`;
+  $('own1').onchange = async () => { const to = $('own1').value; $('own1').blur(); try { await giveOwner([s], to); const fresh = await siteOf(s.site_key, s.ahead); if (el.isConnected) ownerPick(el, fresh || s); } catch (e) { toast(e.message, true); } };
 }
 // what the company, region and owner picked on the page leave; a request has no region of its own, so it takes the one of its site
 const fitsNow = (s) => (!F.sup || s.supplier === F.sup) && (!F.reg || region(s.data ? s : byJob().get(jobKey(s)) || { data: {} }) === F.reg) && fitsOwn(owner(s));
 const allOpen = () => reqs.filter((r) => r.state === 'open');
 const openReqs = () => allOpen().filter(fitsNow);
 const reqPill = (r) => `<span class="pill" style="--c:${REQ[r.state].c}"><span class="dot"></span>${REQ[r.state].label}</span>`;
-const askMark = (s, sep = ' · ') => { const n = allOpen().filter((r) => jobKey(r) === jobKey(s)).length; return n ? `${sep}<span class="flag" style="color:var(--bad)">🔔 ${plural(n, 'request')}</span>` : ''; };
+const askMark = (s, sep = ' · ') => { const n = allOpen().filter((r) => jobKey(r) === jobKey(s) && (!s.ahead || r.day === s.ahead)).length; return n ? `${sep}<span class="flag" style="color:var(--bad)">🔔 ${plural(n, 'request')}</span>` : ''; };
 function reqHtml(r, inSite) {
-  return `<div class="rq" style="--c:${REQ[r.state].c}"><div class="r1">${inSite ? `<span class="muted">${esc(when(r.created_at))}</span>` : `<span data-site="${esc(r.site_key)}">${sidHtml(r.site_id)}</span>`}${reqPill(r)}</div>
+  return `<div class="rq" style="--c:${REQ[r.state].c}"><div class="r1">${inSite ? `<span class="muted">${esc(when(r.created_at))}</span>` : `<span data-site="${esc(r.site_key)}" data-of="${isAhead(r.day) ? esc(r.day) : ''}">${sidHtml(r.site_id)}</span>`}${reqPill(r)}</div>
     ${inSite ? '' : `<div class="r2"><span class="co">${esc(supName(r.supplier))}</span> · ${esc({ cband: 'C-Band', refarm: 'Refarming' }[r.kind] || r.kind)} · ${esc(when(r.created_at))}</div>`}
-    <p dir="auto">${esc(r.text)}</p>${r.reply ? `<p class="ans" dir="auto">↳ ${esc(r.reply)}</p>` : ''}${thumbs(r.photos, filesUrl)}
+    ${isAhead(r.day) ? `<div class="flag" style="margin-top:4px">For ${planName(r.day).replace(/^the plan of /, '')}, ${fullDay(r.day)}</div>` : ''}<p dir="auto">${esc(r.text)}</p>${r.reply ? `<p class="ans" dir="auto">↳ ${esc(r.reply)}</p>` : ''}${thumbs(r.photos, filesUrl)}
     ${r.state === 'open' ? `<div class="go">${photoBox('r:' + r.id, 'Add a photo')}<input class="input" data-reply="${r.id}" dir="auto" maxlength="500" placeholder="Reply (optional)"><button class="btn good" data-ans="solved" data-id="${r.id}">✓ Solved</button><button class="btn ghost danger" data-ans="rejected" data-id="${r.id}">✕ Not solved</button></div>`
       : `<div class="r2">${esc(when(r.closed_at))}${r.closed_by ? ` · by ${esc(r.closed_by)}` : ''} · <button class="btn ghost" data-ans="open" data-id="${r.id}" style="min-height:36px;padding:4px 12px">Open again</button></div>`}</div>`;
 }
 function wireReqs(el, after) {
-  el.querySelectorAll('[data-site]').forEach((b) => b.onclick = () => openSite(b.dataset.site));
+  el.querySelectorAll('[data-site]').forEach((b) => b.onclick = () => openSite(b.dataset.site, b.dataset.of));
   el.querySelectorAll('[data-ans]').forEach((b) => b.onclick = async () => {
     b.disabled = true;
     try {
@@ -813,9 +931,9 @@ function wireReqs(el, after) {
 // ---------- what waits for the admin: requests, sites for the integration team, CRs to close, and CR / access before work ----------
 const byJob = () => (memo.live === live && memo.map ? memo.map : (memo = { ...memo, live, map: new Map(live.sites.map((s) => [jobKey(s), s])), all: null }).map);
 let memo = {};
-// CR and access of a site as they stand now, wherever the site is shown
-function gate(s) { const now = byJob().get(jobKey(s)); return gateOf((now || s).data, clr[jobKey(s)], now ? live.plan.day : s.days?.at(-1) || ov.plan.day); }
-const over = (s) => s.last?.plan_id === live.plan.baseId && ['done', 'integration'].includes(s.last.status); // its work in this plan is finished
+// CR and access of a site as they stand now, wherever the site is shown. On a day that is being prepared only what was set for that day counts
+function gate(s) { if (s.ahead) return gateOf(s.data, fromDay(clr[jobKey(s)], s.ahead), s.ahead); const now = byJob().get(jobKey(s)); return gateOf((now || s).data, clr[jobKey(s)], now ? live.plan.day : s.days?.at(-1) || ov.plan.day); }
+const over = (s) => !s.ahead && s.last?.plan_id === live.plan.baseId && ['done', 'integration'].includes(s.last.status); // its work in this plan is finished
 // made of the last word on every site; text that came out of an uploaded sheet is history, not work to do
 function todoAll() {
   if (!live?.plan || !hist) return { acc: [], int: [], close: [], gate: [] };
@@ -853,15 +971,17 @@ const gateHtml = (s) => { const g = gate(s), said = [g.crText && `CR: ${g.crText
     <div class="r2">${siteLine(s)}${said ? ` · in the sheet: ${esc(said)}` : ''}</div>${g.note ? `<p class="ans" dir="auto">${esc(g.note)}</p>` : ''}
     <div class="go two"><button class="tg" style="--c:${CR[g.cr].c}" data-gate="${esc(jobKey(s))}" data-set="cr" data-v="${g.cr === 'approved' ? 'wait' : 'approved'}">${g.cr === 'approved' ? '✓ ' : ''}${CR[g.cr].label}</button>
       <button class="tg" style="--c:${ACCESS[g.access].c}" data-gate="${esc(jobKey(s))}" data-set="access" data-v="${g.access === 'clear' ? 'wait' : 'clear'}">${g.access === 'clear' ? '✓ ' : ''}${ACCESS[g.access].label}</button></div></div>`; };
-const gateMark = (s) => { if (!byJob().has(jobKey(s))) return ''; const g = gate(s), i = (x, m) => `<span style="--c:${m[x].c}">${['approved', 'clear'].includes(x) ? '✓' : '●'} ${m[x].label}</span>`; return `<div class="gt">${i(g.cr, CR)}${i(g.access, ACCESS)}</div>`; };
-async function setClear(items) { await api('/api/admin/clearance', { method: 'POST', body: { items } }); await loadReqs(); render(); }
+const gateMark = (s) => { if (!s.ahead && !byJob().has(jobKey(s))) return ''; const g = gate(s), i = (x, m) => `<span style="--c:${m[x].c}">${['approved', 'clear'].includes(x) ? '✓' : '●'} ${m[x].label}</span>`;
+  const L = [[g.cr, CR], [g.access, ACCESS]].filter(([x, m]) => !s.ahead || (x !== 'wait' && (m !== CR || jobOf(s)))); return L.length ? `<div class="gt">${L.map(([x, m]) => i(x, m)).join('')}</div>` : ''; }; // before its day both wait anyway, and the pill says the rest
+async function setClear(items, plan) { await api('/api/admin/clearance', { method: 'POST', body: { items, plan } }); await loadReqs(); render(); }
 // CR, access and a note to the supplier, inside the site
 function gatePick(el, s) {
   const g = gate(s), key = jobKey(s), said = [g.crText && `CR: ${g.crText}`, g.accessText && `Access: ${g.accessText}`].filter(Boolean).join(' · ');
-  const row = (name, f, m) => `<div class="pickrow"><b>${name}</b>${Object.entries(m).map(([k, v]) => `<button class="${g[f] === k ? 'on' : ''}" style="--c:${v.c}" data-f="${f}" data-v="${k}">${v.short}</button>`).join('')}</div>`;
+  if (twin(s)) { el.innerHTML = `${gateMark(s)}<div class="muted" style="font-size:12.5px;margin-top:6px">CR and access are kept once for each site, and today's work stands on them. For ${fullDay(s.ahead)} they can be set once that day starts.${said ? ` In the sheet: ${esc(said)}` : ''}</div>`; return; }
+  const row = (name, f, m) => `<div class="pickrow"><b>${name}</b>${Object.entries(m).filter(([k]) => !s.ahead || k !== 'closed').map(([k, v]) => `<button class="${g[f] === k ? 'on' : ''}" style="--c:${v.c}" data-f="${f}" data-v="${k}">${v.short}</button>`).join('')}</div>`;
   el.innerHTML = `${row('CR', 'cr', CR)}${row('Access', 'access', ACCESS)}${said ? `<div class="muted" style="font-size:12.5px;margin-bottom:8px">In the sheet: ${esc(said)}</div>` : ''}
     <input class="input" id="gnote" dir="auto" maxlength="300" placeholder="Note to the supplier (optional)" value="${esc(g.note)}">`;
-  const save = async (x) => { try { await setClear([{ key, ...x }]); toast('Saved ✓ The supplier sees it in the app'); if (el.isConnected) gatePick(el, s); } catch (e) { toast(e.message, true); } };
+  const save = async (x) => { try { await setClear([{ key, ...x }], s.ahead); toast('Saved ✓ The supplier sees it in the app'); if (el.isConnected) gatePick(el, s); } catch (e) { toast(e.message, true); } };
   el.querySelectorAll('[data-f]').forEach((b) => b.onclick = () => { if (!b.classList.contains('on')) save({ [b.dataset.f]: b.dataset.v, ...(b.dataset.v === 'closed' ? { day: todoAll().close.find((x) => jobKey(x) === key)?.last.day } : {}) }); });
   $('gnote').onchange = () => save({ note: $('gnote').value });
 }
@@ -940,29 +1060,32 @@ async function loadReqs() {
   clr = Object.fromEntries(x.clearance.map((c) => [c.site_key, c]));
   if (first || !live) return true;
   const say = (what, o, sup, id, body) => ({ msg: `${what}${boss && o ? ' for ' + o : ''} · ${supName(sup)} · ${id}`, body });
-  const news = [...loopRows.filter((j) => j.need && !j.skip && !needed.has(j.day + j.site_key + j.need)).map((j) => ({ msg: `Needs you · ${j.site_id}`, body: j.need, loop: 1 })), ...openReqs().filter((q) => q.id > was.newest).map((q) => say('New request', owner(q), q.supplier, q.site_id, q.text)),
+  const news = [...loopRows.filter((j) => j.need && !j.skip && !needed.has(j.day + j.site_key + j.need)).map((j) => ({ msg: `Needs you · ${j.site_id}`, body: j.need, loop: j.day })), ...openReqs().filter((q) => q.id > was.newest).map((q) => say('New request', owner(q), q.supplier, q.site_id, q.text)),
     ...todo().acc.filter((s) => s.last?.status === 'access' && s.last.id > was.fid).map((s) => say('Access issue', owner(s), s.supplier, s.site_id, s.last.text)),
     ...todo().int.filter((i) => !i.sent && i.s.last.id > was.fid).map(({ s }) => say('Need integration', owner(s), s.supplier, s.site_id, s.last.text))];
   if (news.length) {
     const msg = news.length > 1 ? `${news.length} new things to do` : news[0].msg;
     toast('🔔 ' + msg);
-    if (document.hidden && 'Notification' in window && Notification.permission === 'granted') { const n = new Notification(msg, { body: news.length > 1 ? news.map((y) => y.msg).join('\n') : news[0].body }); n.onclick = () => { window.focus(); go(news.every((y) => y.loop) ? 'loop' : 'req'); }; }
+    if (document.hidden && 'Notification' in window && Notification.permission === 'granted') { const n = new Notification(msg, { body: news.length > 1 ? news.map((y) => y.msg).join('\n') : news[0].body }); n.onclick = () => { window.focus(); if (news.every((y) => y.loop)) go('loop', isAhead(news[0].loop) ? news[0].loop : null); else go('req'); }; }
   }
   return true;
 }
 $('shade').onclick = closeOver;
 
 // ---------- the e-mail loop ----------
-const loops = loopPage({ $, here: () => view === 'loop', boss: () => boss, owners: () => (live?.users ? owners() : []), supName, sidHtml, dayLabel, plural, newPassword,
-  openSite: (k) => { const s = live?.sites?.find((y) => jobKey(y) === k); if (s && !day) openSite(s.site_key); else if (live?.plan && together().sites.some((y) => y.site_key === k)) openSite(k); else toast('This site is not in the plan'); } });
+const loops = loopPage({ $, here: () => view === 'loop', boss: () => boss, owners: () => (live?.users ? owners() : []), supName, sidHtml, dayLabel, plural, newPassword, openSite,
+  day: () => (isAhead() ? day : ''), now: () => live?.plan?.day || '', go: (d) => go('loop', d), dayName, fullDay }); // '' = today and what is still open from before
 
 // ---------- the e-mails that ask for a CR ----------
 const mails = mailPage({ $, phone, sidHtml, plural, jobKey, supName, region, gate, over, openOver, closeOver, newPassword, boss: () => boss, here: () => view === 'mail', nav: () => navRender(),
-  sites: () => (live?.plan ? live.sites.filter((s) => (!F.reg || region(s) === F.reg) && fitsOwn(owner(s))) : []), clear: (k) => clr[k], names: () => { const of = (r) => live.users.filter((u) => u.role === r).map((u) => u.display); return { suppliers: of('supplier'), owners: of('owner') }; },
-  known: () => { const m = new Map(); if (live?.plan && hist) for (const s of together().sites) m.set(s.site_id, [...(m.get(s.site_id) || []), s]); return m; } }); // every site there ever was, by its code
+  day: () => (isAhead() ? day : ''), today: () => live?.plan?.day || '', dayName, fullDay, planName,
+  sites: () => (live?.plan ? (isAhead() && ov.plan.day === day ? ov : live).sites.filter((s) => (!F.reg || region(s) === F.reg) && fitsOwn(owner(s))) : []), clear: (k) => clr[k], names: () => { const of = (r) => live.users.filter((u) => u.role === r).map((u) => u.display); return { suppliers: of('supplier'), owners: of('owner') }; },
+  known: () => { const m = new Map(); if (!live?.plan || !hist) return m; const S = new Map(ahead.flatMap((x) => hist.sites[x.day] || []).map((r) => [jobKey(r), { ...r, data: { Region: r.region } }]));
+    for (const s of together().sites) S.set(jobKey(s), s); for (const s of S.values()) m.set(s.site_id, [...(m.get(s.site_id) || []), s]); return m; } }); // every site there ever was, by its code
 
 // ---------- accounts: owners (implementation managers) and suppliers ----------
 function supView() {
+  const soon = isAhead(), onDay = day === 'all' ? 'in all days' : !day ? 'today' : `on ${soon ? `${fullDay(day)}, in preparation` : dayLabel(day)}`;
   const team = ov.users.filter((u) => u.role === 'owner'), T = todoAll(), wait = (o) => [...allOpen(), ...T.int.filter((x) => !x.sent).map((x) => x.s), ...T.close].filter((s) => owns(owner(s), o)).length;
   const lone = [...new Set((ov.sites || []).flatMap((s) => people(owner(s))))].filter((n) => !team.some((u) => u.username === n.toLowerCase()));
   const sups = ov.users.filter((u) => u.role === 'supplier');
@@ -973,7 +1096,7 @@ function supView() {
     New names in a plan get an account on upload. A site with no owner in the sheet follows the only owner its company has; if it has several, you choose (inside the site, or below).</div>${lone.length ? `<div class="flag" style="margin-bottom:12px">⚠ No login for ${lone.map(esc).join(', ')}: a supplier has the same name. Give those sites to another owner name.</div>` : ''}
     <div class="sup-grid">${team.map((u, i) => { const S = ov.plan ? ov.sites.filter((s) => owns(owner(s), u.display)) : [], cos = {}, n = wait(u.display); for (const s of S) cos[supName(s.supplier)] = (cos[supName(s.supplier)] || 0) + 1;
       return `<div class="card" style="--c:${SERIES[(i + 3) % SERIES.length]}"><div class="card-head"><span class="card-title" style="color:var(--c)">${esc(u.display)}</span><span class="card-sub">${u.active ? (u.last_login ? 'last login ' + esc(when(u.last_login)) : 'never logged in') : '<b style="color:var(--bad)">disabled</b>'}</span></div>
-      <div style="font-size:13px;line-height:1.7">${S.length ? `<b>${plural(S.length, 'site')}</b> ${day === 'all' ? 'in all days' : day ? 'on ' + dayLabel(day) : 'today'}<br>${Object.entries(cos).sort((a, b) => b[1] - a[1]).map(([c, k]) => `${esc(c)} ${k}`).join(' · ')}` : `<span class="muted">No sites in ${day ? 'this' : "today's"} plan</span>`}${n ? `<br><span class="flag" style="color:var(--bad)">🔔 ${n} to do</span>` : ''}</div>
+      <div style="font-size:13px;line-height:1.7">${S.length ? `<b>${plural(S.length, 'site')}</b> ${onDay}<br>${Object.entries(cos).sort((a, b) => b[1] - a[1]).map(([c, k]) => `${esc(c)} ${k}`).join(' · ')}` : `<span class="muted">No sites in ${day ? 'this' : "today's"} plan</span>`}${n ? `<br><span class="flag" style="color:var(--bad)">🔔 ${n} to do</span>` : ''}</div>
       <div class="sbtns">${S.length ? `<button class="btn" data-see="${esc(u.display)}">See the sites</button>` : ''}<button class="btn ghost" data-act="reset" data-u="${esc(u.username)}">Reset password</button>
         <button class="btn ghost ${u.active ? 'danger' : ''}" data-act="${u.active ? 'disable' : 'enable'}" data-u="${esc(u.username)}">${u.active ? 'Disable' : 'Enable'}</button></div></div>`; }).join('') || '<div class="muted">No owner names in the plans yet.</div>'}</div>
     <div class="sec" style="margin-top:26px"><b>Suppliers</b></div><div class="muted" style="margin-bottom:12px;font-size:13px">A supplier logs in with its name exactly as in the SBC column (any capital letters) and password <b>1234</b> until it changes it.
@@ -982,11 +1105,11 @@ function supView() {
     const all = day === 'all', rep = S.filter(all ? (s) => stOf(s) === 'done' : today).length, asks = allOpen().filter((r) => r.supplier === u.username).length, iss = S.filter((s) => ISSUE.has(stOf(s))).length, done = S.filter((s) => stOf(s) === 'done').length;
     return `<div class="card" style="--c:${SERIES[i % SERIES.length]}"><div class="card-head"><span class="card-title" style="color:var(--c)">${esc(u.display)}</span>
       <span class="card-sub">${u.active ? (u.last_login ? 'last login ' + esc(when(u.last_login)) : 'never logged in') : '<b style="color:var(--bad)">disabled</b>'}</span></div>
-      ${S.length ? `<div style="display:flex;align-items:center;gap:14px">${ring(rep / S.length, { size: 96, stroke: 10, color: 'var(--c)', label: `${rep}/${S.length}` })}
-        <div style="font-size:13px;line-height:1.7">${plural(S.length, 'site')} ${all ? 'in all days' : day ? 'on ' + dayLabel(day) : 'today'}<br><span style="color:var(--good)">${done} done</span> · <span style="color:var(--bad)">${plural(iss, 'issue')}</span>${asks ? `<br><span class="flag" style="color:var(--bad)">🔔 ${plural(asks, 'request')}</span>` : ''}</div></div>` : `<div class="muted">Not in ${day ? 'this' : 'today\'s'} plan</div>`}
+      ${S.length && soon ? `<div style="font-size:13px;line-height:1.7"><b>${plural(S.length, 'site')}</b> ${onDay}</div>` : S.length ? `<div style="display:flex;align-items:center;gap:14px">${ring(rep / S.length, { size: 96, stroke: 10, color: 'var(--c)', label: `${rep}/${S.length}` })}
+        <div style="font-size:13px;line-height:1.7">${plural(S.length, 'site')} ${onDay}<br><span style="color:var(--good)">${done} done</span> · <span style="color:var(--bad)">${plural(iss, 'issue')}</span>${asks ? `<br><span class="flag" style="color:var(--bad)">🔔 ${plural(asks, 'request')}</span>` : ''}</div></div>` : `<div class="muted">Not in ${day ? 'this' : 'today\'s'} plan</div>`}
       <label class="mgr"><span class="muted">Sites with no<br>owner go to</span><select class="input" data-mgr="${esc(u.username)}"><option value="">Automatic</option>${[...new Set([...owners(), live.managers[u.username] || ''])].filter(Boolean).map((o) => `<option ${o === live.managers[u.username] ? 'selected' : ''}>${esc(o)}</option>`).join('')}</select></label>
       <div class="sbtns">
-        ${S.length && !day ? `<a class="btn" href="/app.html?supplier=${encodeURIComponent(u.username)}" target="_blank">Open its app</a>` : ''}
+        ${S.length && (!day || day === ahead[0]?.day) ? `<a class="btn" href="/app.html?supplier=${encodeURIComponent(u.username)}${day ? '&ahead=1' : ''}" target="_blank">Open its app</a>` : ''}
         <button class="btn ghost" data-act="reset" data-u="${esc(u.username)}">Reset password</button>
         <button class="btn ghost ${u.active ? 'danger' : ''}" data-act="${u.active ? 'disable' : 'enable'}" data-u="${esc(u.username)}">${u.active ? 'Disable' : 'Enable'}</button></div></div>`; }).join('')}</div>
     <div class="card" style="margin-top:16px;max-width:520px"><div class="card-head"><span class="card-title">Add an account by hand</span></div>
@@ -1005,10 +1128,10 @@ function supView() {
 
 // ---------- upload ----------
 function uploadView() {
-  $('view').innerHTML = `<div class="drop" id="drop">${svg('upload', 34)}<h3 style="margin:12px 0 6px">Drop today's plan here</h3>
+  $('view').innerHTML = `<div class="drop" id="drop">${svg('upload', 34)}<h3 style="margin:12px 0 6px">Drop a plan here: today's, or tomorrow's to prepare it</h3>
     <div class="muted">or click to choose the file · any tabs, any columns, in any order: you see what was read before it is uploaded</div></div><div id="preview" style="margin-top:16px"></div>
     ${hist?.days.length ? `<div class="card" style="margin-top:16px"><div class="card-head"><span class="card-title">All plans</span><span class="card-sub">the sheet of each day with its feedback</span></div>
-      <div class="plan-list">${[...hist.days].reverse().map((p) => `<div><div class="nm"><b>${weekday(p.day)} ${dayLabel(p.day)}</b><div class="muted" style="font-size:12.5px">${esc(p.filename)} · ${plural((hist.sites[p.day] || []).length, 'site')}</div></div><button class="btn ghost" data-exp="${p.id}">⇩ Export</button></div>`).join('')}</div></div>` : ''}`;
+      <div class="plan-list">${[...hist.days, ...ahead].reverse().map((p) => `<div><div class="nm"><b>${weekday(p.day)} ${dayLabel(p.day)}</b>${isAhead(p.day) ? ' <span class="flag">in preparation</span>' : p.day === live.plan.day ? ' <span class="flag" style="color:var(--good)">the current plan</span>' : ''}<div class="muted" style="font-size:12.5px">${esc(p.filename)} · ${plural((hist.sites[p.day] || []).length, 'site')}</div></div><button class="btn ghost" data-exp="${p.id}">⇩ Export</button></div>`).join('')}</div></div>` : ''}`;
   const d = $('drop');
   d.onclick = () => $('file').click();
   d.ondragover = (e) => { e.preventDefault(); d.classList.add('over'); };
@@ -1080,8 +1203,8 @@ function showPreview() {
     ${old ? '<div class="flag" style="margin-top:8px">This is not a new Excel file (.xlsx): the export will be one, without the colours. Save the plan as .xlsx to keep them.</div>' : ''}
     <label class="who" style="margin:14px 0 6px"><span>Plan date</span><input class="input" type="date" id="pday" style="width:auto" value="${pending.day}" max="${cairoDay(Date.now() + 30 * 864e5)}"></label>
     <div id="pnote" style="font-size:13px"></div>
-    ${said.length ? `<label class="check"><input type="checkbox" id="useSheet"><span><b>Count the Progress text in this sheet as feedback</b><br><span class="muted">${plural(said.length, 'row')} already ${said.length === 1 ? 'has' : 'have'} text. A site the supplier reported keeps the supplier's report.</span></span></label>
-    <details style="margin:8px 0 0 30px"><summary class="muted" style="cursor:pointer;font-size:12.5px">How the text is read</summary>${said.map((s) => `<div style="padding:6px 0;font-size:13px">${sidHtml(s.siteId)} ${pillSt(guessStatus(s.progress))} <span dir="auto">${esc(s.progress)}</span></div>`).join('')}</details>` : ''}
+    ${said.length ? `<div id="sheetBox"><label class="check"><input type="checkbox" id="useSheet"><span><b>Count the Progress text in this sheet as feedback</b><br><span class="muted">${plural(said.length, 'row')} already ${said.length === 1 ? 'has' : 'have'} text. A site the supplier reported keeps the supplier's report.</span></span></label>
+    <details style="margin:8px 0 0 30px"><summary class="muted" style="cursor:pointer;font-size:12.5px">How the text is read</summary>${said.map((s) => `<div style="padding:6px 0;font-size:13px">${sidHtml(s.siteId)} ${pillSt(guessStatus(s.progress))} <span dir="auto">${esc(s.progress)}</span></div>`).join('')}</details></div>` : ''}
     <div style="display:flex;gap:10px;margin-top:14px"><button class="btn primary" id="doUp" ${n ? '' : 'disabled'}>Upload</button><button class="btn ghost" id="noUp">Cancel</button></div></div>`;
   $('preview').querySelectorAll('[data-use]').forEach((b) => b.onchange = () => { const t = parsed.tabs[b.dataset.use]; pending.pick[tabId(t)] = b.checked; parsePlan(); showPreview(); });
   $('preview').querySelectorAll('[data-col]').forEach((b) => b.onchange = () => {
@@ -1090,16 +1213,19 @@ function showPreview() {
     if (v[0] === '=') { f.whole = v.slice(1); f.sbc = -1; } else f[b.dataset.col] = v === '' ? -1 : Number(v);
     pending.open.add(id); parsePlan(); showPreview();
   });
-  // the date decides: a later day becomes the plan suppliers see, the same day is a correction, an earlier day only adds to the history
+  // the date decides: today's plan is the one suppliers see, a day to come is prepared next to it until it starts, the same day again is a
+  // correction, an earlier day only adds to the history. The server follows the same rule (planOf in worker.js)
   const tell = () => {
-    const d = $('pday').value, now = live.plan?.day, there = hist.days.some((x) => x.day === d), kept = there ? (hist.sites[d] || []).filter((s) => s.last).length : 0, older = now && d < now;
+    const d = $('pday').value, t = cairoDay(), now = live.plan?.day, there = [...hist.days, ...ahead].some((x) => x.day === d), kept = there ? (hist.sites[d] || []).filter((s) => s.last).length : 0;
+    const goes = !now || (d <= t ? now > t || d >= now : now > t && d <= now), soon = !goes && d > now, older = !goes && d < now, far = Math.round((Date.parse(d) - Date.parse(t)) / 864e5);
     if (isDay(d)) pending.day = d;
     $('pnote').innerHTML = !isDay(d) ? '<span class="flag">Pick the date of this plan.</span>'
+      : soon ? `${there ? `Takes the place of the one that is being prepared for ${fullDay(d)}. ${cap(planName(now))} is not touched.` : `Prepared next to ${planName(now)}, which stays as it is. This one takes over by itself when ${fullDay(d)} starts, at 12 at night.`}${far > 1 ? ` <span class="flag">This date is ${far} days ahead - is it right?</span>` : ''}`
       : older ? `${there ? `Replaces the plan of ${dayLabel(d)} in the history and keeps its feedback.` : 'Goes into the history.'} Suppliers keep seeing the plan of ${dayLabel(now)}.`
       : there ? `A corrected copy of the current plan: it takes its place${kept ? `, and today's feedback is kept (${plural(kept, 'site')})` : ''}.`
-      : `A new day: suppliers see this plan now, and every site waits for new feedback.${d > cairoDay(Date.now() + 864e5) ? ` <span class="flag">This date is ahead of today - is it right?</span>` : ''}`;
-    $('doUp').disabled = !n || !isDay(d); $('doUp').textContent = older ? 'Add to the history' : there ? 'Update the current plan' : "Make this today's plan";
-    if ($('useSheet')) $('useSheet').checked = pending.count ?? !!older;
+      : `A new day: suppliers see this plan now, and every site waits for new feedback.${far > 1 ? ` <span class="flag">This date is ${far} days ahead - is it right?</span>` : ''}`;
+    $('doUp').disabled = !n || !isDay(d); $('doUp').textContent = older ? 'Add to the history' : soon ? `${there ? 'Update' : 'Prepare'} ${planName(d)}` : there ? 'Update the current plan' : `Make this ${d === t ? "today's" : 'the current'} plan`;
+    if ($('useSheet')) { $('sheetBox').hidden = soon; $('useSheet').checked = !soon && (pending.count ?? !!older); } // nothing was done yet on a day to come
   };
   $('pday').oninput = tell; tell();
   if ($('useSheet')) $('useSheet').onchange = () => { pending.count = $('useSheet').checked; };
@@ -1110,7 +1236,7 @@ function showPreview() {
       const bytes = new Uint8Array(pending.buf); let bin = '';
       for (let i = 0; i < bytes.length; i += 0x8000) bin += String.fromCharCode.apply(null, bytes.subarray(i, i + 0x8000));
       const r = await api('/api/admin/plan', { method: 'POST', body: { filename: file.name, fileB64: btoa(bin), tabs: used.map(({ titles, left, hiddenRows, hiddenTab, roles, ...t }) => t), day: pending.day, sheetFeedback: !!$('useSheet')?.checked } });
-      toast(`Plan of ${dayLabel(r.day)} uploaded: ${r.sites} sites${r.fromSheet ? ` · ${r.fromSheet} with text from the sheet` : ''}${r.newSuppliers.length + r.newOwners.length ? ` · new logins: ${[...r.newSuppliers, ...r.newOwners].join(', ')}` : ''}`);
+      toast(`${!r.live && r.day > live.plan?.day ? `${cap(planName(r.day))} is in preparation` : `Plan of ${dayLabel(r.day)} uploaded`}: ${r.sites} sites${r.fromSheet ? ` · ${r.fromSheet} with text from the sheet` : ''}${r.newSuppliers.length + r.newOwners.length ? ` · new logins: ${[...r.newSuppliers, ...r.newOwners].join(', ')}` : ''}`);
       pending = null; view = 'dash'; day = r.live ? null : r.day; history.replaceState({ v: view, day }, ''); await load(); scrollTo(0, 0);
     } catch (e) { toast(e.message, true); $('doUp').disabled = false; }
   };
@@ -1220,14 +1346,16 @@ api('/api/me').then((m) => {
   $('role').textContent = boss ? 'Admin panel' : `${m.display} · my sites`; $('goUpload').hidden = !boss;
   return load().then(() => loadReqs()).then(render).catch(() => {});
 }).catch(() => {});
-setInterval(() => { if (!document.hidden && !typing()) load(true); }, 60000);
+const busy = () => /^(INPUT|SELECT|TEXTAREA)$/.test(document.activeElement?.tagName) || $('shade').classList.contains('open') || unsent();
+const tick = () => { if (!document.hidden && live && (!typing() || (cairoDay() !== loadedOn && !busy()))) load(true); }; // a new day started: the plan that was being prepared is the current one now
+setInterval(tick, 60000);
 const pollReqs = async () => { // a half-written reply is never wiped
   if (!live || !(await loadReqs().catch(() => false))) return;
   const writing = unsent() || [...document.querySelectorAll('[data-reply]')].some((i) => i.value);
   if (!typing() && !writing) render(); else navRender();
 };
 setInterval(pollReqs, 30000);
-document.addEventListener('visibilitychange', () => { if (!document.hidden) pollReqs(); });
+document.addEventListener('visibilitychange', () => { if (!document.hidden) { pollReqs(); if (cairoDay() !== loadedOn) tick(); } });
 </script>
 </body>
 </html>

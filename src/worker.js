@@ -1,7 +1,7 @@
 // LTE Site Tracker - Cloudflare Worker (API) + static pages from /public (packed by scripts/embed.mjs)
 import STATIC from './static.js';
 import { keepPhoto, servePhoto, takeWaiting, withLinks } from './photos.js';
-import { cairoDay, gateOf, guessDay, guessStatus, headRank, isDay, isHidden, ownerIn, people, SHEET } from '../public/js/shared.js';
+import { cairoDay, fromDay, gateOf, guessDay, guessStatus, headRank, isDay, isHidden, ownerIn, people, SHEET } from '../public/js/shared.js';
 import { loopAdmin, sync } from './loop.js';
 import { addresses, CASES, phoneOf, showAddresses } from '../public/js/mail.js';
 const DEFAULT_PASSWORD = '1234';
@@ -66,12 +66,12 @@ async function ensureSchema(env) {
 
 // a slid row can show the supplier's name under the owner header: that is not an owner
 const realOwners = (rows) => { const sups = new Set(rows.map((r) => r.u)); return rows.map((r) => (people(r.o).some((n) => sups.has(loginName(n))) ? { ...r, o: '' } : r)); };
-// Who follows each site of a plan. rows: { j: kind:site, u: supplier, o: owner written in the sheet }
-function ownerStatements(env, rows, day, managers) {
+// Who follows each site of a plan. rows: { j: kind:site, u: supplier, o: owner written in the sheet }; held: sites that stay as they are for now
+function ownerStatements(env, rows, day, managers, held = new Set()) {
   const ofSite = {}, ofSup = {};
   for (const r of rows) if (r.o) { ofSite[r.j.split(':')[1]] = r.o; if (r.u) (ofSup[r.u] ||= new Map()).set(r.o.toLowerCase(), r.o); }
   const only = (u) => (ofSup[u]?.size === 1 ? [...ofSup[u].values()][0] : '');
-  const all = rows.map((r) => ({ ...r, s: managers[r.u] || '', g: r.o ? '' : ofSite[r.j.split(':')[1]] || only(r.u) })), out = [];
+  const all = rows.map((r) => ({ ...r, s: managers[r.u] || '', g: r.o ? '' : ofSite[r.j.split(':')[1]] || only(r.u) })).filter((r) => !held.has(r.j)), out = [];
   for (let i = 0; i < all.length; i += 300) {
     out.push(env.DB.prepare(`INSERT INTO site_owner (site_key, supplier, plan_owner, plan_day, sup_owner, guess, updated_at)
       SELECT value->>'j', value->>'u', value->>'o', ?2, value->>'s', value->>'g', ?3 FROM json_each(?1) WHERE true
@@ -147,18 +147,34 @@ async function readSession(env, req) {
 
 const cookie = (token, maxAge) => `lte_s=${encodeURIComponent(token)}; Path=/; Max-Age=${maxAge}; HttpOnly; Secure; SameSite=Lax`;
 
-// Every plan has a day (summary.day). The plan of the latest day is the one suppliers see; older days are the history.
+// Every plan has a day (summary.day). The plan suppliers work on is the one of today, or of the last day before it; older days are the history.
+// A plan of a day that has not come yet waits next to it, to be prepared (nextPlan), and takes over by itself when its day starts in Cairo.
 // Uploading a day again corrects it: the new sheet takes over and the feedback stays, because feedback is always
 // stored under the first upload of its day (summary.baseId, or the plan itself).
 const DAY = "json_extract(summary, '$.day')";
 async function planOf(env, day) {
   const cols = 'SELECT id, filename, uploaded_at, uploaded_by, summary FROM plans';
   const p = isDay(day) ? await env.DB.prepare(`${cols} WHERE ${DAY}=? ORDER BY id DESC LIMIT 1`).bind(day).first()
-    : await env.DB.prepare(`${cols} ORDER BY ${DAY} DESC, id DESC LIMIT 1`).first();
+    : await env.DB.prepare(`${cols} WHERE ${DAY}<=? ORDER BY ${DAY} DESC, id DESC LIMIT 1`).bind(cairoDay()).first()
+      || await env.DB.prepare(`${cols} ORDER BY ${DAY}, id DESC LIMIT 1`).first(); // nothing but days to come: the nearest one
   if (p) { p.summary = JSON.parse(p.summary); p.base = p.summary.baseId || p.id; p.day = p.summary.day; }
   return p;
 }
-const currentPlan = (env) => planOf(env, null);
+async function currentPlan(env) {
+  const p = await planOf(env, null);
+  if (p?.summary.wait) { // its day has started: what it says about the owners of sites that were in the plan before it too counts from now on
+    const { results } = await env.DB.prepare('SELECT kind, site_id, supplier, data FROM sites WHERE plan_id=?').bind(p.id).all();
+    const rows = realOwners(results.map((r) => ({ j: `${r.kind}:${r.site_id}`, u: r.supplier, o: ownerIn(JSON.parse(r.data)) })));
+    await env.DB.batch([...ownerStatements(env, rows, p.day, await setting(env, 'managers', {})), env.DB.prepare("UPDATE plans SET summary = json_remove(summary, '$.wait') WHERE id=?").bind(p.id)]);
+    delete p.summary.wait;
+  }
+  return p;
+}
+// the nearest day after the current plan
+async function nextPlan(env, plan) {
+  const n = plan && await env.DB.prepare(`SELECT MIN(${DAY}) day FROM plans WHERE ${DAY} > ?`).bind(plan.day).first();
+  return n?.day ? planOf(env, n.day) : null;
+}
 const isToday = (f, plan) => f.plan_id === plan.base;
 
 async function hiddenColumns(env) {
@@ -201,7 +217,7 @@ const photoStatements = (env, photos, about, bind, job, supplier) => photos.map(
 
 const ownOf = async (env, me) => (me.role !== 'owner' ? null : JSON.stringify((await env.DB.prepare('SELECT DISTINCT owner FROM site_owner').all()).results
   .map((r) => r.owner).filter((o) => people(o).some((n) => loginName(n) === me.username))));
-const LEND = { setting, putSetting, now, DAY, clearanceStatement, ownOf, firstPassword, randHex, json, fail }; // what src/loop.js uses of this file
+const LEND = { setting, putSetting, now, DAY, clearanceStatement, ownOf, firstPassword, randHex, json, fail, currentPlan, loginName }; // what src/loop.js uses of this file
 
 async function handle(req, env) {
   const url = new URL(req.url);
@@ -263,9 +279,12 @@ async function handle(req, env) {
   // ---------------- supplier ----------------
   if (me.role === 'owner' && ['/api/my/sites', '/api/my/request'].includes(path)) return fail('For suppliers only', 403);
   if (path === '/api/my/sites' && method === 'GET') {
-    const plan = await currentPlan(env);
-    if (!plan) return json({ plan: null, tabs: [], sites: [], requests: [] });
+    const cur = await currentPlan(env);
+    if (!cur) return json({ plan: null, tabs: [], sites: [], requests: [] });
     const sup = me.role === 'admin' ? loginName(url.searchParams.get('supplier')) : me.username;
+    // ?ahead=1: the plan of the next day, to look at before it starts
+    const soon = await nextPlan(env, cur), nSoon = soon ? (await env.DB.prepare('SELECT COUNT(*) n FROM sites WHERE plan_id=? AND supplier=?').bind(soon.id, sup).first()).n : 0;
+    const ahead = url.searchParams.get('ahead') === '1' && nSoon > 0, plan = ahead ? soon : cur;
     const { results } = await env.DB.prepare('SELECT site_key, tab_key, kind, site_id, last4, data, flags FROM sites WHERE plan_id=? AND supplier=? ORDER BY kind, site_id')
       .bind(plan.id, sup).all();
     const hidden = isHidden(await hiddenColumns(env));
@@ -281,13 +300,13 @@ async function handle(req, env) {
     const sites = results.map((s) => {
       const data = JSON.parse(s.data);
       const fields = Object.entries(data).filter(([h, v]) => v && !hidden(h) && !/^column [a-z]+$/i.test(h));
-      const f = last[s.site_key], job = `${s.kind}:${s.site_id}`, gate = gateOf(data, clearance[job], plan.day);
+      const f = last[s.site_key], job = `${s.kind}:${s.site_id}`, gate = gateOf(data, ahead ? fromDay(clearance[job], plan.day) : clearance[job], plan.day);
       return { key: s.site_key, tab: s.tab_key, kind: s.kind, siteId: s.site_id, last4: s.last4, fields, shifted: s.flags.includes('columns_shifted'), gate, mail: gate.access === 'clear' ? mails[job] || null : null,
         last: f ? { status: f.status, text: f.text, at: f.created_at, day: f.day, today: isToday(f, plan) } : null };
     });
     const { results: requests } = await env.DB.prepare('SELECT id, kind, site_id, text, created_at, state, reply, closed_at FROM requests WHERE supplier=? ORDER BY id DESC LIMIT 200').bind(sup).all();
     const pr = await photosOf(env, requests.map((r) => 'r:' + r.id));
-    return json({ plan: { id: plan.id, filename: plan.filename, uploadedAt: plan.uploaded_at }, tabs, sites, requests: requests.map((r) => ({ ...r, photos: (r.state !== 'open' && pr['r:' + r.id]) || [] })), files: env.FILES_URL || '' });
+    return json({ plan: { id: plan.id, filename: plan.filename, uploadedAt: plan.uploaded_at, day: plan.day }, day: cur.day, today: cairoDay(), ahead, next: nSoon ? { day: soon.day, n: nSoon } : null, tabs, sites, requests: requests.map((r) => ({ ...r, photos: (r.state !== 'open' && pr['r:' + r.id]) || [] })), files: env.FILES_URL || '' });
   }
 
   if (path === '/api/my/history' && method === 'GET') {
@@ -324,6 +343,7 @@ async function handle(req, env) {
     if (!STATUSES.includes(status) || (status === 'access_ok' && !office)) return fail('Pick a status');
     const plan = await planOf(env, office ? day : null); // only the office can correct an earlier day
     if (!plan) return fail('No plan yet');
+    if (office && plan.day > cairoDay() && plan.day > (await currentPlan(env)).day) return fail('This day has not started yet: there is nothing to report on it');
     const site = await env.DB.prepare('SELECT site_key, site_id, kind, supplier FROM sites WHERE plan_id=? AND site_key=?').bind(plan.id, String(key || '')).first();
     if (!site) return fail('This site is not in today\'s plan', 404);
     if (office ? !(await allMine([`${site.kind}:${site.site_id}`])) : site.supplier !== me.username) return fail('This site is not yours', 403);
@@ -348,11 +368,12 @@ async function handle(req, env) {
 
   // the supplier asks the office for something on one of its sites
   if (path === '/api/my/request' && method === 'POST') {
-    const { key, text } = await req.json().catch(() => ({}));
+    const { key, text, ahead } = await req.json().catch(() => ({}));
     const clean = cleanText(text, 1000);
     if (!clean) return fail('Write what you need · اكتب الطلب');
-    const plan = await currentPlan(env);
-    const site = plan && await env.DB.prepare('SELECT site_key, site_id, kind, supplier FROM sites WHERE plan_id=? AND site_key=?').bind(plan.id, String(key || '')).first();
+    const find = (p) => p && env.DB.prepare('SELECT site_key, site_id, kind, supplier FROM sites WHERE plan_id=? AND site_key=?').bind(p.id, String(key || '')).first();
+    let plan = await currentPlan(env), site = ahead ? null : await find(plan);
+    if (plan && !site) { plan = await nextPlan(env, plan); site = await find(plan); } // something the next day needs
     if (!site) return fail('This site is not in today\'s plan', 404);
     if (me.role !== 'admin' && site.supplier !== me.username) return fail('This site is not yours', 403);
     // the same request pressed twice is one request
@@ -373,8 +394,10 @@ async function handle(req, env) {
     if (!body || !Array.isArray(body.tabs) || !body.fileB64) return fail('Upload is missing the file or its tabs');
     const day = isDay(body.day) ? body.day : guessDay(body.filename) || cairoDay();
     if (day > cairoDay(Date.now() + 31 * 864e5)) return fail('This date is too far ahead. Check the plan date');
-    const same = await planOf(env, day); // this day was uploaded before: this sheet corrects it
-    const summary = { day, ...(same ? { baseId: same.base } : {}),
+    const same = await planOf(env, day), cur = await currentPlan(env); // same: this day was uploaded before, so this sheet corrects it
+    // a day to come is prepared next to the current plan, which goes on as it is: also who follows its sites
+    const ahead = !!cur && day > cur.day && day > cairoDay(), held = new Set(ahead ? (await env.DB.prepare("SELECT kind || ':' || site_id k FROM sites WHERE plan_id=?").bind(cur.id).all()).results.map((r) => r.k) : []);
+    const summary = { day, ...(same ? { baseId: same.base } : {}), ...(ahead && body.tabs.some((t) => t.sites.some((s) => held.has(`${t.kind}:${s.siteId}`))) ? { wait: 1 } : {}),
       tabs: body.tabs.map((t) => ({ key: t.key, sheet: t.sheet, kind: t.kind, label: t.label, headerRow: t.headerRow,
         headers: t.headers, progressCol: t.progressCol, progressAdded: t.progressAdded, skipped: t.skipped, notes: t.notes, count: t.sites.length,
         ...(t.across ? { across: true } : {}), ...(t.cells ? { cells: t.cells } : {}), ...(t.head ? { head: t.head } : {}) })) };
@@ -410,12 +433,12 @@ async function handle(req, env) {
           FROM json_each(?2)`).bind(planId, JSON.stringify(all.slice(i, i + 300))));
       }
       const accounts = await accountStatements(env, suppliers, follow.flatMap((r) => people(r.o)));
-      stmts.push(...accounts.stmts, ...ownerStatements(env, follow, day, await setting(env, 'managers', {})));
+      stmts.push(...accounts.stmts, ...ownerStatements(env, follow, day, await setting(env, 'managers', {}), held));
       created = accounts.fresh;
       // Progress already written in the sheet, when the admin asks to count it: the feedback of sites nobody reported here
       const base = same ? same.base : planId;
       stmts.push(env.DB.prepare('DELETE FROM feedback WHERE plan_id=? AND author=?').bind(base, SHEET)); // read again from the new sheet
-      if (body.sheetFeedback) {
+      if (body.sheetFeedback && !ahead) { // nothing was done yet on a day to come
         const said = all.filter((r) => cleanText(r.p, 1000)).map((r) => ({ k: r.k, s: r.s, u: r.u, st: guessStatus(r.p), t: cleanText(r.p, 1000) }));
         fromSheet = said.length;
         for (let i = 0; i < said.length; i += 300) {
@@ -439,6 +462,7 @@ async function handle(req, env) {
       : await env.DB.prepare("SELECT username, display, role FROM users WHERE role='supplier' AND username IN (SELECT supplier FROM site_owner WHERE owner IN (SELECT value FROM json_each(?)))").bind(own).all();
     const hidden = await hiddenColumns(env), managers = own === null ? await setting(env, 'managers', {}) : {};
     if (!plan) return json({ plan: null, sites: [], log: [], users, hidden, managers });
+    const soon = await nextPlan(env, plan); // an open page learns from it that the plan of a day to come was uploaded or corrected
     const { results: sites } = await env.DB.prepare(`SELECT s.site_key, s.tab_key, s.sheet, s.kind, s.excel_row, s.site_id, s.last4, s.supplier, s.data, s.progress, s.flags, COALESCE(o.owner, '') owner, o.set_owner
       FROM sites s LEFT JOIN site_owner o ON o.site_key = s.kind || ':' || s.site_id WHERE s.plan_id = ?1 AND (?2 IS NULL OR o.owner IN (SELECT value FROM json_each(?2)))`).bind(plan.id, own).all();
     const last = await latestFeedback(env, plan, null);
@@ -447,7 +471,7 @@ async function handle(req, env) {
     return json({
       plan: { id: plan.id, filename: plan.filename, uploadedAt: plan.uploaded_at, uploadedBy: plan.uploaded_by, ...plan.summary, baseId: plan.base },
       sites: sites.map((s) => ({ ...s, data: JSON.parse(s.data), flags: s.flags ? s.flags.split(',') : [], last: last[s.site_key] || null })),
-      log, users, hidden, managers,
+      log, users, hidden, managers, next: soon && { id: soon.id, day: soon.day },
     });
   }
 
@@ -487,14 +511,18 @@ async function handle(req, env) {
     return json({ requests: results.map((r) => ({ ...r, photos: (r.state !== 'open' && pr['r:' + r.id]) || [] })), clearance, fid, loop, files: env.FILES_URL || '' });
   }
   if (path === '/api/admin/clearance' && method === 'POST') {
-    const { items } = await req.json().catch(() => ({}));
-    const plan = await currentPlan(env);
+    const { items, plan: of } = await req.json().catch(() => ({}));
+    const cur = await currentPlan(env), plan = isDay(of) && cur && of > cur.day ? await planOf(env, of) : cur; // `plan`: a day to come that is being prepared
     // `day` with a closed CR: the day of the work it was for
     const list = !plan ? [] : (Array.isArray(items) ? items : []).slice(0, 2000).filter((x) => /^\w+:\S/.test(x?.key || '')).map((x) => ({ k: String(x.key).slice(0, 120),
       ...(['wait', 'approved', 'closed'].includes(x.cr) ? { cr: x.cr } : {}), ...(x.cr === 'closed' && isDay(x.day) && x.day <= plan.day ? { d: x.day } : {}), ...(['wait', 'clear', 'problem'].includes(x.access) ? { access: x.access } : {}),
       ...(typeof x.note === 'string' ? { note: cleanText(x.note, 300) } : {}), ...(Number.isInteger(x.sent) ? { sent: x.sent } : {}) })).filter((x) => ['cr', 'access', 'note', 'sent'].some((f) => f in x));
     if (!plan || !list.length) return fail('Nothing to change');
     if (!(await allMine(list.map((x) => x.k)))) return fail('This site is not yours', 403);
+    if (plan !== cur) { // CR and access are kept once per site: what is prepared may not change what today's work stands on
+      const both = await env.DB.prepare("SELECT site_id FROM sites WHERE plan_id=? AND kind || ':' || site_id IN (SELECT value->>'k' FROM json_each(?)) LIMIT 1").bind(cur.id, JSON.stringify(list)).first();
+      if (both) return fail(`${both.site_id} is in the plan of ${cur.day} too. Its CR and access for ${plan.day} can be set once that day starts`);
+    }
     await setClearance(env, list, plan.day, me.display);
     return json({ ok: true, n: list.length });
   }
@@ -518,9 +546,10 @@ async function handle(req, env) {
   if (path === '/api/admin/mail' && method === 'GET') {
     // the names list holds people's phone numbers: it stays closed to a login anybody could guess
     const names = await setting(env, 'mail_names', null), shut = !!names && await firstPassword(me), mine = await setting(env, 'mail_me:' + me.username, null);
-    const { results: made } = await env.DB.prepare(`SELECT m.site_key key, m.site_id site, m.supplier sbc, m.cr, m.name, m.phone, m.created_at at, COALESCE(u.display, m.created_by) who
-      FROM mails m LEFT JOIN users u ON u.username = m.created_by WHERE m.id IN (SELECT MAX(id) FROM mails GROUP BY site_key)
-      AND (?1 IS NULL OR m.created_by = ?2 OR m.site_key IN (SELECT site_key FROM site_owner WHERE owner IN (SELECT value FROM json_each(?1)))) ORDER BY m.id DESC LIMIT 3000`).bind(own, me.username).all();
+    // the last one of each site for each day of work. One that does not say its day was made for the next 8 in the morning, when it left
+    const { results: made } = await env.DB.prepare(`SELECT m.site_key key, m.site_id site, m.supplier sbc, m.cr, m.name, m.phone, m.created_at at, m.day, COALESCE(u.display, m.created_by) who
+      FROM mails m LEFT JOIN users u ON u.username = m.created_by WHERE m.id IN (SELECT MAX(id) FROM mails GROUP BY site_key, day)
+      AND (?1 IS NULL OR m.created_by = ?2 OR m.site_key IN (SELECT site_key FROM site_owner WHERE owner IN (SELECT value FROM json_each(?1)))) ORDER BY m.id DESC LIMIT 3000`).bind(own, me.username).all(); for (const m of made) m.day ||= cairoDay(Date.parse(m.at) + 16 * 36e5);
     // whose turn was long ago comes first when the page picks names: the last day each phone was in an e-mail, whoever made it
     const { results: used } = shut ? { results: [] } : await env.DB.prepare("SELECT phone, MAX(created_at) at FROM mails WHERE phone <> '' GROUP BY phone").all();
     return json({ set: await setting(env, 'mail', {}), used: Object.fromEntries(used.map((u) => [u.phone, cairoDay(u.at)])), names: shut ? [] : names?.list || [], namesAt: names?.at || '', count: names?.list.length || 0, shut, me: mine || { name: me.role === 'admin' ? '' : me.display, phone: '', cc: '' }, made: shut ? made.map((m) => ({ ...m, name: '', phone: '' })) : made });
@@ -555,10 +584,10 @@ async function handle(req, env) {
   // which sites an e-mail was made for
   if (path === '/api/admin/mails' && method === 'POST') {
     const { items } = await req.json().catch(() => ({}));
-    const list = (Array.isArray(items) ? items : []).slice(0, 1000).map((x) => ({ k: cleanText(x?.key, 120), s: cleanText(x?.site, 60), u: cleanText(x?.sbc, 80), c: cleanText(x?.cr, 20), n: cleanText(x?.name, 80), p: cleanText(x?.phone, 40) })).filter((x) => /^\w+:\S/.test(x.k) && x.s && x.c);
+    const list = (Array.isArray(items) ? items : []).slice(0, 1000).map((x) => ({ k: cleanText(x?.key, 120), s: cleanText(x?.site, 60), u: cleanText(x?.sbc, 80), c: cleanText(x?.cr, 20), n: cleanText(x?.name, 80), p: cleanText(x?.phone, 40), d: isDay(x?.day) ? x.day : '' })).filter((x) => /^\w+:\S/.test(x.k) && x.s && x.c);
     if (!list.length) return fail('Nothing to note');
-    const at = now(), r = await env.DB.prepare(`INSERT INTO mails (site_key, site_id, supplier, cr, name, phone, created_at, created_by)
-      SELECT value->>'k', value->>'s', value->>'u', value->>'c', value->>'n', value->>'p', ?2, ?3 FROM json_each(?1)
+    const at = now(), r = await env.DB.prepare(`INSERT INTO mails (site_key, site_id, supplier, cr, name, phone, day, created_at, created_by)
+      SELECT value->>'k', value->>'s', value->>'u', value->>'c', value->>'n', value->>'p', value->>'d', ?2, ?3 FROM json_each(?1)
       WHERE ?4 IS NULL OR NOT EXISTS (SELECT 1 FROM site_owner o WHERE o.site_key = value->>'k' AND o.owner NOT IN (SELECT value FROM json_each(?4)))`).bind(JSON.stringify(list), at, me.username, own).run();
     return json({ ok: true, n: r.meta.changes, at, who: me.display });
   }

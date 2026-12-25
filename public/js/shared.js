@@ -56,6 +56,8 @@ export function gateOf(data, row, day) {
   let access = row?.access; if (!access || (day > row.access_day && access !== 'clear' && accessSheet === 'clear')) access = accessSheet;
   return { cr, access, crText, accessText, note: row?.note || '', ready: cr === 'approved' && access === 'clear' };
 }
+// for a day that is still being prepared: what was said for the days before it (an access is for its own day) does not count
+export const fromDay = (row, day) => (row ? { ...row, cr: row.cr_day >= day ? row.cr : null, access: row.access_day >= day ? row.access : null } : row);
 
 // ---- what a column of the plan is, by its header. Each kind of column has a few tests, the surest first: when two columns fit, the surer wins.
 // Headers come in any language and spelling: "Site_ID", "SITE NAME ", "كود الموقع", "Sub-contractor".

@@ -1,5 +1,6 @@
 // npm run test:api - the whole server flow. Needs a clean LOCAL copy running on this machine (see README); never the live one.
 import { parseSheet } from '../public/js/parser.js';
+import { cairoDay } from '../public/js/shared.js';
 import { makePlan, parse } from './plan.mjs';
 const B='http://127.0.0.1:'+(process.env.PORT||8787); let ok=0; const t=(n,c,x='')=>{console.log(c?'  ok ':'FAIL ',n,x);c?ok++:process.exitCode=1;};
 const raw=(p,b,tk)=>fetch(B+p,{method:b?'POST':'GET',headers:{authorization:'Bearer '+tk,'content-type':'application/json'},body:b&&JSON.stringify(b)});
@@ -10,7 +11,7 @@ const up=(tabs=p.tabs,filename='plan 23-12.xlsx',x={})=>call('/api/admin/plan',{
 const exp=async()=>(await call('/api/admin/export')).rows.filter(r=>r.feedback);
 const fb=(key,status,text,k)=>call('/api/my/feedback',{key,status,text},k);
 // ---- days: the date of a plan decides what it is
-const D=(n)=>new Date(Date.now()+n*864e5).toISOString().slice(0,10), hist=()=>call('/api/admin/history'), dayRows=async(d)=>JSON.parse((await hist()).sites[d]);
+const D=(n)=>cairoDay(Date.now()+n*864e5), hist=()=>call('/api/admin/history'), dayRows=async(d)=>JSON.parse((await hist()).sites[d]);
 const S1='cband:LCAIE20001', S2='refarm:LDELE30001';
 await up(p.tabs,'plan.xlsx',{day:D(-1)}); await fb(S1,'working','a'); await fb(S1,'done','b'); await fb(S2,'access','c');
 let o=await call('/api/admin/overview'); const isToday=s=>s.last&&s.last.plan_id===o.plan.baseId, n=()=>o.sites.filter(isToday).length;
@@ -105,11 +106,27 @@ t('a new name in the plan moves it; two names, both see it',(await see(mo)).leng
 t('... with everything reported before',JSON.parse((await call('/api/admin/history',null,sa)).sites[D(-1)]).length===1); await give([S1],'Mona Ali'); await give([S1],''); t('and back to the plan',(await see(sa)).length===1&&(await see(mo)).length===1);
 await call('/api/admin/settings',{manager:{supplier:'Afro',name:'Nobody Yet'}}); t('the owner set for a company is only for sites the plan gives to nobody',(await see((await login('nobody yet')).token)).map(s=>s.site_id).sort().join()==='LCAIW20003,LDELE30001'); await call('/api/admin/settings',{manager:{supplier:'Afro',name:''}});
 await up(p.tabs,'plan.xlsx',{day:D(0)}); o=await call('/api/admin/overview');
-const live=o.plan.id; const bad={...p.tabs[0],sites:[{siteId:'LCAIE20036',supplier:'Afro',excelRow:null}]}; const e=await up([bad],'bad.xlsx',{day:D(1)}); o=await call('/api/admin/overview');
+const live=o.plan.id; const bad={...p.tabs[0],sites:[{siteId:'LCAIE20036',supplier:'Afro',excelRow:null}]}; const e=await up([bad],'bad.xlsx',{day:D(0)}); o=await call('/api/admin/overview');
 t('failed upload leaves the live plan alone',!!e.error&&o.plan.id===live&&o.sites.length===6);
+// ---- the plan of a day to come waits next to the current one, to be prepared
+const N1='cband:LCAIE20091', c0=p.tabs.find(x=>x.key==='cband'), s0=c0.sites.find(s=>s.siteId==='LCAIE20001'), mineNow=(await see(mo)).map(s=>s.site_key).join(), sNow=(await see(sa)).map(s=>s.site_key).join(), was1=(await see(A)).find(s=>s.site_key===S1).owner;
+const tomorrow=(sites)=>[{...c0,sites:sites.map(([siteId,owner,progress=''])=>({...s0,siteId,key:undefined,progress,data:{...s0.data,owner}}))}]; await fb(S1,'working','today',af); await cl({key:S1,cr:'approved',access:'clear'});
+const tm=await up(tomorrow([['LCAIE20001','Mona Ali','said in the sheet'],['LCAIE20091','Sara Adel']]),'tomorrow.xlsx',{day:D(1),sheetFeedback:true}); o=await call('/api/admin/overview'); my=await call('/api/my/sites',null,af);
+t('tomorrow\'s plan leaves today\'s where it is',tm.live===false&&o.plan.id===live&&o.next.day===D(1)&&o.next.id===tm.planId&&my.plan.id===live&&!my.ahead&&my.day===D(0)&&my.sites.some(s=>s.key===S1&&s.last?.today)&&(await exp()).some(r=>r.key==='LCAIE20001')); t('... and what its sheet says is no report yet',tm.fromSheet===0);
+const soon=await call('/api/my/sites?ahead=1',null,af), redS=await call('/api/my/sites?ahead=1',null,red), g0=(x)=>x.sites.find(s=>s.key===S1).gate;
+t('the supplier can look at it',my.next.day===D(1)&&my.next.n===2&&soon.ahead===true&&soon.plan.day===D(1)&&soon.sites.map(s=>s.key).join()===[S1,N1].join()&&soon.sites.every(s=>!s.last?.today)&&redS.ahead===false&&redS.next===null&&redS.plan.id===live);
+t('... with a CR and an access of its own',g0(my).ready&&g0(soon).cr==='wait'&&g0(soon).access==='wait');
+t('nobody can report on it before it starts',(await raw('/api/my/feedback',{key:S1,status:'done',text:'x',day:D(1)},A)).status===400&&(await raw('/api/my/feedback',{key:N1,status:'done',text:'x',day:D(1)},af)).status===404&&!(await dayRows(D(1))).some(r=>r[8]));
+await call('/api/my/request',{key:N1,text:'a crane'},af); await call('/api/my/request',{key:S1,text:'for the next day',ahead:1},af); await call('/api/my/request',{key:S1,text:'for now'},af); const rq2=(await call('/api/admin/requests')).requests, dayOf=(x)=>rq2.find(r=>r.text===x)?.day;
+t('... but it can ask for what the day needs',dayOf('a crane')===D(1)&&dayOf('for the next day')===D(1)&&dayOf('for now')===D(0));
+const cl2=(x,k=A)=>raw('/api/admin/clearance',{items:[x],plan:D(1)},k); t('CR of a site of tomorrow only',(await cl2({key:N1,cr:'approved'})).status===200&&(await row(N1)).cr_day===D(1)&&(await call('/api/my/sites?ahead=1',null,af)).sites.find(s=>s.key===N1).gate.cr==='approved');
+t('... and not of one that today stands on',(await cl2({key:S1,cr:'wait'})).status===400&&(await row(S1)).cr==='approved'&&(await row(S1)).cr_day===D(0));
+t('who follows today\'s sites stays until the day starts',(await see(mo)).map(s=>s.site_key).join()===mineNow&&(await see(A)).find(s=>s.site_key===S1).owner===was1&&(await see(sa)).map(s=>s.site_key).join()===sNow); t('... a new site has its owner at once',(await call('/api/admin/overview?day='+D(1),null,sa)).sites.some(s=>s.site_key===N1));
+await note([{...it(N1),cr:'701',day:D(0)}]); await note([{...it(N1),cr:'702',day:D(1)}]); await note([{...it(N1),cr:'703',day:D(1)}]); t('an e-mail for today is not one for tomorrow',(await mail()).made.filter(x=>x.key===N1).map(x=>x.day+x.cr).join()===[D(1)+'703',D(0)+'701'].join());
+const tm2=await up(tomorrow([['LCAIE20092','Sara Adel']]),'tomorrow 2.xlsx',{day:D(1)}); await up(tomorrow([['LCAIE20093','Sara Adel']]),'later.xlsx',{day:D(3)}); o=await call('/api/admin/overview'); t('it can be corrected, and more days can wait',tm2.live===false&&o.plan.id===live&&o.next.id===tm2.planId&&(await hist()).days.slice(-3).map(d=>d.day).join()===[D(0),D(1),D(3)].join()&&(await call('/api/my/sites',null,af)).next.n===1);
 const big={...p.tabs[0],sites:Array.from({length:700},(_,i)=>({...p.tabs[0].sites[1],siteId:'LCAIE'+(30000+i),key:undefined,supplier:'Sup '+(i%25)}))};
-const t0=Date.now(); const b=await up([big],'big.xlsx',{day:D(1)}); o=await call('/api/admin/overview'); t('700 sites, 25 new suppliers',b.sites===700&&b.newSuppliers.length===25&&o.sites.length===700,(Date.now()-t0)+'ms'); t('new supplier logs in',(await login('SUP 7')).s===200);
-const ar={...parseSheet('C-Band',[['Site Name','SBC'],['LCAIE20035','شركة النور']]),key:'cband'}; await up([ar],'ar.xlsx',{day:D(2)}); const al=await login('شركة النور'); const am=al.token&&await call('/api/my/sites',null,al.token);
+const t0=Date.now(); const b=await up([big],'big.xlsx',{day:D(0)}); o=await call('/api/admin/overview'); t('700 sites, 25 new suppliers',b.sites===700&&b.newSuppliers.length===25&&o.sites.length===700,(Date.now()-t0)+'ms'); t('new supplier logs in',(await login('SUP 7')).s===200);
+const ar={...parseSheet('C-Band',[['Site Name','SBC'],['LCAIE20035','شركة النور']]),key:'cband'}; await up([ar],'ar.xlsx',{day:D(0)}); const al=await login('شركة النور'); const am=al.token&&await call('/api/my/sites',null,al.token);
 t('Arabic supplier name works',al.s===200&&am.sites.length===1);
 t('other supplier cannot write',(await raw('/api/my/feedback',{key:'cband:LCAIE20035',status:'done'},af)).status===403); t('supplier cannot reach admin',(await raw('/api/admin/overview',null,af)).status===403); t('no login, no data',(await raw('/api/my/sites',null,'x')).status===401);
 await fb('cband:LCAIE20035','done','bad\u0001char \ud83d x',al.token); t('text safe for Excel',(await exp())[0].feedback.text==='bad char x');

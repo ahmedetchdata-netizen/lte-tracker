@@ -19,7 +19,8 @@ Daily site feedback from suppliers (C-Band / Refarming), with a Cyber Notch admi
 - Everyone can change their own password; the admin can reset a supplier to `1234`.
 
 ## Daily use
-1. Admin → Upload plan → check the preview (date, tabs, sites, rows to check) → Make this today's plan.
+1. Admin → Upload plan → check the preview (date, tabs, sites, rows to check) → Make this today's plan. The plan of tomorrow can be uploaded while
+   today's is still running: it waits beside it (see Today and tomorrow).
 2. Suppliers open the app, search a site by its last 4 digits, pick a status and write the details.
 3. Admin → Export: the same file, with that day's feedback in Progress. A site nobody reported keeps its Progress cell as it was.
 
@@ -36,9 +37,22 @@ another layout keeps its feedback.
 
 ## Days and history
 Every plan has a date, read from the file name (or a cell) and shown in the preview, where it can be changed.
-- Latest date: the plan suppliers see. Every site waits for new feedback.
+- Today: the plan suppliers work on. Every site waits for new feedback. With no plan for today, the last one before it stays the current plan.
+- A day to come: waits in preparation until that day starts.
 - Same date as an uploaded plan: a correction of it; its feedback is kept.
 - Earlier date: goes into the history only. The text already in its Progress column can be counted as feedback.
+
+### Today and tomorrow
+Two buttons on top of the panel, **Today** and **Tomorrow**, pick the plan every page shows, and the two are never mixed. At 12 at night, Cairo time,
+the plan of tomorrow becomes today's by itself (`currentPlan` in `src/worker.js`: the latest plan whose day is not after today); nothing is copied or
+pressed. An open page notices the new day within half a minute.
+
+- Tomorrow has a page of its own: how many sites, a list "Before the day starts" (sites with no owner, rows to check, TCR e-mails, requests), and its sites.
+- Nobody can report on a day before it starts. Suppliers see it under "Tomorrow · بكرة" to prepare for it, and can already ask for what a site needs.
+- A site that is in both plans keeps today's owner, CR and access until its new day starts. What its next sheet says about its owner is taken then.
+- CR e-mails are kept per day: one that was made for today's plan does not count for tomorrow's. Those of tomorrow leave at 8:00 of that morning, those of
+  today at once when it is past 8:00.
+- The e-mail loop shows today with what is still open from earlier days, or the day in preparation.
 
 The day strip and the calendar on the dashboard open any day as it was. "Overall" puts all days together: sites done out of all
 sites, with each site counted once and its last report deciding. A past report is corrected from the site itself.
@@ -82,7 +96,7 @@ Admin panel → **CR e-mails** makes the e-mail that asks for the TCR of a site,
 every e-mail ready: one press downloads them (several come in one ZIP), and Outlook opens each file with its Send button. Nothing is sent from here.
 On a phone it opens the mail app, with text only.
 
-1. The sites: those of today's plan whose CR still waits, a sheet of sites, or pasted codes. A sheet uploaded here never becomes the plan.
+1. The sites: those of the picked day's plan whose CR still waits, a sheet of sites, or pasted codes. A sheet uploaded here never becomes the plan.
 2. The CR number follows the work and the region. There are three: C-Band in Cairo, C-Band everywhere else (Delta and Sinai), and Refarming. The region
    comes from the letters of the site code (`regionOf` in `public/js/mail.js`), then from the Region column. The admin writes each number once.
 3. The technician: picked at random out of the names list (`deal` in `public/js/mail.js`), from any contractor. Who does the site in the plan has no say
@@ -98,8 +112,8 @@ The files are Outlook's own kind, `.msg`, written by `public/js/outlook.js`: an 
 account of the person who opens it. Under the button there is a switch to `.eml` files (kept in that browser), and "Copy it instead" inside an e-mail
 puts it on the clipboard and opens a new one, for an Outlook that opens neither as a draft.
 
-Each file also carries Outlook's **Delay Delivery** ("Do not deliver before"): the next 8 in the morning by itself, or one day and time picked on top of
-the page for all of them, or none. After Send the e-mail waits in the Outbox until then, so Outlook must be open at that time (an account in Cached
+Each file also carries Outlook's **Delay Delivery** ("Do not deliver before"): 8 in the morning of the plan's day by itself, or one day and time picked on
+top of the page for all of them, or none (which is what today's plan starts with once it is past 8:00). After Send the e-mail waits in the Outbox until then, so Outlook must be open at that time (an account in Cached
 Exchange Mode, the usual kind, sends it from the computer and not from the server). The time goes by the clock of the computer. In the file it is two
 properties with the same value, `PidTagDeferredDeliveryTime` and `PidTagDeferredSendTime`. An `.eml` file has it as a `Deferred-Delivery` line, which
 Outlook is not known to read, and the page says so. A phone's mail app and "Copy it instead" have no delay.
@@ -107,7 +121,7 @@ Outlook is not known to read, and the page says so. A phone's mail app and "Copy
 What is the same in every e-mail is kept in the database and not in the code: the setting `mail` (To, Cc, subject, text, company, logo, CR numbers),
 `mail_names` (the people allowed on site: name, phone and company; the sheet is read in the browser and nothing else of it is sent, so no national ID
 is kept) and `mail_me:<login>` (the signature and own Cc of each person). The names list holds phone numbers, so it stays closed to a login that still
-has the first password (1234): the page then asks for a new one, on the spot. The table `mails` notes which e-mails were made, by whom and when. The
+has the first password (1234): the page then asks for a new one, on the spot. The table `mails` notes which e-mails were made, for which day, by whom and when. The
 admin changes what is shared; an owner makes the e-mails of their own sites, with their own signature.
 
 ## E-mail loop

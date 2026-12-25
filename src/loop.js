@@ -1,6 +1,6 @@
 // The e-mail loop. The plan is here, Outlook is on the office computer: an Excel file there asks this server every two minutes what is planned, sends the
 // e-mails, reads the answers, and reports how far each site is. No e-mail is sent from here and no text of an e-mail is kept: only the state of each step.
-import { cairoDay, field, gateOf, KINDS, people } from '../public/js/shared.js';
+import { cairoDay, field, gateOf, KINDS, ownerIn, people } from '../public/js/shared.js';
 import { addresses, caseOf, deal, mailHtml, regionOf, REGION, signOf, subjectOf } from '../public/js/mail.js';
 
 const LATE = 7; // days that a TCR nobody closed stays in the loop
@@ -16,32 +16,35 @@ export function shareOf(data) {
 }
 const riggers = (data) => Object.entries(data || {}).some(([h, v]) => /access.*spoc/i.test(h) && /rigger/i.test(v));
 
-// x = what worker.js lends: { setting, putSetting, now, DAY, clearanceStatement }
+// x = what worker.js lends: { setting, putSetting, now, DAY, clearanceStatement, currentPlan, loginName }
 // The sites of `who` from today on, with those whose TCR is still open from the days before. New ones get their CR number and a technician here
 export async function jobsOf(env, x, who, own, today = cairoDay()) {
   const set = await x.setting(env, 'loop:' + who, {}); if (!set.owner && own === null) return { set, jobs: [], days: [] };
+  await x.currentPlan(env); // a day that has just started settles its owners first
   const { results: plans } = await env.DB.prepare(`SELECT MAX(id) id, ${x.DAY} day, COALESCE(json_extract(summary, '$.baseId'), id) base FROM plans WHERE ${x.DAY} >= ? GROUP BY ${x.DAY} ORDER BY day`).bind(before(today, LATE)).all();
   const { results: all } = await env.DB.prepare(`SELECT p.value->>'day' day, s.site_key, s.kind, s.site_id, s.supplier, s.data, COALESCE(o.owner, '') owner,
       (SELECT f.status FROM feedback f WHERE f.site_key = s.site_key AND f.plan_id = p.value->>'base' ORDER BY f.id DESC LIMIT 1) said
     FROM json_each(?1) p JOIN sites s ON s.plan_id = p.value->>'id' LEFT JOIN site_owner o ON o.site_key = s.kind || ':' || s.site_id
     WHERE ?2 IS NULL OR o.owner IN (SELECT value FROM json_each(?2))`).bind(JSON.stringify(plans), own).all();
   const mine = (o) => own !== null || set.owner === '*' || people(o).some((n) => n.toLowerCase() === set.owner.toLowerCase());
+  // a site that is in today's plan too, and that the plan of the next day gives to somebody else: it stays out of that day until the day starts
+  const leaves = (s) => { const o = s.day > today ? ownerIn(s.data) : ''; return !!o && o !== s.owner && !(own === null ? mine(o) : people(o).some((n) => x.loginName(n) === who)); };
   const plan = new Map(); for (const s of all) { const key = `${s.kind}:${s.site_id}`, k = `${s.day}|${key}`; if (!mine(s.owner)) continue; if (plan.has(k)) { if (s.said === 'done') plan.get(k).said = 'done'; } else plan.set(k, { ...s, key, data: JSON.parse(s.data) }); }
   const read = async () => (await env.DB.prepare(`SELECT * FROM loop WHERE who=?1 AND (day >= ?2 OR (day >= ?3 AND tcr = 'open' AND close <> 'closed')) ORDER BY day, site_id`).bind(who, today, before(today, LATE)).all()).results;
   let rows = await read();
   // the plan was corrected, or other sites were chosen: what is not in it any more and has no e-mail yet goes away
-  const have = new Set(rows.map((r) => `${r.day}|${r.site_key}`)), drop = rows.filter((r) => !r.added && !r.tcr && !r.skip && !plan.has(`${r.day}|${r.site_key}`)), fresh = [...plan.values()].filter((s) => s.day >= today && !have.has(`${s.day}|${s.key}`));
+  const have = new Set(rows.map((r) => `${r.day}|${r.site_key}`)), drop = rows.filter((r) => { const s = plan.get(`${r.day}|${r.site_key}`); return !r.added && !r.tcr && !r.skip && (!s || leaves(s)); }), fresh = [...plan.values()].filter((s) => s.day >= today && !have.has(`${s.day}|${s.key}`) && !leaves(s));
   const mail = await x.setting(env, 'mail', {}), codeOf = (kind, site, said) => mail.codes?.[caseOf(kind, regionOf(site, said))] || '';
   const lack = rows.filter((r) => !r.tcr && !r.name), stmts = drop.map((r) => env.DB.prepare('DELETE FROM loop WHERE day=? AND site_key=? AND who=?').bind(r.day, r.site_key, who));
   if (fresh.length || lack.length) {
     const names = (await x.setting(env, 'mail_names', null))?.list || [];
     const { results: used } = await env.DB.prepare("SELECT phone, MAX(created_at) at FROM mails WHERE phone <> '' GROUP BY phone").all();
-    // an e-mail made on the CR e-mails page since the evening before: the same person stays
-    const { results: made } = await env.DB.prepare('SELECT site_key, supplier, cr, name, phone, created_at FROM mails WHERE id IN (SELECT MAX(id) FROM mails GROUP BY site_key) AND created_at >= ?').bind(before(today, 1)).all();
-    const was = new Map(made.map((m) => [m.site_key, m])), ask = [...fresh.map((s) => ({ id: `${s.day}|${s.key}` })), ...lack.map((r) => ({ id: `${r.day}|${r.site_key}` }))];
+    // an e-mail made on the CR e-mails page for this day: the same person stays
+    const { results: made } = await env.DB.prepare('SELECT site_key, supplier, cr, name, phone, day, created_at FROM mails WHERE id IN (SELECT MAX(id) FROM mails GROUP BY site_key, day) AND created_at >= ? ORDER BY id').bind(before(today, 1)).all();
+    const was = new Map(made.map((m) => [`${m.day || cairoDay(Date.parse(m.created_at) + 16 * 36e5)}|${m.site_key}`, m])), ask = [...fresh.map((s) => ({ id: `${s.day}|${s.key}` })), ...lack.map((r) => ({ id: `${r.day}|${r.site_key}` }))];
     const given = deal(ask, names, { used: Object.fromEntries(used.map((u) => [u.phone, cairoDay(u.at)])), busy: rows.map((r) => r.phone).filter(Boolean) });
     for (const s of fresh) {
-      const m = was.get(s.key), p = m ? { name: m.name, phone: m.phone, firm: m.supplier } : given.get(`${s.day}|${s.key}`) || {};
+      const m = was.get(`${s.day}|${s.key}`), p = m ? { name: m.name, phone: m.phone, firm: m.supplier } : given.get(`${s.day}|${s.key}`) || {};
       stmts.push(env.DB.prepare('INSERT OR IGNORE INTO loop (day, site_key, who, site_id, cr, name, phone, sbc, share, updated_at) VALUES (?,?,?,?,?,?,?,?,?,?)')
         .bind(s.day, s.key, who, s.site_id, m?.cr || codeOf(s.kind, s.site_id, field(s.data, 'region')), p.name || '', p.phone || '', p.firm || '', shareOf(s.data), x.now()));
     }
@@ -79,7 +82,7 @@ export async function takeStates(env, x, who, states) {
     else if (next.tcr !== r.tcr && next.tcr === 'open') c.cr = 'approved';
     if (next.access !== r.access && ['clear', 'problem'].includes(next.access)) c.access = next.access;
     if (Object.keys(c).length) stmts.push(x.clearanceStatement(env, [{ k: r.site_key, ...c }], r.day, 'Outlook'));
-    if (!r.tcr && ['later', 'asked'].includes(next.tcr)) stmts.push(env.DB.prepare('INSERT INTO mails (site_key, site_id, supplier, cr, name, phone, created_at, created_by) VALUES (?,?,?,?,?,?,?,?)').bind(r.site_key, r.site_id, r.sbc, r.cr, r.name, r.phone, at, who));
+    if (!r.tcr && ['later', 'asked'].includes(next.tcr)) stmts.push(env.DB.prepare('INSERT INTO mails (site_key, site_id, supplier, cr, name, phone, day, created_at, created_by) VALUES (?,?,?,?,?,?,?,?,?)').bind(r.site_key, r.site_id, r.sbc, r.cr, r.name, r.phone, r.day, at, who));
   }
   for (let i = 0; i < stmts.length; i += 100) await env.DB.batch(stmts.slice(i, i + 100));
 }
