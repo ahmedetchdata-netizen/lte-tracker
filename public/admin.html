@@ -943,7 +943,7 @@ function todoAll() {
   return (memo.all = {
     acc: [...byJob().values()].filter((s) => gate(s).access === 'problem').sort((a, b) => ((a.last?.created_at || '') < (b.last?.created_at || '') ? 1 : -1)),
     int: J.filter((s) => s.last.status === 'integration').sort(late).map((s) => ({ s, sent: c(s).sent === s.last.id })),
-    close: J.filter((s) => s.last.status === 'done' && !(c(s).cr === 'closed' && c(s).cr_day >= s.last.day)).sort(late),
+    close: J.filter((s) => s.last.status === 'done' && !(c(s).cr_day > s.last.day ? c(s).cr !== 'wait' : c(s).cr === 'closed' && c(s).cr_day === s.last.day)).sort(late), // asked for again since then: it is closed with the work of that later day
     gate: live.sites.filter((s) => !over(s)),
   });
 }
@@ -1034,7 +1034,7 @@ function reqView() {
   const [list, own, html, none] = { acc: [T.acc, by, (s) => accHtml(s), 'No access issues ✓'], req: [T.req, by, (x) => reqHtml(x), 'No requests waiting ✓'], int: [T.int, (x) => by(x.s), (x) => intHtml(x), 'No site waits for integration ✓'], close: [T.close, by, (s) => closeHtml(s), 'No CR to close ✓'],
     gate: [G, by, gateHtml, 'No sites here'], old: [old, by, (x) => reqHtml(x), 'Nothing here yet'] }[reqTab];
   const groups = new Map(); for (const x of list) { const k = own(x); if (!groups.has(k)) groups.set(k, []); groups.get(k).push(x); }
-  const tip = { acc: `Add the photo of the e-mail and send it: the issue is solved, the access turns clear, and the supplier opens and downloads the photo in the app. If the CR is approved too, press "CR waiting" first.${phone.matches ? '' : ' You can also paste a screenshot with Ctrl+V.'}`, int: 'The supplier finished and the site needs integration. Copy it for the integration team; when they confirm, mark it Done.', close: 'These sites are Done. Close the CR of each one, then press the button.',
+  const tip = { acc: `Add the photo of the e-mail and send it: the issue is solved, the access turns clear, and the supplier opens and downloads the photo in the app. If the CR is approved too, press "No CR yet" first.${phone.matches ? '' : ' You can also paste a screenshot with Ctrl+V.'}`, int: 'The supplier finished and the site needs integration. Copy it for the integration team; when they confirm, mark it Done.', close: 'These sites are Done. Close the CR of each one, then press the button.',
     gate: "The supplier sees \"Ready to work\" once the CR is approved and the access is clear. Press a button to change it. The plan's own CR and Access columns are read too." }[reqTab];
   const cr0 = G.filter((s) => gate(s).cr !== 'approved').length, ac0 = G.filter((s) => gate(s).access !== 'clear').length;
   $('view').innerHTML = `<div class="toolbar"><div class="chips" style="display:flex;gap:8px">${Object.entries(TABS).map(([k, [l, n]]) => `<button class="chip ${k === reqTab ? 'on' : ''}" data-rt="${k}">${l} <span class="num">${n}</span></button>`).join('')}</div>

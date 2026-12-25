@@ -1,0 +1,12 @@
+# local tests only, never deployed: the site with a clock that can be moved (test/clock.js)
+name = "lte-tracker"
+main = "clock.js"
+compatibility_date = "2026-12-01"
+
+[vars]
+FILES_URL = "https://lte-files.routina-app.workers.dev"
+
+[[d1_databases]]
+binding = "DB"
+database_name = "lte-tracker"
+database_id = "87cfce1d-6ebe-406b-bdd5-55575375302e"

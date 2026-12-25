@@ -1,5 +1,6 @@
 // The E-mail loop page: how far every site is from the TCR request to the closed TCR, what waits for an answer and what waits for a person.
 // The e-mails themselves are sent and read by the Excel file on the office computer (src/loop.js is what it talks to).
+// Every site of a plan gets a TCR of its own for that day, also when the one of the day before is still open.
 import { api, esc, latinDigits, toast, when } from './common.js';
 
 const T = { ok: 'var(--good)', wait: 'var(--warn)', bad: 'var(--bad)', none: 'var(--line)', done: 'var(--ink2)', info: 'var(--main)' };
@@ -40,8 +41,6 @@ export function loopPage(x) {
   const late = () => (D.seen ? (Date.now() - Date.parse(D.seen.at)) / 60000 : Infinity); // minutes since Excel was here
   const last = () => (x.now() > D.today ? x.now() : D.today), inDay = (j) => (x.day() ? j.day === x.day() : j.day <= last()); // last: with nothing but plans of days to come, the nearest one is the current plan
   const groups = () => (x.day() ? PREP : GROUPS), soon = (j) => j.day > last(), dayWord = (d) => (d === D.today ? 'Today' : `${d > D.today ? x.dayName(d) : 'From'} · ${x.fullDay(d)}`);
-  // Excel asks for no new TCR while the one of today on the same site is still open
-  const waits = (j) => soon(j) && !j.tcr && D.jobs.some((o) => o.day < j.day && o.site_id === j.site_id && isOpen(o));
 
   function excelHtml() {
     const m = late(), on = D.linked && m < 8 && D.seen.mode !== 'off', mode = { auto: 'Full automatic', review: 'Review first', off: 'Stopped' }[D.seen?.mode];
@@ -64,7 +63,7 @@ export function loopPage(x) {
   const rowHtml = (j) => `<div class="card lpr${j.skip ? ' skip' : ''}${j.need && !j.skip ? ' need' : ''}"><div class="lph"><button class="lpsid" data-site="${esc(j.site_key)}" data-of="${esc(j.day)}">${x.sidHtml(j.site_id)}</button>${j.share ? `<span class="pill" style="--c:var(--s8)">Sharing ${esc(j.share === 'SHARING' ? '' : j.share)}</span>` : ''}
       <span class="muted">${esc([j.work, j.supplier && x.supName(j.supplier), D.owner === '*' && j.owner].filter(Boolean).join(' · '))}</span><button class="btn ghost" data-skip="${esc(j.day)}|${esc(j.site_key)}">${j.skip ? 'Put back' : 'Leave out'}</button></div>
       <div class="lpt">${step(j, 'tcr', 'TCR')}${step(j, 'access', 'Access')}${step(j, 'close', 'Close')}</div>
-      ${j.skip ? '<div class="muted">Left out: no e-mail goes for it.</div>' : j.need ? `<div class="lpn" dir="auto">⚠ ${esc(j.need)}</div>` : j.gone ? '<div class="muted">Not in the plan any more.</div>' : waits(j) ? '<div class="muted">Its TCR of today is still open: the new one goes out after that is closed.</div>' : ''}</div>`;
+      ${j.skip ? '<div class="muted">Left out: no e-mail goes for it.</div>' : j.need ? `<div class="lpn" dir="auto">⚠ ${esc(j.need)}</div>` : j.gone ? '<div class="muted">Not in the plan any more.</div>' : ''}</div>`;
 
   function listHtml() {
     const g = groups().find((y) => y[0] === show), L = D.jobs.filter((j) => (q ? j.site_id.includes(q.toUpperCase()) : inDay(j)) && (!g || g[3](j))); // what is typed is looked for in every day

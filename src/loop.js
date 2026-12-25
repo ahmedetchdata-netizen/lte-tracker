@@ -4,6 +4,10 @@ import { cairoDay, field, gateOf, KINDS, ownerIn, people } from '../public/js/sh
 import { addresses, caseOf, deal, mailHtml, regionOf, REGION, signOf, subjectOf } from '../public/js/mail.js';
 
 const LATE = 7; // days that a TCR nobody closed stays in the loop
+// Every site of a plan gets its own TCR for that day, also when the one of the day before is still open: it renews the permission. So the row of an
+// earlier day matters only while no later one was opened. ?1 = whose, ?2 = today, ?3 = the first day to look at
+export const ROWS = `l.who = ?1 AND (l.day >= ?2 OR (l.day >= ?3 AND l.tcr = 'open' AND l.close <> 'closed' AND NOT EXISTS
+  (SELECT 1 FROM loop n WHERE n.who = l.who AND n.site_key = l.site_key AND n.day > l.day AND n.day <= ?2 AND n.skip = 0 AND n.tcr = 'open')))`;
 const TCR = ['', 'later', 'asked', 'open', 'problem'], ACCESS = ['', 'asked', 'clear', 'problem'], CLOSE = ['', 'asked', 'closed', 'problem'];
 const sha = async (t) => [...new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(t)))].map((b) => b.toString(16).padStart(2, '0')).join('');
 const oneLine = (t) => String(t ?? '').replace(/[\t\r\n]+/g, ' ').trim();
@@ -30,7 +34,7 @@ export async function jobsOf(env, x, who, own, today = cairoDay()) {
   // a site that is in today's plan too, and that the plan of the next day gives to somebody else: it stays out of that day until the day starts
   const leaves = (s) => { const o = s.day > today ? ownerIn(s.data) : ''; return !!o && o !== s.owner && !(own === null ? mine(o) : people(o).some((n) => x.loginName(n) === who)); };
   const plan = new Map(); for (const s of all) { const key = `${s.kind}:${s.site_id}`, k = `${s.day}|${key}`; if (!mine(s.owner)) continue; if (plan.has(k)) { if (s.said === 'done') plan.get(k).said = 'done'; } else plan.set(k, { ...s, key, data: JSON.parse(s.data) }); }
-  const read = async () => (await env.DB.prepare(`SELECT * FROM loop WHERE who=?1 AND (day >= ?2 OR (day >= ?3 AND tcr = 'open' AND close <> 'closed')) ORDER BY day, site_id`).bind(who, today, before(today, LATE)).all()).results;
+  const read = async () => (await env.DB.prepare(`SELECT * FROM loop l WHERE ${ROWS} ORDER BY day, site_id`).bind(who, today, before(today, LATE)).all()).results;
   let rows = await read();
   // the plan was corrected, or other sites were chosen: what is not in it any more and has no e-mail yet goes away
   const have = new Set(rows.map((r) => `${r.day}|${r.site_key}`)), drop = rows.filter((r) => { const s = plan.get(`${r.day}|${r.site_key}`); return !r.added && !r.tcr && !r.skip && (!s || leaves(s)); }), fresh = [...plan.values()].filter((s) => s.day >= today && !have.has(`${s.day}|${s.key}`) && !leaves(s));
@@ -50,28 +54,30 @@ export async function jobsOf(env, x, who, own, today = cairoDay()) {
     }
     for (const r of lack) { const p = given.get(`${r.day}|${r.site_key}`); if (p) stmts.push(env.DB.prepare("UPDATE loop SET name=?, phone=?, sbc=? WHERE day=? AND site_key=? AND who=? AND name=''").bind(p.name, p.phone, p.firm, r.day, r.site_key, who)); }
   }
-  // access is for one day: what the loop found clear on a day before does not count for the same site today
-  stmts.push(env.DB.prepare(`UPDATE clearance SET access='wait' WHERE access='clear' AND access_day < ?1 AND site_key IN (SELECT site_key FROM loop WHERE day=?1 AND who=?2 AND access='' AND skip=0)
-    AND site_key IN (SELECT l.site_key FROM loop l WHERE l.day < ?1 AND l.access='clear')`).bind(today, who));
-  await env.DB.batch(stmts); if (stmts.length > 1) rows = await read();
+  if (stmts.length) { await env.DB.batch(stmts); rows = await read(); }
   const { results: cl } = await env.DB.prepare('SELECT * FROM clearance WHERE site_key IN (SELECT value FROM json_each(?))').bind(JSON.stringify(rows.map((r) => r.site_key))).all();
   const clear = new Map(cl.map((c) => [c.site_key, c]));
-  const jobs = rows.map((r) => {
+  // finished on its own day, or on a later one: then its TCR is to be closed
+  const done = (r) => plans.some((p) => p.day >= r.day && (p.day <= today || p.day === r.day) && plan.get(`${p.day}|${r.site_key}`)?.said === 'done');
+  const all_ = rows.map((r) => {
     const s = plan.get(`${r.day}|${r.site_key}`), c = clear.get(r.site_key), kind = r.site_key.split(':')[0], data = s?.data || {}, g = gateOf(data, null, r.day), reg = regionOf(r.site_id, field(data, 'region'));
-    // what a person said on this site, or the plan itself: then the loop does not ask for it
-    const crBy = c?.cr === 'approved' && c.cr_day >= r.day && r.tcr !== 'open' ? 'hand' : g.cr === 'approved' ? 'plan' : '';
-    const accessBy = c?.access === 'clear' && c.access_day >= r.day && r.access !== 'clear' ? 'hand' : g.access === 'clear' ? 'plan' : '';
+    // what a person said on this site for this very day: then the loop does not ask for it. A CR that the plan calls approved is one of before, so it is asked for all the same
+    const crBy = c?.cr === 'approved' && c.cr_day === r.day && r.tcr !== 'open' ? 'hand' : '';
+    const accessBy = c?.access === 'clear' && c.access_day === r.day && r.access !== 'clear' ? 'hand' : g.access === 'clear' ? 'plan' : '';
     return { ...r, kind, cr: r.tcr ? r.cr : r.cr || codeOf(kind, r.site_id, field(data, 'region')), supplier: s?.supplier || '', owner: s?.owner || '', action: field(data, 'action'), work: KINDS[kind] || '', region: REGION[reg] && reg !== 'other' ? REGION[reg] : field(data, 'region'),
-      share: s ? shareOf(data) || r.share : r.share, crBy, accessBy, closeBy: c?.cr === 'closed' && c.cr_day >= r.day && r.close !== 'closed' ? 'hand' : '', done: s?.said === 'done', gone: !s && !r.added, hold: riggers(data) ? 'TE rigger plan' : '' };
+      share: s ? shareOf(data) || r.share : r.share, crBy, accessBy, closeBy: c?.cr === 'closed' && c.cr_day >= r.day && r.close !== 'closed' ? 'hand' : '', done: done(r), gone: !s && !r.added, hold: riggers(data) ? 'TE rigger plan' : '' };
   });
+  // the plan of today asks for it again: then the row of the day before is over
+  const again = new Set(all_.filter((j) => j.day === today && !j.skip && !j.gone && (j.tcr || !(j.done || j.closeBy))).map((j) => j.site_key)), jobs = all_.filter((j) => j.day >= today || !again.has(j.site_key));
   return { set, jobs, days: plans.map((p) => p.day).filter((d) => d >= today), mail };
 }
 
 // What Excel found out. A step that moved on also shows where the panel and the supplier's app look: CR approved, access clear, CR closed
 export async function takeStates(env, x, who, states) {
   const { results: rows } = await env.DB.prepare('SELECT * FROM loop WHERE who=? AND day >= ?').bind(who, before(cairoDay(), LATE + 1)).all();
-  const old = new Map(rows.map((r) => [`${r.day}|${r.site_key}`, r])), stmts = [], at = x.now();
-  for (const s of states) {
+  const { results: cl } = await env.DB.prepare('SELECT site_key, cr_day, access_day FROM clearance WHERE site_key IN (SELECT value FROM json_each(?))').bind(JSON.stringify(rows.map((r) => r.site_key))).all();
+  const old = new Map(rows.map((r) => [`${r.day}|${r.site_key}`, r])), clear = new Map(cl.map((c) => [c.site_key, c])), stmts = [], at = x.now();
+  for (const s of [...states].sort((a, b) => (a.day < b.day ? -1 : a.day > b.day ? 1 : 0))) {
     const r = old.get(`${s.day}|${s.key}`); if (!r) continue;
     const next = { ...r, tcr: s.tcr, tcr_at: s.tcr_at, access: s.access, access_at: s.access_at, close: s.close, close_at: s.close_at, need: s.need, share: s.share || r.share };
     if (['tcr', 'tcr_at', 'access', 'access_at', 'close', 'close_at', 'need', 'share'].every((k) => next[k] === r[k])) continue;
@@ -81,6 +87,8 @@ export async function takeStates(env, x, who, states) {
     if (next.close !== r.close && next.close === 'closed') c.cr = 'closed';
     else if (next.tcr !== r.tcr && next.tcr === 'open') c.cr = 'approved';
     if (next.access !== r.access && ['clear', 'problem'].includes(next.access)) c.access = next.access;
+    // the panel knows one CR and one access for each site: a late answer about the day before does not take the place of what is known of a later day
+    const k = clear.get(r.site_key); if (k?.cr_day > r.day) delete c.cr; if (k?.access_day > r.day) delete c.access;
     if (Object.keys(c).length) stmts.push(x.clearanceStatement(env, [{ k: r.site_key, ...c }], r.day, 'Outlook'));
     if (!r.tcr && ['later', 'asked'].includes(next.tcr)) stmts.push(env.DB.prepare('INSERT INTO mails (site_key, site_id, supplier, cr, name, phone, day, created_at, created_by) VALUES (?,?,?,?,?,?,?,?,?)').bind(r.site_key, r.site_id, r.sbc, r.cr, r.name, r.phone, r.day, at, who));
   }

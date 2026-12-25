@@ -57,11 +57,14 @@ test('CR and access: from the sheet, over what the admin set', () => {
   assert.equal(g({}), 'wait wait false');
   assert.equal(g({ CR: 'Mail Ready', Access: 'need fiber splicing', 'Access Spoc': 'Done' }), 'wait wait false');
   assert.equal(g({ CR: 'Done', Access: 'Clear' }), 'approved clear true');
-  assert.equal(g({ CR: 'Mail Ready' }, { cr: 'approved', cr_day: d, access: 'clear', access_day: d }, later), 'approved clear true');
+  assert.equal(g({ CR: 'Mail Ready' }, { cr: 'approved', cr_day: d, access: 'clear', access_day: d }), 'approved clear true');
+  assert.equal(g({ CR: 'Mail Ready' }, { cr: 'approved', cr_day: d, access: 'clear', access_day: d }, later), 'wait wait false', 'both are asked for again every day');
+  assert.equal(g({}, { cr: 'approved', cr_day: later, access: 'clear', access_day: later }, later), 'approved clear true');
   assert.equal(g({ CR: 'Done' }, { cr: 'closed', cr_day: d }), 'closed wait false');
   assert.equal(g({ CR: 'Done' }, { cr: 'closed', cr_day: d }, later), 'approved wait false');
   assert.equal(g({ Access: 'Clear' }, { access: 'problem', access_day: d }), 'wait problem false');
   assert.equal(g({ Access: 'Clear' }, { access: 'problem', access_day: d }, later), 'wait clear false');
+  assert.equal(g({}, { access: 'problem', access_day: d }, later), 'wait problem false', 'a problem stays until it is solved');
 });
 test('owner names', () => {
   assert.deepEqual(people('Said /  Mohamed  Elsayed'), ['Said', 'Mohamed Elsayed']); assert.deepEqual(people('said, Said and Ali'), ['said', 'Ali']);

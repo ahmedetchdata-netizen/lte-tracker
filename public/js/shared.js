@@ -45,18 +45,19 @@ export function guessStatus(text) {
   return 'hold';
 }
 
-// Before work starts a site needs its CR approved and its access clear. `row` is what the admin set (table clearance), `data` the
-// site's row in the plan, whose own CR / Access columns count until the admin says otherwise. `day` is the day of that plan.
+// Before work starts a site needs its CR approved and its access clear. `row` is what was set on it (table clearance), `data` the
+// site's row in the plan, whose own CR / Access columns count until somebody says otherwise. `day` is the day of that plan.
+// Both are asked for again every day, also when nobody closed the CR of the day before: what was said on an earlier day does not count.
+// Only a problem with the access stays, until it is solved.
 const yes = (t) => /\b(done|approved?|clear(ed)?|ok|okay|yes|granted|ready)\b|تم|تمام|جاهز/i.test(t) && !/\b(not|no|mail|pending|waiting|wait|requested?)\b|لسه/i.test(t);
 export function gateOf(data, row, day) {
   const crText = field(data, 'cr'), accessText = field(data, 'access');
   const crSheet = yes(crText) ? 'approved' : 'wait', accessSheet = yes(accessText) ? 'clear' : /problem|issue|refus|reject|denied|مشكل|رفض/i.test(accessText) ? 'problem' : 'wait';
-  // a closed CR belongs to the work that was finished: the same site planned on a later day needs a new one
-  let cr = row?.cr; if (!cr || (day > row.cr_day && (cr === 'closed' || (cr === 'wait' && crSheet === 'approved')))) cr = crSheet;
-  let access = row?.access; if (!access || (day > row.access_day && access !== 'clear' && accessSheet === 'clear')) access = accessSheet;
+  let cr = row?.cr; if (!cr || day > row.cr_day) cr = crSheet;
+  let access = row?.access; if (!access || (day > row.access_day && (access !== 'problem' || accessSheet === 'clear'))) access = accessSheet;
   return { cr, access, crText, accessText, note: row?.note || '', ready: cr === 'approved' && access === 'clear' };
 }
-// for a day that is still being prepared: what was said for the days before it (an access is for its own day) does not count
+// for a day that is still being prepared: a problem of the days before it does not count either
 export const fromDay = (row, day) => (row ? { ...row, cr: row.cr_day >= day ? row.cr : null, access: row.access_day >= day ? row.access : null } : row);
 
 // ---- what a column of the plan is, by its header. Each kind of column has a few tests, the surest first: when two columns fit, the surer wins.

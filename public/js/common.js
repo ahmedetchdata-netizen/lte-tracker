@@ -16,14 +16,14 @@ export const REQ = {
   solved: { label: 'Solved', ar: 'اتحل', c: 'var(--good)' },
   rejected: { label: 'Not solved', ar: 'ماتحلش', c: 'var(--bad)' },
 };
-// before work: the change request and the access of a site
+// before work: the change request and the access of a site, both asked for again every day
 export const CR = {
-  wait: { label: 'CR waiting', ar: 'لسه', short: 'Waiting', c: 'var(--warn)' },
+  wait: { label: 'No CR yet', ar: 'لسه', short: 'Not yet', c: 'var(--warn)' },
   approved: { label: 'CR approved', ar: 'تمام', short: 'Approved', c: 'var(--good)' },
   closed: { label: 'CR closed', ar: 'اتقفل', short: 'Closed', c: 'var(--ink2)' },
 };
 export const ACCESS = {
-  wait: { label: 'Access waiting', ar: 'لسه', short: 'Waiting', c: 'var(--warn)' },
+  wait: { label: 'No access yet', ar: 'لسه', short: 'Not yet', c: 'var(--warn)' },
   clear: { label: 'Access clear', ar: 'تمام', short: 'Clear', c: 'var(--good)' },
   problem: { label: 'Access problem', ar: 'مشكلة', short: 'Problem', c: 'var(--bad)' },
 };

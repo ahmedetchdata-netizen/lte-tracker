@@ -66,7 +66,11 @@ They count in Overall only.
    "Ready to work" or "Do not start yet". An access issue reported by the supplier turns the access into a problem by itself.
 2. The supplier reports the work. Its last step is **Need integration**; it has no Done button, and the server turns a Done from a supplier into this.
 3. The admin gets an alert, copies the site (or all of them) for the integration team, and marks it **Done** when they confirm.
-4. A Done site waits under **Close CR** until its CR is closed. Planned again on a later day, it needs a new CR.
+4. A Done site waits under **Close CR** until its CR is closed.
+
+CR and access are asked for again every day, also when nobody closed the CR of the day before: asking renews the permission. So what was set for one
+day does not count on the next (`gateOf` in `public/js/shared.js`); only a problem with the access stays until it is solved. No page leaves a site out
+because its older CR is still open.
 
 CR, access, the note and "sent to the team" are kept per site in the `clearance` table, whatever day it is planned on. Text read out of an old sheet
 is history: it never puts a site on the To do page. The rules are in `gateOf` (`public/js/shared.js`) and `todoAll` (`public/admin.html`).
@@ -137,6 +141,8 @@ repository. This server never sends or reads an e-mail. The two talk every few m
 Rules worth knowing:
 - The key is made on the page (Connect Excel), shown once, kept as a hash, and opens nothing but this one address. A new key ends the one before.
 - "open" sets the CR to approved and "clear" sets the access to clear, once, when the state changes. What a person sets afterwards stays.
+- Every site of a plan gets a TCR of its own for that day, whatever became of the one before. The row of an earlier day is only given while its TCR is
+  open and nothing took its place: no later TCR was opened, and the site is not in today's plan again. When the site is Done, that one is closed.
 - A site marked Done tells Excel to ask for the close. A site can be left out, or written in by hand without a plan.
 - A corrected plan takes away the sites that have no e-mail yet. The others stay and are marked as not planned any more.
 - Sharing (ETS, ORG, VDF) comes from the plan's Type column; Excel fills in the rest from its own list. National IDs never come here, and phone
@@ -170,6 +176,7 @@ Changes to pages or the server reach the app at once. A new APK is needed only w
 npm test                                    # reading plans, writing Progress and making CR e-mails, all with made-up data
 rm -rf .wrangler/state && npx wrangler d1 execute lte-tracker --local --file schema.sql && npm run dev   # local copy on port 8787
 npm run test:api                            # the whole server flow, against that local copy
-npm run test:loop                           # the e-mail loop, against another clean local copy
+npm run test:loop                           # the e-mail loop, against another clean local copy. Its last part needs a clock that can be moved:
+                                            # start that copy with `npx wrangler dev -c test/clock.toml --persist-to .wrangler/state`
 node test/parse.mjs plan.xlsx               # shows how a real plan is read
 ```

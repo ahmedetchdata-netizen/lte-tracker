@@ -2,7 +2,7 @@
 import STATIC from './static.js';
 import { keepPhoto, servePhoto, takeWaiting, withLinks } from './photos.js';
 import { cairoDay, fromDay, gateOf, guessDay, guessStatus, headRank, isDay, isHidden, ownerIn, people, SHEET } from '../public/js/shared.js';
-import { loopAdmin, sync } from './loop.js';
+import { loopAdmin, ROWS, sync } from './loop.js';
 import { addresses, CASES, phoneOf, showAddresses } from '../public/js/mail.js';
 const DEFAULT_PASSWORD = '1234';
 const SESSION_DAYS = 30;
@@ -507,8 +507,9 @@ async function handle(req, env) {
     const { results: clearance } = await env.DB.prepare('SELECT * FROM clearance WHERE ?1 IS NULL OR site_key IN (SELECT site_key FROM site_owner WHERE owner IN (SELECT value FROM json_each(?1)))').bind(own).all();
     const { fid } = await env.DB.prepare('SELECT COALESCE(MAX(id), 0) fid FROM feedback').first();
     const pr = await photosOf(env, results.map((r) => 'r:' + r.id));
-    const { results: loop } = await env.DB.prepare("SELECT day, site_key, site_id, tcr, access, close, need, skip FROM loop WHERE who=?1 AND (day >= ?2 OR (day >= ?3 AND tcr='open' AND close<>'closed')) ORDER BY day, site_id").bind(me.username, cairoDay(), cairoDay(Date.now() - 7 * 864e5)).all();
-    return json({ requests: results.map((r) => ({ ...r, photos: (r.state !== 'open' && pr['r:' + r.id]) || [] })), clearance, fid, loop, files: env.FILES_URL || '' });
+    const day0 = cairoDay(), { results: loop } = await env.DB.prepare(`SELECT day, site_key, site_id, tcr, access, close, need, skip FROM loop l WHERE ${ROWS} ORDER BY day, site_id`).bind(me.username, day0, cairoDay(Date.now() - 7 * 864e5)).all();
+    const again = new Set(loop.filter((j) => j.day === day0 && !j.skip).map((j) => j.site_key)); // today's plan asks for it again: the row of the day before is over
+    return json({ requests: results.map((r) => ({ ...r, photos: (r.state !== 'open' && pr['r:' + r.id]) || [] })), clearance, fid, loop: loop.filter((j) => j.day >= day0 || !again.has(j.site_key)), files: env.FILES_URL || '' });
   }
   if (path === '/api/admin/clearance' && method === 'POST') {
     const { items, plan: of } = await req.json().catch(() => ({}));

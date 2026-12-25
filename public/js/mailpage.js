@@ -42,13 +42,13 @@ export function mailPage(x) {
   // The person: who was typed or picked on the row, else who the sheet says, else who came at random, else who was in its last e-mail. The company in the
   // e-mail (SBC) is the company of that person. Who does the site in the plan has no say in it: the CR is only a permit, for anybody on the list
   function val(r) {
-    const e = by[r.id] || {}, kind = e.kind || (r.kind in WORKS ? r.kind : ''), key = `${kind || 'other'}:${r.site}`, was = (D.made.get(key) || []).find((y) => !r.day || y.day === r.day), c = x.clear(key); // a site of the plan: the e-mail for that very day
+    const e = by[r.id] || {}, kind = e.kind || (r.kind in WORKS ? r.kind : ''), key = `${kind || 'other'}:${r.site}`, day = x.day() || x.today(), was = (D.made.get(key) || []).find((y) => (r.day ? y.day === r.day : y.day >= day)), c = x.clear(key); // the CR is asked for again every day: only an e-mail for this day counts
     const reg = regionOf(r.site, r.said) || e.reg || '', k = caseOf(kind, reg);
     // an e-mail made before the CR was closed was for earlier work
     const made = was && !(c?.cr === 'closed' && c.cr_day && was.day <= c.cr_day) ? was : null;
     const hand = e.random ? null : e.name !== undefined ? e : r.name ? r : null, who = hand || given.get(r.id) || made || {}, sbc = (e.sbc ?? (who.firm || who.sbc || firmOf(who.phone) || r.sbc || '')).trim();
     const cr = ((e.no || '').trim() || r.no || D.set.codes?.[k] || '').trim(), p = phoneOf(who.phone), name = (who.name || '').trim();
-    const ok = r.cr !== 'wait' || (src === 'other' && c?.cr === 'approved'); // it has its CR already
+    const ok = r.cr !== 'wait' || (src === 'other' && c?.cr === 'approved' && c.cr_day >= day); // it has its CR of this day already
     const lack = [!sbc && 'company', !cr && (!kind ? 'type of work' : kind === 'cband' && !reg ? 'region' : 'CR number'), !name && 'name', !p.text && 'phone'].filter(Boolean);
     return { r, key, kind, k, reg, made, lack, badPhone: p.text && !p.ok, auto: !hand, shut: D.shut && !hand && !name, ok, on: e.on ?? (!made && !ok),
       site: r.site, cr, name, phone: p.text, sbc, region: (reg !== 'other' && REGION[reg]) || r.said || '', work: KIND_LABEL[kind] || '' };
