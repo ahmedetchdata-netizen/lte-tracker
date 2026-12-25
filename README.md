@@ -110,6 +110,24 @@ is kept) and `mail_me:<login>` (the signature and own Cc of each person). The na
 has the first password (1234): the page then asks for a new one, on the spot. The table `mails` notes which e-mails were made, by whom and when. The
 admin changes what is shared; an owner makes the e-mails of their own sites, with their own signature.
 
+## E-mail loop
+Admin panel -> **E-mail loop** shows how far each site of one owner is: TCR asked, open, access asked, clear, close asked, closed, and what waits for
+a person. The e-mails themselves are written, sent and read by an Excel file with macros on the owner's own computer, beside Outlook; it is not in this
+repository. This server never sends or reads an e-mail. The two talk every few minutes:
+
+`POST /api/loop/sync` with `Authorization: Bearer <key>`, plain text, one record a line, parts split by tabs (`src/loop.js`).
+- Excel sends `LTE1 <auto|review|off> <note>` and a line `S` for each site: day, key, the state and time of TCR, access and close, what it needs, sharing.
+- The answer is `LTE1 <on|off>`, `T` (To, Cc, the form with `@@SITE@@` and the like, a signature), a line `J` for each site, and `END`. A cut answer has no `END` and
+  is thrown away.
+
+Rules worth knowing:
+- The key is made on the page (Connect Excel), shown once, kept as a hash, and opens nothing but this one address. A new key ends the one before.
+- "open" sets the CR to approved and "clear" sets the access to clear, once, when the state changes. What a person sets afterwards stays.
+- A site marked Done tells Excel to ask for the close. A site can be left out, or written in by hand without a plan.
+- A corrected plan takes away the sites that have no e-mail yet. The others stay and are marked as not planned any more.
+- Sharing (ETS, ORG, VDF) comes from the plan's Type column; Excel fills in the rest from its own list. National IDs never come here, and phone
+  numbers inside an answer are blanked on both sides.
+
 ## Who sees what
 | Login | Name | Sees |
 |---|---|---|
@@ -138,5 +156,6 @@ Changes to pages or the server reach the app at once. A new APK is needed only w
 npm test                                    # reading plans, writing Progress and making CR e-mails, all with made-up data
 rm -rf .wrangler/state && npx wrangler d1 execute lte-tracker --local --file schema.sql && npm run dev   # local copy on port 8787
 npm run test:api                            # the whole server flow, against that local copy
+npm run test:loop                           # the e-mail loop, against another clean local copy
 node test/parse.mjs plan.xlsx               # shows how a real plan is read
 ```

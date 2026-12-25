@@ -2,6 +2,7 @@
 import STATIC from './static.js';
 import { keepPhoto, servePhoto, takeWaiting, withLinks } from './photos.js';
 import { cairoDay, gateOf, guessDay, guessStatus, headRank, isDay, isHidden, ownerIn, people, SHEET } from '../public/js/shared.js';
+import { loopAdmin, sync } from './loop.js';
 import { addresses, CASES, phoneOf, showAddresses } from '../public/js/mail.js';
 const DEFAULT_PASSWORD = '1234';
 const SESSION_DAYS = 30;
@@ -198,6 +199,10 @@ async function photosOf(env, abouts) {
 // the uploaded photos become part of an answer; `about` is SQL, with ?2 = `bind` in it
 const photoStatements = (env, photos, about, bind, job, supplier) => photos.map((p) => env.DB.prepare(`UPDATE photos SET about=${about}, site_key=?3, supplier=?4, name=?5, created_at=?6 WHERE id=?1`).bind(p.id, bind, job, supplier, p.name, now()));
 
+const ownOf = async (env, me) => (me.role !== 'owner' ? null : JSON.stringify((await env.DB.prepare('SELECT DISTINCT owner FROM site_owner').all()).results
+  .map((r) => r.owner).filter((o) => people(o).some((n) => loginName(n) === me.username))));
+const LEND = { setting, putSetting, now, DAY, clearanceStatement, ownOf, firstPassword, randHex, json, fail }; // what src/loop.js uses of this file
+
 async function handle(req, env) {
   const url = new URL(req.url);
   const path = url.pathname.replace(/\/+$/, '');
@@ -223,6 +228,8 @@ async function handle(req, env) {
   }
   if (path === '/api/logout') return json({ ok: true }, 200, { 'set-cookie': cookie('', 0) });
 
+  if (path === '/api/loop/sync' && method === 'POST') return sync(req, env, LEND); // the Excel file of the e-mail loop, with its own key
+
   const me = await readSession(env, req);
   if (!me) return fail('Please log in', 401);
 
@@ -245,8 +252,7 @@ async function handle(req, env) {
 
   // An owner (implementation manager) works with the sites under their name only. `own` = the owner texts that name this
   // person ("Said", "Said / Mohamed"), null for the admin: every query below takes it, so nothing else ever leaves the server.
-  const own = me.role !== 'owner' ? null : JSON.stringify((await env.DB.prepare('SELECT DISTINCT owner FROM site_owner').all()).results
-    .map((r) => r.owner).filter((o) => people(o).some((n) => loginName(n) === me.username)));
+  const own = await ownOf(env, me);
   const allMine = async (keys) => { // keys: kind:site
     if (own === null) return true;
     const L = [...new Set(keys)];
@@ -359,7 +365,7 @@ async function handle(req, env) {
 
   // ---------------- admin, and owners for their own sites ----------------
   if (!path.startsWith('/api/admin/')) return fail('Not found', 404);
-  const OWNER_MAY = ['overview', 'history', 'requests', 'clearance', 'request', 'scope', 'mail', 'mails'];
+  const OWNER_MAY = ['overview', 'history', 'requests', 'clearance', 'request', 'scope', 'mail', 'mails', 'loop'];
   if (me.role !== 'admin' && !(me.role === 'owner' && OWNER_MAY.includes(path.slice(11)))) return fail('Admins only', 403);
 
   if (path === '/api/admin/plan' && method === 'POST') {
@@ -477,7 +483,8 @@ async function handle(req, env) {
     const { results: clearance } = await env.DB.prepare('SELECT * FROM clearance WHERE ?1 IS NULL OR site_key IN (SELECT site_key FROM site_owner WHERE owner IN (SELECT value FROM json_each(?1)))').bind(own).all();
     const { fid } = await env.DB.prepare('SELECT COALESCE(MAX(id), 0) fid FROM feedback').first();
     const pr = await photosOf(env, results.map((r) => 'r:' + r.id));
-    return json({ requests: results.map((r) => ({ ...r, photos: (r.state !== 'open' && pr['r:' + r.id]) || [] })), clearance, fid, files: env.FILES_URL || '' });
+    const { results: loop } = await env.DB.prepare("SELECT day, site_key, site_id, tcr, access, close, need, skip FROM loop WHERE who=?1 AND (day >= ?2 OR (day >= ?3 AND tcr='open' AND close<>'closed')) ORDER BY day, site_id").bind(me.username, cairoDay(), cairoDay(Date.now() - 7 * 864e5)).all();
+    return json({ requests: results.map((r) => ({ ...r, photos: (r.state !== 'open' && pr['r:' + r.id]) || [] })), clearance, fid, loop, files: env.FILES_URL || '' });
   }
   if (path === '/api/admin/clearance' && method === 'POST') {
     const { items } = await req.json().catch(() => ({}));
@@ -544,6 +551,7 @@ async function handle(req, env) {
     }
     return json({ ok: true });
   }
+  if (path === '/api/admin/loop') return loopAdmin(method, req, env, LEND, me, own);
   // which sites an e-mail was made for
   if (path === '/api/admin/mails' && method === 'POST') {
     const { items } = await req.json().catch(() => ({}));

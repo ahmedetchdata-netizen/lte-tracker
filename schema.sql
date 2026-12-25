@@ -148,3 +148,27 @@ CREATE TABLE IF NOT EXISTS mails (
   created_by TEXT NOT NULL            -- login name
 );
 CREATE INDEX IF NOT EXISTS mails_site ON mails (site_key);
+-- the e-mail loop: every site of a plan day from the TCR request to the closed TCR. Excel on the office computer does it in Outlook and reports here
+CREATE TABLE IF NOT EXISTS loop (
+  day TEXT NOT NULL,                  -- plan day
+  site_key TEXT NOT NULL,             -- kind + ':' + site code
+  who TEXT NOT NULL,                  -- login whose Outlook does it
+  site_id TEXT NOT NULL,
+  cr TEXT NOT NULL DEFAULT '',        -- what goes in the TCR e-mail: CR number, technician, his company
+  name TEXT NOT NULL DEFAULT '',
+  phone TEXT NOT NULL DEFAULT '',
+  sbc TEXT NOT NULL DEFAULT '',
+  added INTEGER NOT NULL DEFAULT 0,   -- 1: written in by hand, in no plan
+  skip INTEGER NOT NULL DEFAULT 0,    -- 1: no e-mails for this site
+  share TEXT NOT NULL DEFAULT '',     -- ETS | ORG | VDF: a sharing site
+  tcr TEXT NOT NULL DEFAULT '',       -- '' | later (in the Outbox) | asked | open | problem
+  tcr_at TEXT NOT NULL DEFAULT '',    -- times as the office computer shows them: YYYY-MM-DD HH:MM
+  access TEXT NOT NULL DEFAULT '',    -- '' | asked | clear | problem
+  access_at TEXT NOT NULL DEFAULT '',
+  close TEXT NOT NULL DEFAULT '',     -- '' | asked | closed | problem
+  close_at TEXT NOT NULL DEFAULT '',
+  need TEXT NOT NULL DEFAULT '',      -- why it stopped and waits for a person
+  updated_at TEXT NOT NULL,
+  PRIMARY KEY (day, site_key)
+);
+CREATE INDEX IF NOT EXISTS loop_who ON loop (who, day);

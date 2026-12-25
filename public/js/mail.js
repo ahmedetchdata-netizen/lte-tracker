@@ -114,7 +114,7 @@ function tableOf(m) {
 <tr style='height:13.1pt'>${COLUMNS.map(([, k]) => value(k)).join('')}</tr></table>`;
 }
 // name and logo on the left; phone, website and address on the right of a grey line
-function signOf(set, me, logo) {
+export function signOf(set, me, logo) {
   if (!me.name && !me.phone && !set.company && !logo) return '';
   const t = (css, html) => span(`${TAHOMA};color:#010101;${css}`, html), side = 'border:none;border-left:solid #CCCCCC 1.5pt;padding:0in 0in 0in 11.25pt', web = String(set.website || '').trim();
   const link = web && `<a href="${esc(/^https?:/i.test(web) ? web : 'http://' + web)}" style='color:#010101'><b>${t('font-size:9.0pt', esc(web))}</b></a>`;

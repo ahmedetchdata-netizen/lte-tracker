@@ -1,0 +1,118 @@
+// The E-mail loop page: how far every site is from the TCR request to the closed TCR, what waits for an answer and what waits for a person.
+// The e-mails themselves are sent and read by the Excel file on the office computer (src/loop.js is what it talks to).
+import { api, esc, latinDigits, toast, when } from './common.js';
+
+const T = { ok: 'var(--good)', wait: 'var(--warn)', bad: 'var(--bad)', none: 'var(--line)', done: 'var(--ink2)', info: 'var(--main)' };
+const STEP = {
+  tcr: { '': ['Not sent yet', 'none'], later: ['Goes at', 'info'], asked: ['Sent, no answer yet', 'wait'], open: ['Open', 'ok'], problem: ['Problem', 'bad'] },
+  access: { '': ['Not asked yet', 'none'], asked: ['Asked, no answer yet', 'wait'], clear: ['Clear', 'ok'], problem: ['Problem', 'bad'] },
+  close: { '': ['Not closed', 'none'], asked: ['Asked to close', 'wait'], closed: ['Closed', 'ok'], problem: ['Not closed yet', 'bad'] },
+};
+const isOpen = (j) => j.tcr === 'open' && j.close !== 'closed';
+// what the numbers on top count; each one also filters the list
+export const GROUPS = [
+  ['need', 'Needs you', 'bad', (j) => !!j.need && !j.skip],
+  ['tcrwait', 'TCR: no answer yet', 'wait', (j) => ['later', 'asked'].includes(j.tcr)],
+  ['tcrbad', 'TCR problem', 'bad', (j) => j.tcr === 'problem'],
+  ['accwait', 'Access: no answer yet', 'wait', (j) => j.access === 'asked'],
+  ['accbad', 'Access problem', 'bad', (j) => j.access === 'problem'],
+  ['clear', 'Access clear', 'ok', (j) => j.access === 'clear' || !!j.accessBy],
+  ['open', 'TCR open, no Close sent', 'info', (j) => isOpen(j) && !j.close],
+  ['closed', 'Closed', 'done', (j) => j.close === 'closed' || !!j.closeBy],
+];
+export const countsOf = (jobs) => GROUPS.map(([k, l, c, is]) => ({ k, l, c: T[c], n: jobs.filter(is).length }));
+
+// x = what the panel lends: { $, here, boss, owners, supName, sidHtml, openSite, dayLabel, plural, newPassword }
+export function loopPage(x) {
+  const { $ } = x; let D = null, show = 'all', q = '', day = '', key = '', adding = false, busy = false;
+  const read = async () => { D = await api('/api/admin/loop'); };
+  const post = async (body) => { const r = await api('/api/admin/loop', { method: 'POST', body }); await read(); return r; };
+  const late = () => (D.seen ? (Date.now() - Date.parse(D.seen.at)) / 60000 : Infinity); // minutes since Excel was here
+  const dayName = (d) => (d === D.today ? 'Today' : d > D.today ? `Next · ${x.dayLabel(d, { weekday: 'short', day: '2-digit', month: 'short' })}` : 'Still open from before');
+  const inDay = (j) => !day || (day === 'old' ? j.day < D.today : j.day === day);
+
+  function excelHtml() {
+    const m = late(), on = D.linked && m < 8 && D.seen.mode !== 'off', mode = { auto: 'Full automatic', review: 'Review first', off: 'Stopped' }[D.seen?.mode];
+    const [c, say, more] = !D.linked ? [T.none, 'Excel is not connected yet', 'Press Connect Excel, copy the key, and paste it on the Settings sheet of the Excel file.']
+      : !D.seen ? [T.wait, 'Waiting for Excel', 'Paste the key in the file, then press Start in it.']
+        : on ? [T.ok, `Excel is working · ${mode}`, `Last check ${when(D.seen.at)}`] : [T.bad, D.seen.mode === 'off' ? 'Excel is stopped' : 'Excel does not answer', `Last check ${when(D.seen.at)}. Nothing is sent or read until Start is pressed in the Excel file.`];
+    return `<div class="lpx"><i style="--c:${c}"></i><div><b>${say}</b><span>${esc(more)}</span>${D.seen?.note ? `<span class="flag">⚠ ${esc(D.seen.note)}</span>` : ''}</div>
+      <div class="lpb">${x.boss() ? `<label>Sites of <select class="input" id="lpOwn"><option value="">Choose…</option>${[...new Set([...x.owners(), ...(D.owner && D.owner !== '*' ? [D.owner] : [])])].map((o) => `<option ${o === D.owner ? 'selected' : ''}>${esc(o)}</option>`).join('')}<option value="*" ${D.owner === '*' ? 'selected' : ''}>Everybody</option></select></label>` : ''}
+      <button class="btn${D.linked ? ' ghost' : ' primary'}" data-link>${D.linked ? 'New key' : 'Connect Excel'}</button></div></div>${
+      key ? `<div class="lpk"><b>The key for Excel</b> <span class="muted">Shown once. Whoever has it can read this list, so keep it in the Excel file only.</span><div><input class="input num" id="lpKey" readonly value="${key}"><button class="btn primary" data-copy>Copy</button></div></div>` : ''}${
+      D.shut ? `<div class="lpk"><b>First choose your own password</b> <span class="muted">The key opens the names and phones of the technicians, so it waits until your password is not 1234.</span><div><input class="input" id="lpPw" dir="ltr" autocomplete="new-password" autocapitalize="off" maxlength="60" placeholder="New password" aria-label="New password"><button class="btn primary" data-pw>Save</button></div></div>` : ''}`;
+  }
+  const step = (j, k, name) => {
+    let [say, c] = STEP[k][j[k]] || STEP[k][''], at = j[k + '_at'] || '';
+    const by = { tcr: j.crBy, access: j.accessBy, close: j.closeBy }[k]; if (by && !['open', 'clear', 'closed'].includes(j[k])) [say, c, at] = [by === 'plan' ? 'Done in the plan' : 'Set by hand', 'ok', ''];
+    if (k === 'close' && !j.close && !by) [say, c] = j.tcr === 'open' ? ['Open, no Close sent', 'info'] : ['', 'none'];
+    return `<div class="lps${c === 'none' ? ' off' : ''}" style="--c:${T[c]}"><b>${name}</b><span>${say || '–'}${at ? ` <span class="num">${at.slice(0, 10) === D.today ? '' : x.dayLabel(at.slice(0, 10)) + ' '}${at.slice(11)}</span>` : ''}</span></div>`;
+  };
+  const rowHtml = (j) => `<div class="card lpr${j.skip ? ' skip' : ''}${j.need && !j.skip ? ' need' : ''}"><div class="lph"><button class="lpsid" data-site="${esc(j.site_key)}">${x.sidHtml(j.site_id)}</button>${j.share ? `<span class="pill" style="--c:var(--s8)">Sharing ${esc(j.share === 'SHARING' ? '' : j.share)}</span>` : ''}
+      <span class="muted">${esc([j.work, j.supplier && x.supName(j.supplier), D.owner === '*' && j.owner].filter(Boolean).join(' · '))}</span><button class="btn ghost" data-skip="${esc(j.day)}|${esc(j.site_key)}">${j.skip ? 'Put back' : 'Leave out'}</button></div>
+      <div class="lpt">${step(j, 'tcr', 'TCR')}${step(j, 'access', 'Access')}${step(j, 'close', 'Close')}</div>
+      ${j.skip ? '<div class="muted">Left out: no e-mail goes for it.</div>' : j.need ? `<div class="lpn" dir="auto">⚠ ${esc(j.need)}</div>` : j.gone ? '<div class="muted">Not in the plan any more.</div>' : ''}</div>`;
+
+  function listHtml() {
+    const g = GROUPS.find((y) => y[0] === show), L = D.jobs.filter((j) => inDay(j) && (!g || g[3](j)) && (!q || j.site_id.includes(q.toUpperCase())));
+    L.sort((a, b) => (b.need && !b.skip ? 1 : 0) - (a.need && !a.skip ? 1 : 0) || a.day.localeCompare(b.day) || a.skip - b.skip || a.site_id.localeCompare(b.site_id));
+    let last = ''; return L.map((j) => { const h = `${j.need && !j.skip ? '' : dayName(j.day)}`, head = h && h !== last && !day ? `<div class="sec">${h}</div>` : ''; last = h || last; return head + rowHtml(j); }).join('')
+      || `<div class="muted" style="padding:26px;text-align:center">${!D.owner ? 'Choose above whose sites go in the loop. Nothing is sent before that.' : D.jobs.length ? 'No site here.' : 'No plan for today or tomorrow yet. It fills by itself when the plan is uploaded.'}</div>`;
+  }
+  function draw() {
+    if (!x.here()) return;
+    const days = [...new Set(D.jobs.map((j) => (j.day < D.today ? 'old' : j.day)))].sort((a, b) => (a === 'old') - (b === 'old') || a.localeCompare(b)); if (day && !days.includes(day)) day = '';
+    const J = D.jobs.filter(inDay);
+    $('view').innerHTML = `<div class="card lpc">${excelHtml()}</div>
+      ${days.length > 1 ? `<div class="chips lpd"><button class="chip ${day ? '' : 'on'}" data-day="">All days</button>${days.map((d) => `<button class="chip ${d === day ? 'on' : ''}" data-day="${d}">${d === 'old' ? 'From before' : dayName(d)} <span class="num">${D.jobs.filter((j) => (d === 'old' ? j.day < D.today : j.day === d)).length}</span></button>`).join('')}</div>` : ''}
+      ${D.jobs.length ? `<div class="lpg">${countsOf(J).map((g) => `<button class="lpq ${g.k === show ? 'on' : ''}${g.n ? '' : ' zero'}" data-g="${g.k}" style="--c:${g.c}"><b class="num">${g.n}</b><span>${g.l}</span></button>`).join('')}</div>` : ''}
+      <div class="toolbar"><input class="input" id="lpFind" placeholder="Find a site" value="${esc(q)}" autocapitalize="characters"><button class="chip ${show === 'all' ? 'on' : ''}" data-g="all">All ${J.length}</button><button class="btn ghost" data-adding>+ Add sites</button></div>
+      ${adding ? `<div class="card lpa"><b>Sites that are not in the plan</b><textarea class="input" id="lpNew" rows="3" placeholder="LCAIW12345, LDELE12345 …"></textarea><div><select class="input" id="lpKind"><option value="cband">C-Band</option><option value="refarm">Refarming</option></select><select class="input" id="lpDay">${[...new Set([D.today, ...D.days])].map((d) => `<option value="${d}" ${d === D.days.at(-1) ? 'selected' : ''}>${x.dayLabel(d, { weekday: 'short', day: '2-digit', month: 'short' })}</option>`).join('')}</select><button class="btn primary" data-add>Add them</button></div></div>` : ''}
+      <div id="lpList" class="lpl">${listHtml()}</div>`;
+    wire();
+  }
+  const act = async (f) => { if (busy) return; busy = true; try { await f(); } catch (e) { toast(e.message, true); } finally { busy = false; } };
+  function wireList() {
+    $('lpList').querySelectorAll('[data-site]').forEach((b) => b.onclick = () => x.openSite(b.dataset.site));
+    $('lpList').querySelectorAll('[data-skip]').forEach((b) => b.onclick = () => act(async () => { const [d, ...k] = b.dataset.skip.split('|'), j = D.jobs.find((y) => y.day === d && y.site_key === k.join('|')); await post({ skip: { day: d, key: j.site_key, on: !j.skip } }); draw(); }));
+  }
+  function wire() {
+    const v = $('view'), on = (s, f) => { const b = v.querySelector(s); if (b) b.onclick = () => act(() => f(b)); };
+    v.querySelectorAll('[data-g]').forEach((b) => b.onclick = () => { show = show === b.dataset.g ? 'all' : b.dataset.g; draw(); });
+    v.querySelectorAll('[data-day]').forEach((b) => b.onclick = () => { day = b.dataset.day; draw(); });
+    $('lpFind').oninput = () => { q = latinDigits($('lpFind').value).trim(); $('lpList').innerHTML = listHtml(); wireList(); };
+    if ($('lpOwn')) $('lpOwn').onchange = () => act(async () => { await post({ owner: $('lpOwn').value }); draw(); });
+    on('[data-link]', async () => { if (D.linked && !confirm('Make a new key? The Excel file stops until you paste the new one in it.')) return; key = (await post({ link: 1 })).key; draw(); });
+    on('[data-copy]', async () => { $('lpKey').select(); try { await navigator.clipboard.writeText(key); } catch { document.execCommand('copy'); } toast('Copied'); });
+    on('[data-pw]', async () => { await x.newPassword('1234', $('lpPw').value); await read(); toast('Saved'); draw(); });
+    on('[data-adding]', () => { adding = !adding; draw(); });
+    on('[data-add]', async () => { const r = await post({ add: { sites: latinDigits($('lpNew').value), kind: $('lpKind').value, day: $('lpDay').value } }); adding = false; toast(`${x.plural(r.n, 'site')} added${r.n < r.of ? ` · ${r.of - r.n} already there` : ''}`); draw(); });
+    wireList();
+  }
+  // the page follows Excel by itself, but never under somebody who types or copies the key
+  setInterval(async () => { if (!D || !x.here() || document.hidden || busy || key || adding || /^(INPUT|SELECT|TEXTAREA)$/.test(document.activeElement?.tagName) || $('shade').classList.contains('open')) return; const was = JSON.stringify(D); await read().catch(() => {}); if (JSON.stringify(D) !== was) draw(); }, 20000);
+  return {
+    async view() { key = ''; if (!D) $('view').innerHTML = '<div class="card"><div class="muted">Loading…</div></div>'; else draw(); try { await read(); draw(); } catch (e) { if (!D) $('view').innerHTML = `<div class="card"><div class="muted">${esc(e.message)}</div></div>`; } },
+    show(k) { show = k; day = ''; q = ''; },
+  };
+}
+
+export const LOOP_CSS = `
+.lpx { display: flex; align-items: center; gap: 13px; flex-wrap: wrap; } .lpx > i { width: 13px; height: 13px; border-radius: 50%; background: var(--c); flex: none; box-shadow: 0 0 0 5px color-mix(in srgb, var(--c) 20%, transparent); }
+.lpx > div:nth-child(2) { flex: 1 1 240px; min-width: 0; display: grid; gap: 2px; } .lpx b { font-size: 15.5px; } .lpx span { font-size: 12.5px; color: var(--ink2); } .lpx .flag { color: var(--warn); }
+.lpb { display: flex; gap: 9px; align-items: center; flex-wrap: wrap; } .lpb label { display: flex; align-items: center; gap: 8px; font-size: 13px; font-weight: 600; } .lpb .input { width: auto; min-width: 150px; min-height: 42px; padding: 8px 12px; }
+.lpk { margin-top: 14px; padding-top: 13px; border-top: 1px dashed var(--grid); font-size: 13px; } .lpk > div { display: flex; gap: 8px; margin-top: 9px; } .lpk .input { flex: 1; min-width: 0; }
+.lpd { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 14px; }
+.lpg { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 9px; margin: 14px 0; }
+.lpq { text-align: left; display: grid; gap: 3px; align-content: start; padding: 11px 13px; border-radius: 14px; border: 1px solid var(--edge-a); border-left: 4px solid var(--c); background: linear-gradient(180deg, var(--card), var(--card2)); cursor: pointer; }
+.lpq b { font-size: 25px; line-height: 1.05; color: var(--c); } .lpq span { font-size: 12.5px; color: var(--ink2); } .lpq.zero { opacity: .55; } .lpq.zero b { color: var(--ink2); } .lpq.on { box-shadow: 0 0 0 2px var(--c); opacity: 1; }
+.lpl { display: grid; gap: 10px; } .lpl .sec { margin: 8px 0 0; }
+.lpr { padding: 12px 14px; border-radius: 15px; box-shadow: none; } .lpr::before, .lpr::after { display: none; } .lpr.need { border-color: color-mix(in srgb, var(--bad) 60%, transparent); } .lpr.skip .lpt { opacity: .4; }
+.lph { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; font-size: 12.5px; } .lph .muted { flex: 1; min-width: 0; } .lpsid { border: 0; background: none; padding: 4px 0; cursor: pointer; font-size: 16px; } .lph .btn { padding: 6px 11px; font-size: 12.5px; }
+.lpt { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 7px; margin-top: 9px; } .lps { padding: 8px 10px; border-radius: 11px; background: color-mix(in srgb, var(--c) 15%, var(--card2)); border-top: 3px solid var(--c); display: grid; gap: 2px; align-content: start; }
+.lps b { font-size: 11.5px; color: var(--ink2); } .lps span { font-size: 13px; font-weight: 600; } .lps.off { background: var(--card2); } .lps.off > span { font-weight: 400; color: var(--ink2); }
+.lpn { margin-top: 9px; font-size: 13.5px; color: var(--bad); font-weight: 600; } .lpr > .muted { margin-top: 8px; font-size: 12.5px; }
+.lpa { margin-bottom: 14px; display: grid; gap: 10px; } .lpa > div { display: flex; gap: 8px; flex-wrap: wrap; } .lpa select { width: auto; min-width: 130px; flex: 1; } .lpa textarea { width: 100%; }
+.lpstrip { display: flex; flex-wrap: wrap; gap: 8px 16px; align-items: center; margin-bottom: 14px; padding: 11px 15px; border-radius: 14px; border: 1px solid var(--edge-a); background: linear-gradient(180deg, var(--card), var(--card2)); cursor: pointer; font-size: 13px; width: 100%; text-align: left; } .lpstrip span { display: inline-flex; gap: 6px; align-items: baseline; } .lpstrip .num { font-size: 17px; color: var(--c); }
+@media (max-width: 860px) { .lpg { grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 7px; } .lpq { padding: 9px 10px; } .lpq span { font-size: 11.5px; } .lpb { width: 100%; } .lpb label { flex: 1; } .lpb .input { flex: 1; min-width: 0; } .lps { padding: 7px 8px; } .lps span { font-size: 12.5px; } }
+`;

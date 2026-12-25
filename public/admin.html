@@ -262,6 +262,7 @@
   <div class="pickbar" id="pickbar" hidden><label id="lSup"><span>Company</span><select class="input" id="fSup"></select></label><label id="lOwn"><span>Owner</span><select class="input" id="fOwn"></select></label></div>
   <div class="strip" id="strip" hidden></div>
   <div class="seg" id="seg"></div>
+  <button class="lpstrip" id="loopStrip" hidden></button>
   <section id="view"></section>
 </main>
 <div class="shade" id="shade"></div>
@@ -277,9 +278,10 @@ import { ring, donut, rankBars, capsules, area, radar, spark, CHART_CSS } from '
 import { colLetter, numbered, parseWorkbook } from '/js/parser.js';
 import { placesFor, writeProgress } from '/js/export.js';
 import { MAIL_CSS, mailPage } from '/js/mailpage.js';
+import { countsOf, LOOP_CSS, loopPage } from '/js/looppage.js';
 import { closePhoto, photoBox, photosFor, sent as sentOff, takePhotos, thumbs, unsent, uploadFor, wordsFor } from '/js/photos.js';
 initTone();
-document.head.insertAdjacentHTML('beforeend', `<style>${CHART_CSS}${MAIL_CSS}</style>`);
+document.head.insertAdjacentHTML('beforeend', `<style>${CHART_CSS}${MAIL_CSS}${LOOP_CSS}</style>`);
 const $ = (id) => document.getElementById(id);
 // live = the plan suppliers see now; hist = every day so far; ov = what the page shows, by `day`:
 // ME = who is signed in; boss = the general admin. An owner (implementation manager) gets only their own sites from the server.
@@ -292,7 +294,8 @@ const ICON = {
   sites: '<path d="M8 6h13M8 12h13M8 18h13M3 6h.01M3 12h.01M3 18h.01"/>',
   sup: '<path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M22 21v-2a4 4 0 0 0-3-3.9M16 3.1a4 4 0 0 1 0 7.8"/>',
   bell: '<path d="M18 8a6 6 0 0 0-12 0c0 7-3 9-3 9h18s-3-2-3-9"/><path d="M13.7 21a2 2 0 0 1-3.4 0"/>',
- mail: '<rect x="3" y="5" width="18" height="14" rx="3"/><path d="m4 7 8 6 8-6"/>',
+ loop: '<path d="M17 2l4 4-4 4"/><path d="M3 11V9a4 4 0 0 1 4-4h14M7 22l-4-4 4-4"/><path d="M21 13v2a4 4 0 0 1-4 4H3"/>',
+  mail: '<rect x="3" y="5" width="18" height="14" rx="3"/><path d="m4 7 8 6 8-6"/>',
   cal: '<rect x="3" y="5" width="18" height="16" rx="3"/><path d="M3 10h18M8 3v4M16 3v4"/>',
   upload: '<path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><path d="m17 8-5-5-5 5"/><path d="M12 3v12"/>',
   set: '<circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/>',
@@ -300,7 +303,7 @@ const ICON = {
   team: '<path d="M2 20h20M5 20V9l7-5 7 5v11"/><path d="M9 20v-6h6v6"/>', msg: '<path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/>',
 };
 const svg = (k, s = 18) => `<svg width="${s}" height="${s}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">${ICON[k]}</svg>`;
-const VIEWS = [['dash', 'Dashboard', 'dash'], ['cband', 'C-Band', 'cband'], ['refarm', 'Refarming', 'refarm'], ['sites', 'All sites', 'sites'], ['req', 'To do', 'bell'], ['mail', 'CR e-mails', 'mail'], ['sup', 'Accounts', 'sup'], ['upload', 'Upload plan', 'upload'], ['set', 'Settings', 'set']];
+const VIEWS = [['dash', 'Dashboard', 'dash'], ['cband', 'C-Band', 'cband'], ['refarm', 'Refarming', 'refarm'], ['sites', 'All sites', 'sites'], ['req', 'To do', 'bell'], ['loop', 'E-mail loop', 'loop'], ['mail', 'CR e-mails', 'mail'], ['sup', 'Accounts', 'sup'], ['upload', 'Upload plan', 'upload'], ['set', 'Settings', 'set']];
 const SERIES = ['var(--main)', 'var(--accent)', 'var(--s3)', 'var(--s4)', 'var(--s5)', 'var(--s7)', 'var(--s8)', 'var(--s6)'];
 
 // ---------- data helpers ----------
@@ -393,7 +396,7 @@ async function show() {
     ov = next;
   } catch (e) { toast(e.message, true); day = null; ov = live; }
   const p = ov.plan;
-  if (!p) { $('dataline').textContent = boss ? 'No plan uploaded yet - upload today\'s plan to start' : 'No plan uploaded yet'; if (boss && !['upload', 'set', 'sup', 'mail'].includes(view)) view = 'upload'; }
+  if (!p) { $('dataline').textContent = boss ? 'No plan uploaded yet - upload today\'s plan to start' : 'No plan uploaded yet'; if (boss && !['upload', 'set', 'sup', 'mail', 'loop'].includes(view)) view = 'upload'; }
   else if (day === 'all') $('dataline').textContent = `Since ${dayLabel(hist.days[0].day)} · ${hist.days.length} day${hist.days.length > 1 ? 's' : ''} · ${ov.sites.length} sites`;
   else $('dataline').textContent = phone.matches ? `${p.filename} · ${dayLabel(p.day)}` : `Plan: ${p.filename} · ${dayLabel(p.day)} · uploaded ${when(p.uploadedAt)} by ${p.uploadedBy} · ${ov.sites.length} sites`;
   if (!boss) $('dataline').textContent = `${ME.display} · ${$('dataline').textContent}`; // the phone has no side bar to say whose page this is
@@ -440,15 +443,15 @@ function navRender() {
     if (ov?.plan && (k === 'cband' || k === 'refarm')) n = ov.sites.filter((s) => s.kind === k).length;
     if (ov?.plan && k === 'sites') n = ov.sites.length;
     if ((k === 'cband' || k === 'refarm') && ov?.plan && !n) return '';
-    const sub = ['cband', 'refarm', ...(boss ? ['set'] : [])].includes(k), wait = k === 'req' ? todoN : 0, on = k === view || (phone.matches && k === 'dash' && ['cband', 'refarm'].includes(view));
-    return `<button class="${on ? 'on' : ''}${sub ? ' sub' : ''}" data-v="${k}">${svg(ic)}<span>${phone.matches ? { sites: 'Sites', upload: 'Upload', mail: 'E-mails' }[k] || l : l}</span>${wait ? `<b class="nb num">${wait}</b>` : ''}<span class="count num">${n}</span></button>`;
+    const sub = ['cband', 'refarm', ...(boss ? ['set'] : [])].includes(k), wait = k === 'req' ? todoN : k === 'loop' ? loopRows.filter((j) => j.need && !j.skip).length : 0, on = k === view || (phone.matches && k === 'dash' && ['cband', 'refarm'].includes(view));
+    return `<button class="${on ? 'on' : ''}${sub ? ' sub' : ''}" data-v="${k}">${svg(ic)}<span>${phone.matches ? { sites: 'Sites', upload: 'Upload', mail: 'E-mails', loop: 'Loop' }[k] || l : l}</span>${wait ? `<b class="nb num">${wait}</b>` : ''}<span class="count num">${n}</span></button>`;
   }).join('');
   $('nav').querySelectorAll('button').forEach((b) => b.onclick = () => go(b.dataset.v));
   document.title = (todoN ? `(${todoN}) ` : '') + `LTE Tracker - ${ME.display || ''}`;
   localStorage.setItem('lte_pick', JSON.stringify({ u: ME.username, sup: F.sup, own: F.own }));
   if (anySup !== (view === 'mail')) { anySup = view === 'mail'; if (ov) fillFilters(); }
   $('lSup').hidden = anySup || (!boss && !F.sup && new Set(ov?.sites?.map((s) => s.supplier)).size < 2); $('lOwn').hidden = !boss;
-  $('pickbar').hidden = !ov?.plan || ($('lSup').hidden && $('lOwn').hidden) || ['sup', 'upload', 'set'].includes(view) || (view === 'mail' && !mails.usesPlan()); for (const i of ['fSup', 'fOwn']) $(i).classList.toggle('on', !!$(i).value);
+  $('pickbar').hidden = !ov?.plan || ($('lSup').hidden && $('lOwn').hidden) || ['sup', 'upload', 'set', 'loop'].includes(view) || (view === 'mail' && !mails.usesPlan()); for (const i of ['fSup', 'fOwn']) $(i).classList.toggle('on', !!$(i).value);
   stripRender();
   $('pwBanner').hidden = !weakPw || !['dash', 'set'].includes(view);
   $('askBanner').hidden = !todoN || !['dash', 'cband', 'refarm'].includes(view);
@@ -461,6 +464,8 @@ function navRender() {
   const lost = boss && live?.plan ? live.sites.filter((s) => !owner(s)).length : 0; // nobody but the admin sees these
   $('ownBanner').hidden = !lost || !['dash', 'cband', 'refarm'].includes(view);
   $('ownBanner').firstElementChild.textContent = `${plural(lost, 'site')} in the plan ${lost === 1 ? 'has' : 'have'} no owner: only you see ${lost === 1 ? 'it' : 'them'}.`;
+  const L = $('loopStrip'); L.hidden = !loopRows.length || !['dash', 'cband', 'refarm'].includes(view) || !!day; // the e-mail loop in one line; a press opens its page
+  if (!L.hidden) { L.innerHTML = `<b>E-mail loop</b>${countsOf(loopRows).filter((g) => g.n).map((g) => `<span style="--c:${g.c}"><b class="num">${g.n}</b> ${g.l}</span>`).join('') || '<span>No e-mail has gone out yet</span>'}`; L.onclick = () => { loops.show('all'); go('loop'); }; }
   const kinds = ov?.plan ? ['cband', 'refarm'].filter((k) => ov.sites.some((s) => s.kind === k)) : [];
   $('seg').hidden = !kinds.length || !['dash', 'cband', 'refarm'].includes(view);
   $('seg').innerHTML = [['dash', 'All types'], ...kinds.map((k) => [k, k === 'cband' ? 'C-Band' : 'Refarming'])].map(([k, l]) => `<button class="${k === view ? 'on' : ''}" data-s="${k}">${l}</button>`).join('');
@@ -471,19 +476,19 @@ function render() {
   navRender();
   $('title').textContent = phone.matches && view === 'upload' ? 'Upload' : VIEWS.find((v) => v[0] === view)[1];
   if (!ov) return;
-  if (boss && !ov.plan && !['upload', 'set', 'sup', 'mail'].includes(view)) view = 'upload';
-  $('export').hidden = !ov.plan || view === 'mail';
+  if (boss && !ov.plan && !['upload', 'set', 'sup', 'mail', 'loop'].includes(view)) view = 'upload';
+  $('export').hidden = !ov.plan || ['mail', 'loop'].includes(view);
   $('view').className = ['dash', 'cband', 'refarm'].includes(view) ? 'dash' : '';
-  if (!boss && !ov.plan && !['set', 'mail'].includes(view)) { $('view').innerHTML = '<div class="card"><div class="muted">No plan yet. Your sites show here once the admin uploads it.</div></div>'; return; }
+  if (!boss && !ov.plan && !['set', 'mail', 'loop'].includes(view)) { $('view').innerHTML = '<div class="card"><div class="muted">No plan yet. Your sites show here once the admin uploads it.</div></div>'; return; }
   const main = day === 'all' ? overall : dash;
-  ({ dash: () => main(''), cband: () => main('cband'), refarm: () => main('refarm'), sites: sitesView, req: reqView, mail: mails.view, sup: supView, upload: uploadView, set: setView })[view]();
+  ({ dash: () => main(''), cband: () => main('cband'), refarm: () => main('refarm'), sites: sitesView, req: reqView, loop: loops.view, mail: mails.view, sup: supView, upload: uploadView, set: setView })[view]();
 }
 
 // ---------- days ----------
 const weekday = (d, w = 'short') => dayLabel(d, { weekday: w });
 const shareOf = (d) => { const r = hist.sites[d] || []; return r.length ? Math.round((r.filter((s) => s.last).length / r.length) * 100) : 0; };
 function stripRender() {
-  const el = $('strip'); el.hidden = !live?.plan || !hist || ['upload', 'set', 'req', 'mail'].includes(view);
+  const el = $('strip'); el.hidden = !live?.plan || !hist || ['upload', 'set', 'req', 'mail', 'loop'].includes(view);
   if (el.hidden) return;
   const cur = day || live.plan.day, days = hist.days.map((d) => d.day).reverse();
   const near = days.slice(0, 12); if (cur !== 'all' && !near.includes(cur)) near.push(cur);
@@ -507,7 +512,7 @@ function calRender() {
       return `<button class="num ${have.has(d) ? 'has' : ''} ${d === cur ? 'on' : ''}" ${have.has(d) ? `data-d="${d}" style="--p:${shareOf(d)}%" title="${shareOf(d)}% reported"` : 'disabled'}>${i + 1}</button>`; }).join('')}</div>
     <div class="muted" style="font-size:12.5px;margin-top:12px">Marked days have a plan. The stronger the colour, the more sites were reported.</div>`;
   $('cal').querySelectorAll('[data-m]').forEach((b) => b.onclick = () => { calMonth = step(Number(b.dataset.m)); calRender(); });
-  $('cal').querySelectorAll('[data-d]').forEach((b) => b.onclick = () => go(['upload', 'set', 'mail'].includes(view) ? 'dash' : view, b.dataset.d === live.plan.day ? null : b.dataset.d));
+  $('cal').querySelectorAll('[data-d]').forEach((b) => b.onclick = () => go(['upload', 'set', 'mail', 'loop'].includes(view) ? 'dash' : view, b.dataset.d === live.plan.day ? null : b.dataset.d));
 }
 
 // ---------- dashboard ----------
@@ -770,6 +775,7 @@ async function openSite(key) {
 // A request belongs to the owner of its site: it shows on that owner's login, and to the admin. The badge, the banner and the
 // alerts follow the company and owner picked on top.
 let reqs = [], clr = {}, fid = 0, reqSig = '', reqTab = '', newest = 0, filesUrl = '';
+let loopRows = []; // the sites of the e-mail loop, each with the state of its TCR, access and close
 // give sites to an owner; '' = back to what the plan says
 async function giveOwner(list, name) {
   const r = await api('/api/admin/owner', { method: 'POST', body: { keys: list.map(jobKey), owner: name } });
@@ -929,21 +935,26 @@ async function loadReqs() {
   const x = await api('/api/admin/requests'), sig = JSON.stringify(x), first = !reqSig, was = { fid, newest };
   if (sig === reqSig) return false;
   if (!first && x.fid !== fid) await load('data'); // somebody reported
+  const needed = new Set(loopRows.map((j) => j.day + j.site_key + j.need)); loopRows = x.loop || [];
   reqSig = sig; reqs = x.requests; fid = x.fid; filesUrl = x.files; newest = reqs[0]?.id || 0;
   clr = Object.fromEntries(x.clearance.map((c) => [c.site_key, c]));
   if (first || !live) return true;
   const say = (what, o, sup, id, body) => ({ msg: `${what}${boss && o ? ' for ' + o : ''} · ${supName(sup)} · ${id}`, body });
-  const news = [...openReqs().filter((q) => q.id > was.newest).map((q) => say('New request', owner(q), q.supplier, q.site_id, q.text)),
+  const news = [...loopRows.filter((j) => j.need && !j.skip && !needed.has(j.day + j.site_key + j.need)).map((j) => ({ msg: `Needs you · ${j.site_id}`, body: j.need, loop: 1 })), ...openReqs().filter((q) => q.id > was.newest).map((q) => say('New request', owner(q), q.supplier, q.site_id, q.text)),
     ...todo().acc.filter((s) => s.last?.status === 'access' && s.last.id > was.fid).map((s) => say('Access issue', owner(s), s.supplier, s.site_id, s.last.text)),
     ...todo().int.filter((i) => !i.sent && i.s.last.id > was.fid).map(({ s }) => say('Need integration', owner(s), s.supplier, s.site_id, s.last.text))];
   if (news.length) {
     const msg = news.length > 1 ? `${news.length} new things to do` : news[0].msg;
     toast('🔔 ' + msg);
-    if (document.hidden && 'Notification' in window && Notification.permission === 'granted') { const n = new Notification(msg, { body: news.length > 1 ? news.map((y) => y.msg).join('\n') : news[0].body }); n.onclick = () => { window.focus(); go('req'); }; }
+    if (document.hidden && 'Notification' in window && Notification.permission === 'granted') { const n = new Notification(msg, { body: news.length > 1 ? news.map((y) => y.msg).join('\n') : news[0].body }); n.onclick = () => { window.focus(); go(news.every((y) => y.loop) ? 'loop' : 'req'); }; }
   }
   return true;
 }
 $('shade').onclick = closeOver;
+
+// ---------- the e-mail loop ----------
+const loops = loopPage({ $, here: () => view === 'loop', boss: () => boss, owners: () => (live?.users ? owners() : []), supName, sidHtml, dayLabel, plural, newPassword,
+  openSite: (k) => { const s = live?.sites?.find((y) => jobKey(y) === k); if (s && !day) openSite(s.site_key); else if (live?.plan && together().sites.some((y) => y.site_key === k)) openSite(k); else toast('This site is not in the plan'); } });
 
 // ---------- the e-mails that ask for a CR ----------
 const mails = mailPage({ $, phone, sidHtml, plural, jobKey, supName, region, gate, over, openOver, closeOver, newPassword, boss: () => boss, here: () => view === 'mail', nav: () => navRender(),
@@ -1198,7 +1209,7 @@ $('goSet').onclick = () => go('set');
 $('ownBanner').lastElementChild.onclick = () => { F = { sup: '', reg: '', own: '-' }; siteFilter = { q: '', st: 'all' }; fillFilters(); go('sites', null); };
 $('askBanner').lastElementChild.onclick = () => { const T = todo(); reqTab = T.acc.length ? 'acc' : T.req.length ? 'req' : T.int.some((x) => !x.sent) ? 'int' : 'close'; go('req'); };
 // never redraw under someone who is typing, choosing or reading a site
-const typing = () => /^(INPUT|SELECT|TEXTAREA)$/.test(document.activeElement?.tagName) || $('shade').classList.contains('open') || ['upload', 'set', 'sup', 'mail'].includes(view);
+const typing = () => /^(INPUT|SELECT|TEXTAREA)$/.test(document.activeElement?.tagName) || $('shade').classList.contains('open') || ['upload', 'set', 'sup', 'mail', 'loop'].includes(view);
 $('reload').onclick = async () => { await Promise.all([load(), loadReqs().catch(() => {})]); render(); toast('Updated'); };
 $('logout').onclick = async () => { await api('/api/logout').catch(() => {}); localStorage.removeItem('lte_token'); localStorage.removeItem('lte_pick'); location.replace('/login.html'); };
 localStorage.removeItem('lte_owner'); // from when everybody signed in as admin and picked a name

@@ -1,5 +1,6 @@
 // Used by the pages and by the server: plan dates, and reading a status out of free Progress text.
 export const SHEET = '(sheet)'; // author of feedback that was read from the Progress column of an uploaded sheet
+export const KINDS = { cband: 'C-Band', refarm: 'Refarming' }; // the two kinds of work
 export const cairoDay = (d = Date.now()) => new Date(d).toLocaleDateString('en-CA', { timeZone: 'Africa/Cairo' });
 export const dayLabel = (day, opts = { day: '2-digit', month: 'short' }) => new Date(day + 'T12:00:00Z').toLocaleDateString('en-GB', { ...opts, timeZone: 'UTC' });
 export const isDay = (s) => /^\d{4}-\d\d-\d\d$/.test(s || '') && !Number.isNaN(Date.parse(s)) && new Date(s).toISOString().slice(0, 10) === s;
