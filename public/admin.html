@@ -135,7 +135,7 @@
   .daytab.on { color: #fff; border: 1.5px solid transparent; background: linear-gradient(120deg, var(--sig1), var(--sig2)); } .daytab.soon.on { background: linear-gradient(120deg, #96500A, #B0620B); }
   .daytab.on svg { color: #fff !important; } .daytab.on span, .daytab.on em { color: rgba(255,255,255,.9); } .daytab.on i { color: #fff; background: rgba(255,255,255,.22); }
   /* a day that is being prepared */
-  .g-prep { grid-template-columns: minmax(0, 1.25fr) minmax(0, 1fr); } .hero.prep .txt { align-self: center; }
+  .g-prep { grid-template-columns: minmax(0, 1.25fr) minmax(0, 1fr); } .hero.prep .txt, .hero.prep .steps { align-self: center; }
   .hero.prep { background: linear-gradient(125deg, #5E2F05, #8F4A08 55%, #B0620B); box-shadow: 0 16px 34px color-mix(in srgb, #8F4A08 40%, transparent); align-items: stretch; } .hero.prep .bloom2 { background: rgba(255,190,90,.22); }
   .steps { position: relative; list-style: none; margin: 0; padding: 0 0 0 22px; display: grid; gap: 15px; align-content: center; flex: 0 1 285px; font-size: 13px; } .steps::before { content: ""; position: absolute; left: 6px; top: 12%; bottom: 12%; width: 2px; background: rgba(255,255,255,.35); }
   .steps li { position: relative; display: grid; gap: 1px; } .steps li::before { content: ""; position: absolute; left: -21px; top: 4px; width: 10px; height: 10px; border-radius: 50%; background: #8F4A08; border: 2px solid #fff; } .steps li.at::before { background: #fff; box-shadow: 0 0 0 4px rgba(255,255,255,.25); } .steps b { font-size: 14px; } .steps span { opacity: .85; line-height: 1.45; }
@@ -218,7 +218,7 @@
     #view.dash .g-alerts { order: 1; } #view.dash .logc { order: 2; } #view.dash .g-3 { order: 3; } #view.dash .g-2 { order: 4; } #view.dash .heatc { order: 5; }
     .strip { margin: 0 -14px 12px; padding: 0 14px; }
     .daytabs { gap: 8px; margin-bottom: 12px; overflow-x: auto; scrollbar-width: none; } .daytab { flex: 1 0 calc(50% - 4px); padding: 8px 12px; min-height: 58px; grid-template-columns: minmax(0, 1fr); } .daytab svg, .daytab i { display: none; } .daytab b { font-size: 16px; } .daytab span { font-size: 12.5px; }
-    .g-prep { grid-template-columns: minmax(0, 1fr); } .hero.prep { flex-direction: column; } .steps { flex: none; gap: 11px; } .ck { grid-template-columns: 26px minmax(0, 1fr); } .ck .btn { grid-column: 2; justify-self: start; margin-top: 7px; min-height: 44px; }
+    .g-prep { grid-template-columns: minmax(0, 1fr); } .hero.prep { flex-direction: column; } .hero.prep .txt, .hero.prep .steps { align-self: stretch; } .steps { flex: none; gap: 11px; } .ck { grid-template-columns: 26px minmax(0, 1fr); } .ck .btn { grid-column: 2; justify-self: start; margin-top: 7px; min-height: 44px; }
     .pickbar { gap: 8px; margin-bottom: 12px; } .pickbar label { flex: 1 1 0; display: grid; gap: 4px; font-size: 12.5px; }
     .cal { top: auto; bottom: 0; left: 0; width: 100%; transform: translateY(20px); border-radius: 20px 20px 0 0; border-bottom: 0; padding-bottom: calc(20px + env(safe-area-inset-bottom)); } .cal.open { transform: none; }
     .days { font-size: 13px; } .days td, .days th { padding: 11px 5px !important; } .days .bar { display: none; }
