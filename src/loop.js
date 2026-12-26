@@ -100,7 +100,7 @@ const KEY = /^\w+:\S+$/, TIME = /^\d{4}-\d\d-\d\d \d\d:\d\d$/;
 export function readReport(text) {
   const [head, ...lines] = String(text || '').split(/\r?\n/).map((l) => l.split('\t')); if (head?.[0] !== 'LTE1') return null;
   const time = (t) => (TIME.test(t || '') ? t : ''), one = (L, v) => (L.includes(v) ? v : ''), said = (t, n) => oneLine(t).replace(/\d(?:[ \-.()/\u00a0]?\d){6,}/g, '…').slice(0, n); // no phone or ID numbers
-  return { mode: ['auto', 'review', 'off'].includes(head[1]) ? head[1] : 'off', note: said(head[2], 200),
+  return { mode: ['auto', 'review', 'off'].includes(head[1]) ? head[1] : 'off', note: said(head[2], 200), file: /^\d{1,4}$/.test(head[3] || '') ? +head[3] : 0, // the number in the name of the Excel file; those before 9 do not say it
     states: lines.slice(0, 1000).filter((l) => l[0] === 'S' && /^\d{4}-\d\d-\d\d$/.test(l[1]) && KEY.test(l[2] || '')).map((l) => ({ day: l[1], key: l[2], tcr: one(TCR, l[3]), tcr_at: time(l[4]), access: one(ACCESS, l[5]), access_at: time(l[6]), close: one(CLOSE, l[7]), close_at: time(l[8]), need: said(l[9], 240), share: one(['ETS', 'ORG', 'VDF'], l[10]) })) };
 }
 export function writeJobs({ set, jobs, mail }, me) {
@@ -117,8 +117,12 @@ export async function sync(req, env, x) {
   const user = link && await env.DB.prepare('SELECT username, display, role, active FROM users WHERE username=?').bind(link.who).first();
   if (!user?.active || !['admin', 'owner'].includes(user.role)) return plain('KEY\n', 401);
   const said = readReport(await req.text()); if (!said) return plain('WHAT\n', 400);
+  // The newest file of this person is the one that works. An older one that is opened by mistake gets an empty list and is not listened to: it has nothing to send
+  const f = 'loop_file:' + user.username, top = await x.setting(env, f, {});
+  if (said.file < (top.no || 0)) { await x.putSetting(env, f, { ...top, old: x.now() }); return plain('LTE1\told\nEND\n'); }
+  if (said.file > (top.no || 0)) await x.putSetting(env, f, { no: said.file });
   if (said.states.length) await takeStates(env, x, user.username, said.states);
-  await x.putSetting(env, 'loop_seen:' + user.username, { at: x.now(), mode: said.mode, note: said.note });
+  await x.putSetting(env, 'loop_seen:' + user.username, { at: x.now(), mode: said.mode, note: said.note, file: said.file });
   const own = await x.ownOf(env, user), me = await x.setting(env, 'mail_me:' + user.username, { name: user.role === 'admin' ? '' : user.display, phone: '', cc: '' });
   return plain(writeJobs(await jobsOf(env, x, user.username, own), me));
 }
@@ -128,7 +132,7 @@ export async function loopAdmin(method, req, env, x, me, own) {
   const { json, fail } = x, k = 'loop:' + me.username;
   if (method === 'GET') {
     const { set, jobs, days } = await jobsOf(env, x, me.username, own), shut = await x.firstPassword(me);
-    return json({ owner: own === null ? set.owner || '' : me.display, linked: !!set.hash, linkedAt: set.linkedAt || '', seen: await x.setting(env, 'loop_seen:' + me.username, null), days, today: cairoDay(), shut,
+    return json({ owner: own === null ? set.owner || '' : me.display, linked: !!set.hash, linkedAt: set.linkedAt || '', seen: await x.setting(env, 'loop_seen:' + me.username, null), oldFile: (await x.setting(env, 'loop_file:' + me.username, {})).old || '', days, today: cairoDay(), shut,
       jobs: jobs.map(({ who, updated_at, name, phone, ...j }) => (shut ? j : { ...j, name, phone })) });
   }
   const b = await req.json().catch(() => ({})), set = await x.setting(env, k, {});
@@ -136,6 +140,7 @@ export async function loopAdmin(method, req, env, x, me, own) {
   if (b.link) { // a new key takes the place of the one before; it is shown once and only its print is kept
     if (await x.firstPassword(me)) return fail('Choose your own password first: this key opens the names and phones of the technicians', 403);
     const key = x.randHex(24); if (set.hash) await env.DB.prepare('DELETE FROM settings WHERE k=?').bind('loop_key:' + set.hash).run();
+    await env.DB.prepare('DELETE FROM settings WHERE k=?').bind('loop_file:' + me.username).run(); // whichever file gets the new key may work, also an older one
     set.hash = await sha(key); set.linkedAt = x.now(); await x.putSetting(env, 'loop_key:' + set.hash, { who: me.username }); await x.putSetting(env, k, set);
     return json({ ok: true, key });
   }
