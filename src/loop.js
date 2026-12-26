@@ -111,11 +111,30 @@ export function writeJobs({ set, jobs, mail }, me) {
   return out.map((l) => l.map(oneLine).join('\t')).join('\n') + '\nEND\n'; // Excel looks for END: a page that a network puts in place of this answer has none
 }
 
-export async function sync(req, env, x) {
-  const plain = (t, status = 200) => new Response(t, { status, headers: { 'content-type': 'text/plain; charset=utf-8', 'cache-control': 'no-store' } });
+const plain = (t, status = 200) => new Response(t, { status, headers: { 'content-type': 'text/plain; charset=utf-8', 'cache-control': 'no-store' } });
+async function keyed(req, env, x) { // whose Excel file this is
   const key = /^Bearer ([0-9a-f]{48})$/.exec(req.headers.get('authorization') || '')?.[1], link = key && await x.setting(env, 'loop_key:' + await sha(key), null);
   const user = link && await env.DB.prepare('SELECT username, display, role, active FROM users WHERE username=?').bind(link.who).first();
-  if (!user?.active || !['admin', 'owner'].includes(user.role)) return plain('KEY\n', 401);
+  return user?.active && ['admin', 'owner'].includes(user.role) ? user : null;
+}
+
+// Excel's own clock can sleep while its person works in another program. So the file asks this, and the answer waits until a plan, a report of a site or a
+// choice on the loop page changes something, or until the time is over: an answer that arrives wakes Excel
+export async function wait(req, env, x) {
+  const user = await keyed(req, env, x); if (!user) return plain('KEY\n', 401);
+  const m = /^LTE1\t(\d{1,2})\n/.exec(await req.text()); if (!m) return plain('WHAT\n', 400);
+  const state = async () => JSON.stringify(await env.DB.prepare(`SELECT (SELECT MAX(id) FROM plans) p, (SELECT MAX(id) FROM feedback) f, (SELECT v FROM settings WHERE k = ?1) o,
+    (SELECT MAX(updated_at) FROM clearance WHERE updated_by <> 'Outlook') c, (SELECT SUM(skip) || '/' || SUM(added) FROM loop WHERE who = ?2) l`).bind('loop:' + user.username, user.username).first());
+  const was = await state(), STEP = 5;
+  for (let s = Math.min(+m[1], 90); s > 0; s -= STEP) {
+    await new Promise((go) => setTimeout(go, Math.min(s, STEP) * 1000));
+    if (await state() !== was) return plain('LTE1\tnew\nEND\n');
+  }
+  return plain('LTE1\ttime\nEND\n');
+}
+
+export async function sync(req, env, x) {
+  const user = await keyed(req, env, x); if (!user) return plain('KEY\n', 401);
   const said = readReport(await req.text()); if (!said) return plain('WHAT\n', 400);
   // The newest file of this person is the one that works. An older one that is opened by mistake gets an empty list and is not listened to: it has nothing to send
   const f = 'loop_file:' + user.username, top = await x.setting(env, f, {});

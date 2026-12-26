@@ -2,7 +2,7 @@
 import STATIC from './static.js';
 import { keepPhoto, servePhoto, takeWaiting, withLinks } from './photos.js';
 import { cairoDay, fromDay, gateOf, guessDay, guessStatus, headRank, isDay, isHidden, ownerIn, people, SHEET } from '../public/js/shared.js';
-import { loopAdmin, ROWS, sync } from './loop.js';
+import { loopAdmin, ROWS, sync, wait } from './loop.js';
 import { addresses, CASES, phoneOf, showAddresses } from '../public/js/mail.js';
 const DEFAULT_PASSWORD = '1234';
 const SESSION_DAYS = 30;
@@ -245,6 +245,7 @@ async function handle(req, env) {
   if (path === '/api/logout') return json({ ok: true }, 200, { 'set-cookie': cookie('', 0) });
 
   if (path === '/api/loop/sync' && method === 'POST') return sync(req, env, LEND); // the Excel file of the e-mail loop, with its own key
+  if (path === '/api/loop/wait' && method === 'POST') return wait(req, env, LEND);
 
   const me = await readSession(env, req);
   if (!me) return fail('Please log in', 401);

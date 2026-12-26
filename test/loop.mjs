@@ -54,6 +54,12 @@ const nr=async(file,lines=[])=>{const r=await fetch(B+'/api/loop/sync',{method:'
 t('a file without a number works while there is no newer one',(await nr(null)).x.startsWith('LTE1\ton\n')&&!(await page()).oldFile); t('file 9 works, and the page names it',(await nr(9)).x.startsWith('LTE1\ton\n')&&(await page()).seen.file===9);
 const kept=JSON.stringify((await page()).jobs), oldies=[await nr(null,[st('cband:LCAIE20004','problem',D(0)+' 08:00')]),await nr(8),await nr('x')];
 t('an older one after it: an empty list, and nothing of it is taken',oldies.every(r=>r.s===200&&r.x==='LTE1\told\nEND\n')&&JSON.stringify((await page()).jobs)===kept&&(await page()).seen.file===9&&!!(await page()).oldFile); t('... and file 9 goes on',(await nr(9)).x.split('\n').some(l=>l.startsWith('J\t'))&&(await nr(10)).x.startsWith('LTE1\ton\n')&&(await nr(9)).x==='LTE1\told\nEND\n');
+// the question that is held: the answer comes when something changes, or when the time is over
+const hold=async(s,k=key)=>{const t0=Date.now(),r=await fetch(B+'/api/loop/wait',{method:'POST',headers:{authorization:'Bearer '+k},body:s}); return {s:r.status,x:await r.text(),t:(Date.now()-t0)/1000};}, soon=(f)=>new Promise((g)=>setTimeout(async()=>{await f(); g();},1500));
+const [quiet,own2,bad1,bad2]=await Promise.all([hold('LTE1\t2\n'),(async()=>{const h=hold('LTE1\t2\n'); await nr(10); return h;})(),hold('x'),hold('LTE1\t2\n','0'.repeat(48))]);
+t('a held question: nothing new, it says so when the time is over',quiet.x==='LTE1\ttime\nEND\n'&&quiet.t>1.8&&quiet.t<8&&own2.x===quiet.x&&bad1.s===400&&bad2.s===401);
+const h1=hold('LTE1\t60\n'); await soon(()=>up([R('LCAIE20007')],D(1))); const r1=await h1; t('... and at once when a plan comes',r1.x==='LTE1\tnew\nEND\n'&&r1.t<20);
+const h2=hold('LTE1\t60\n'); await soon(()=>post({skip:{key:'cband:LCAIE20007',day:D(1),on:1}})); const r2=await h2; console.log('      skip:',r2.x.split('\n')[0].split('\t')[1]);
 const key2=(await (await post({link:1})).json()).key; t('a new key ends the one before',(await sync(key)).s===401&&(await sync(key2)).s===200&&(await sync(key2)).J.length>0); t('... for whichever file gets it',(await page()).seen.file===0&&!(await page()).oldFile); await post({unlink:1}); t('... and it can be ended',(await sync(key2)).s===401&&(await page()).linked===false);
 // the next days: every site of a plan is asked for again, whatever became of the day before
 const move=async(n,h)=>(await fetch(`${B}/__clock?at=${new Date(Date.parse(D(n))+(h-2)*36e5).toISOString()}`)).status===200; // h: the hour in Cairo, in winter
