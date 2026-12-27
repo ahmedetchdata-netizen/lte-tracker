@@ -31,12 +31,12 @@ const PREP = [
 ];
 export const countsOf = (jobs, groups = GROUPS) => groups.map(([k, l, c, is]) => ({ k, l, c: T[c], n: jobs.filter(is).length })).filter((g) => g.n || g.k !== 'went');
 
-// x = what the panel lends: { $, here, boss, owners, supName, sidHtml, openSite, dayLabel, plural, newPassword, day, now, go, dayName, fullDay }
+// x = what the panel lends: { $, here, look (the name of somebody else whose loop this is, only to look at), boss, owners, supName, sidHtml, openSite, dayLabel, plural, newPassword, day, now, go, dayName, fullDay }
 // The two big buttons of the panel say which day the page shows: x.day() is the day that is being prepared, or '' for today, with what is still open
 // from the days before. The two are never in one list.
 export function loopPage(x) {
   const { $ } = x; let D = null, show = 'all', q = '', key = '', adding = false, busy = false;
-  const read = async () => { D = await api('/api/admin/loop'); };
+  let turn = 0; const read = async () => { const t = turn, d = await api('/api/admin/loop'); if (t === turn) D = d; };
   const post = async (body) => { const r = await api('/api/admin/loop', { method: 'POST', body }); await read(); return r; };
   const late = () => (D.seen ? (Date.now() - Date.parse(D.seen.at)) / 60000 : Infinity); // minutes since Excel was here
   const last = () => (x.now() > D.today ? x.now() : D.today), inDay = (j) => (x.day() ? j.day === x.day() : j.day <= last()); // last: with nothing but plans of days to come, the nearest one is the current plan
@@ -44,18 +44,18 @@ export function loopPage(x) {
 
   function excelHtml() {
     const m = late(), on = D.linked && m < 8 && D.seen.mode !== 'off', mode = { auto: 'Full automatic', review: 'Review first', off: 'Stopped' }[D.seen?.mode];
-    const [c, say, more] = !D.linked ? [T.none, 'Excel is not connected yet', 'Press Connect Excel, copy the key, and paste it on the Settings sheet of the Excel file.']
+    const [c, say, more] = !D.linked ? [T.none, 'Excel is not connected yet', x.look() ? `Only ${x.look()} can connect it, from their own login.` : 'Press Connect Excel, copy the key, and paste it on the Settings sheet of the Excel file.']
       : !D.seen ? [T.wait, 'Waiting for Excel', 'Paste the key in the file, then press Start in it.']
         : on ? [T.ok, `Excel is working · ${mode}`, `Last check ${when(D.seen.at)}${D.seen.file ? ` · file CR-tracker-${D.seen.file}` : ''}`] : [T.bad, D.seen.mode === 'off' ? 'Excel is stopped' : 'Excel does not answer', `Last check ${when(D.seen.at)}. Nothing is sent or read until Start is pressed in the Excel file.`];
     return `<div class="lpx"><i style="--c:${c}"></i><div><b>${say}</b><span>${esc(more)}</span>${D.seen?.note ? `<span class="flag">⚠ ${esc(D.seen.note)}</span>` : ''}${Date.now() - Date.parse(D.oldFile || 0) < 6e5 ? '<span class="flag">⚠ An older CR-tracker file is open too. It gets no sites from here any more. Close it and delete it.</span>' : ''}</div>
       <div class="lpb">${x.boss() ? `<label>Sites of <select class="input" id="lpOwn"><option value="">Choose…</option>${[...new Set([...x.owners(), ...(D.owner && D.owner !== '*' ? [D.owner] : [])])].map((o) => `<option ${o === D.owner ? 'selected' : ''}>${esc(o)}</option>`).join('')}<option value="*" ${D.owner === '*' ? 'selected' : ''}>Everybody</option></select></label>` : ''}
-      <button class="btn${D.linked ? ' ghost' : ' primary'}" data-link>${D.linked ? 'New key' : 'Connect Excel'}</button></div></div>${fileHtml()}${
+      ${x.look() ? '' : `<button class="btn${D.linked ? ' ghost' : ' primary'}" data-link>${D.linked ? 'New key' : 'Connect Excel'}</button>`}</div></div>${fileHtml()}${
       key ? `<div class="lpk"><b>The key for Excel</b> <span class="muted">Shown once. Whoever has it can read this list, so keep it in the Excel file only.</span><div><input class="input num" id="lpKey" readonly value="${key}"><button class="btn primary" data-copy>Copy</button></div></div>` : ''}${
-      D.shut ? `<div class="lpk"><b>First choose your own password</b> <span class="muted">The key opens the names and phones of the technicians, so it waits until your password is not 1234.</span><div><input class="input" id="lpPw" dir="ltr" autocomplete="new-password" autocapitalize="off" maxlength="60" placeholder="New password" aria-label="New password"><button class="btn primary" data-pw>Save</button></div></div>` : ''}`;
+      D.shut && !x.look() ? `<div class="lpk"><b>First choose your own password</b> <span class="muted">The key opens the names and phones of the technicians, so it waits until your password is not 1234.</span><div><input class="input" id="lpPw" dir="ltr" autocomplete="new-password" autocapitalize="off" maxlength="60" placeholder="New password" aria-label="New password"><button class="btn primary" data-pw>Save</button></div></div>` : ''}`;
   }
   // the Excel file, always the newest one. It takes the key, the teams and everything else from the older file by itself
   function fileHtml() {
-    const f = D.excel; if (!f || D.shut) return '';
+    const f = D.excel; if (!f || D.shut || x.look()) return '';
     const newer = D.seen?.file && D.seen.file < f.no;
     return `<div class="lpk"><b>${esc(f.name)}</b> <span class="muted">${newer ? `Newer than the one you work with (CR-tracker-${D.seen.file}). ` : ''}Put it in the same folder as the older file and open it: it takes the key, the teams and what was sent from there by itself.</span><div><button class="btn${newer || !D.linked ? ' primary' : ' ghost'}" data-file>⬇ Download the Excel file</button></div></div>`;
   }
@@ -67,7 +67,7 @@ export function loopPage(x) {
     return `<div class="lps${c === 'none' ? ' off' : ''}" style="--c:${T[c]}"><b>${name}</b><span>${say || '–'}${at ? ` <span class="num">${at.slice(0, 10) === D.today ? '' : x.dayLabel(at.slice(0, 10)) + ' '}${at.slice(11)}</span>` : ''}</span></div>`;
   };
   const rowHtml = (j) => `<div class="card lpr${j.skip ? ' skip' : ''}${j.need && !j.skip ? ' need' : ''}"><div class="lph"><button class="lpsid" data-site="${esc(j.site_key)}" data-of="${esc(j.day)}">${x.sidHtml(j.site_id)}</button>${j.share ? `<span class="pill" style="--c:var(--s8)">Sharing ${esc(j.share === 'SHARING' ? '' : j.share)}</span>` : ''}
-      <span class="muted">${esc([j.work, j.supplier && x.supName(j.supplier), D.owner === '*' && j.owner].filter(Boolean).join(' · '))}</span><button class="btn ghost" data-skip="${esc(j.day)}|${esc(j.site_key)}">${j.skip ? 'Put back' : 'Leave out'}</button></div>
+      <span class="muted">${esc([j.work, j.supplier && x.supName(j.supplier), D.owner === '*' && j.owner].filter(Boolean).join(' · '))}</span>${x.look() ? '' : `<button class="btn ghost" data-skip="${esc(j.day)}|${esc(j.site_key)}">${j.skip ? 'Put back' : 'Leave out'}</button>`}</div>
       <div class="lpt">${step(j, 'tcr', 'TCR')}${step(j, 'access', 'Access')}${step(j, 'close', 'Close')}</div>
       ${j.skip ? '<div class="muted">Left out: no e-mail goes for it.</div>' : j.need ? `<div class="lpn" dir="auto">⚠ ${esc(j.need)}</div>` : j.gone ? '<div class="muted">Not in the plan any more.</div>' : ''}</div>`;
 
@@ -86,7 +86,8 @@ export function loopPage(x) {
     $('view').innerHTML = `<div class="card lpc">${excelHtml()}</div>
       ${d && J.length ? `<div class="lpd">The TCR e-mails of ${x.dayName(d) === 'Tomorrow' ? 'tomorrow' : esc(x.fullDay(d))} leave at <b>8:00 AM on ${esc(x.fullDay(d))}</b>. Today's sites are not touched from here.${D.seen?.mode === 'review' ? ' In "Review first" they wait for you on the Send sheet of Excel.' : ''}</div>` : ''}
       ${J.length ? `<div class="lpg${d ? ' prep' : ''}">${countsOf(J, groups()).map((g) => `<button class="lpq ${g.k === show ? 'on' : ''}${g.n ? '' : ' zero'}" data-g="${g.k}" style="--c:${g.c}"><b class="num">${g.n}</b><span>${g.l}</span></button>`).join('')}</div>` : ''}
-      <div class="toolbar"><input class="input" id="lpFind" placeholder="Find a site" value="${esc(q)}" autocapitalize="characters"><button class="chip ${show === 'all' ? 'on' : ''}" data-g="all">All ${J.length}</button><button class="btn ghost" data-adding>+ Add sites</button></div>
+      ${D.taken.filter(inDay).length ? `<div class="flag" style="margin-bottom:12px">⚠ Not here, because somebody else's loop has ${D.taken.filter(inDay).length === 1 ? 'it' : 'them'} already: ${D.taken.filter(inDay).map((s) => `${esc(s.site_id)} (${esc(s.who)})`).join(', ')}. One TCR goes out for a site, not two.</div>` : ''}
+      <div class="toolbar"><input class="input" id="lpFind" placeholder="Find a site" value="${esc(q)}" autocapitalize="characters"><button class="chip ${show === 'all' ? 'on' : ''}" data-g="all">All ${J.length}</button>${x.look() ? '' : '<button class="btn ghost" data-adding>+ Add sites</button>'}</div>
       ${adding ? `<div class="card lpa"><b>Sites that are not in the plan</b><textarea class="input" id="lpNew" rows="3" placeholder="LCAIW12345, LDELE12345 …"></textarea><div><select class="input" id="lpKind"><option value="cband">C-Band</option><option value="refarm">Refarming</option></select><select class="input" id="lpDay">${[...new Set([D.today, ...D.days])].map((d) => `<option value="${d}" ${d === (x.day() || last()) ? 'selected' : ''}>${esc(dayWord(d))}</option>`).join('')}</select><button class="btn primary" data-add>Add them</button></div></div>` : ''}
       <div id="lpList" class="lpl">${listHtml()}</div>`;
     wire();
@@ -120,6 +121,7 @@ export function loopPage(x) {
   return {
     async view() { key = ''; if (!D) $('view').innerHTML = '<div class="card"><div class="muted">Loading…</div></div>'; else draw(); try { await read(); draw(); } catch (e) { if (!D) $('view').innerHTML = `<div class="card"><div class="muted">${esc(e.message)}</div></div>`; } },
     show(k) { show = k; q = ''; },
+    reset() { turn++; D = null; key = ''; show = 'all'; q = ''; adding = false; }, // somebody else's loop from now on
   };
 }
 

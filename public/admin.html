@@ -157,6 +157,7 @@
   .mailbox { margin: 10px 0 4px; } .mailbox summary { cursor: pointer; min-height: 46px; display: flex; align-items: center; justify-content: center; border: 1px dashed var(--edge-a); border-radius: 12px; font-weight: 600; font-size: 13.5px; list-style: none; background: var(--card2); } .mailbox summary::-webkit-details-marker { display: none; } .mailbox .rq { margin-top: 8px; padding-top: 4px; }
   .rq .pics { grid-column: 1 / -1; } .rq .pics.sent { margin-top: 9px; } .rq .addpic { padding: 8px 10px; }
   /* whose sites the page is about */
+  .whobar { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin-bottom: 14px; font-size: 13px; font-weight: 600; color: var(--ink2); }
   .pickbar { display: flex; gap: 10px; margin-bottom: 14px; } .pickbar label { display: flex; align-items: center; gap: 9px; font-size: 13px; font-weight: 600; min-width: 0; flex: 0 1 330px; }
   .pickbar span { color: var(--ink2); } .pickbar select { flex: 1; width: 100%; min-width: 0; min-height: 42px; padding: 8px 12px; text-overflow: ellipsis; } .pickbar select.on { border-color: var(--main); box-shadow: 0 0 0 1px var(--main); }
   .mgr { display: flex; align-items: center; gap: 10px; margin-top: 12px; font-size: 13px; } .mgr .input { flex: 1; min-width: 0; padding: 8px 12px; min-height: 42px; } .co { color: var(--ink); font-weight: 600; }
@@ -275,6 +276,7 @@
     <button class="btn" id="goUpload" hidden>⇪ Upload plan</button>
     <button class="btn primary" id="export">⇩ <span class="tx">Export</span></button>
   </div>
+  <div class="whobar" id="whoBar" hidden></div>
   <div class="daytabs" id="dayTabs" hidden></div>
   <div class="banner" id="pwBanner" hidden><span>You still use the default password 1234. Anyone who knows the link can open this panel.</span><button class="btn" id="pwGo">Change it</button></div>
   <div class="banner ask" id="askBanner" hidden><span></span><button class="btn">Open</button></div>
@@ -293,7 +295,7 @@
 <script src="/vendor/xlsx.full.min.js"></script>
 <script src="/vendor/jszip.min.js"></script>
 <script type="module">
-import { api, toast, esc, initTone, toggleTone, STATUS, NO_FB, ISSUE, REQ, CR, ACCESS, fromDay, gateOf, people, when, progressText, latinDigits, cairoDay, dayLabel, field, guessDay, guessStatus, headRank, isDay, isHidden, ownerIn, SHEET } from '/js/common.js';
+import { api, looking, toast, esc, initTone, toggleTone, STATUS, NO_FB, ISSUE, REQ, CR, ACCESS, fromDay, gateOf, people, when, progressText, latinDigits, cairoDay, dayLabel, field, guessDay, guessStatus, headRank, isDay, isHidden, ownerIn, SHEET } from '/js/common.js';
 import { ring, donut, rankBars, capsules, area, radar, spark, CHART_CSS } from '/js/charts.js';
 import { colLetter, numbered, parseWorkbook } from '/js/parser.js';
 import { placesFor, writeProgress } from '/js/export.js';
@@ -306,6 +308,7 @@ const $ = (id) => document.getElementById(id);
 // live = the plan suppliers see now; hist = every day so far; ahead = the days after it, still being prepared; ov = what the page shows, by `day`:
 // null = the current plan, 'YYYY-MM-DD' = an earlier day or one that is being prepared, 'all' = everything together
 // ME = who is signed in; boss = the general admin. An owner (implementation manager) gets only their own sites from the server.
+// Somebody who uploads plans of their own has a panel of their own with them (ME.line); the admin can look into it (looking.of).
 let weakPw = false, live = null, hist = null, ahead = [], ov = null, day = null, past = {}, view = 'dash', F = { sup: '', reg: '', own: '' }, ME = {}, boss = false, siteFilter = { q: '', st: 'all' }, pending = null;
 const ICON = {
   dash: '<path d="M3 13h8V3H3zM13 21h8V11h-8zM3 21h8v-6H3zM13 3v6h8V3z"/>',
@@ -336,6 +339,7 @@ const owner = (s) => s.owner || '';
 const owns = (o, name) => people(o).some((x) => x.toLowerCase() === name.toLowerCase());
 const fitsOwn = (o) => !F.own || (F.own === '-' ? !o : owns(o, F.own));
 const owners = () => live.users.filter((u) => u.role === 'owner' && u.active).map((u) => u.display).sort((a, b) => a.localeCompare(b));
+const whose = () => (looking.of ? ME.lines.find((x) => x.username === looking.of).display : ''), ownPlans = () => !!looking.of || !!ME.line; // the plans on the page are one person's own
 const byWho = (f, sup) => (f.author === SHEET || f.author === sup ? '' : ` · by ${f.author === ME.username ? 'you' : supName(f.author)}`);
 const supName = (u) => (live.users.find((x) => x.username === u) || {}).display || u || '(no supplier)';
 const action = (s) => field(s.data, 'action');
@@ -368,7 +372,7 @@ const dayName = (d) => (d === cairoDay() ? 'Today' : d === dayAfter(cairoDay()) 
 const planName = (d) => (d === cairoDay() ? "today's plan" : d === dayAfter(cairoDay()) ? "tomorrow's plan" : `the plan of ${fullDay(d)}`), cap = (t) => t[0].toUpperCase() + t.slice(1);
 // the plan of one day. A site of a day that is being prepared carries that day
 async function planOfDay(d) {
-  const p = (past[d] ||= await api('/api/admin/overview?day=' + d));
+  const kept = past, p = (kept[d] ||= await api('/api/admin/overview?day=' + d));
   for (const s of p.sites) { s.of = p.plan.baseId; if (isAhead(d)) s.ahead = d; }
   return p;
 }
@@ -383,10 +387,12 @@ async function siteOf(key, d) {
 let lastSeen = '', seq = 0, loadedOn = '';
 // quiet: true = only redraw when something changed; 'data' = never redraw, the caller does
 async function load(quiet) {
+  const of = looking.of; // an answer that comes after the admin went on to somebody else's plans is not for this page any more
   try {
-    const fresh = await api('/api/admin/overview'), sig = JSON.stringify(fresh), date = cairoDay(), turned = date !== loadedOn; loadedOn = date;
+    const fresh = await api('/api/admin/overview'); if (of !== looking.of) return;
+    const sig = JSON.stringify(fresh), date = cairoDay(), turned = date !== loadedOn; loadedOn = date;
     if (quiet && sig === lastSeen && !turned) return;
-    if (!quiet || !hist || fresh.plan?.id !== live?.plan?.id || fresh.next?.id !== live?.next?.id || fresh.sites.length !== live.sites.length) { readHist(await api('/api/admin/history'), fresh.plan?.day); past = {}; }
+    if (!quiet || !hist || fresh.plan?.id !== live?.plan?.id || fresh.next?.id !== live?.next?.id || fresh.sites.length !== live.sites.length) { const h = await api('/api/admin/history'); if (of !== looking.of) return; readHist(h, fresh.plan?.day); past = {}; }
     lastSeen = sig; live = fresh; for (const s of live.sites) s.of = live.plan.baseId;
     if (day && day === live.plan?.day) day = null; // the day that was being prepared has started
     if (live.plan) hist.sites[live.plan.day] = live.sites.map((s) => ({ ...s, region: region(s), action: action(s), last: s.last && s.last.plan_id === live.plan.baseId ? s.last : null }));
@@ -444,7 +450,7 @@ async function show() {
   else if (day === 'all') $('dataline').textContent = `Since ${dayLabel(hist.days[0].day)} · ${hist.days.length} day${hist.days.length > 1 ? 's' : ''} · ${ov.sites.length} sites`;
   else if (isAhead()) $('dataline').textContent = `${phone.matches ? '' : `${dayName(p.day)} · `}${fullDay(p.day)} · in preparation · ${p.filename}${phone.matches ? '' : ` · uploaded ${when(p.uploadedAt)} by ${p.uploadedBy}`}`;
   else $('dataline').textContent = phone.matches ? `${p.filename} · ${dayLabel(p.day)}` : `Plan: ${p.filename} · ${dayLabel(p.day)} · uploaded ${when(p.uploadedAt)} by ${p.uploadedBy} · ${ov.sites.length} sites`;
-  if (!boss) $('dataline').textContent = `${ME.display} · ${$('dataline').textContent}`; // the phone has no side bar to say whose page this is
+  if (!boss || looking.of) $('dataline').textContent = `${whose() || ME.display} · ${$('dataline').textContent}`; // the phone has no side bar to say whose page this is
   fillFilters(); render();
 }
 let anySup = false; // the CR e-mails page takes every site, whoever does it: the picked company is not used there
@@ -485,9 +491,20 @@ $('openTools').onclick = () => openOver($('tools'));
 
 // the rows of the e-mail loop of a day that is being prepared, or of today with what is still open from before
 const loopOf = (d) => { const now = [cairoDay(), live?.plan?.day || ''].sort().at(-1); return loopRows.filter((j) => (d ? j.day === d : j.day <= now)); };
+function whoRender() {
+  const el = $('whoBar'); el.hidden = !boss || !ME.lines?.length;
+  if (!el.hidden) el.innerHTML = `<span>Plans of</span>${[{ username: '', display: 'Me' }, ...ME.lines].map((x) => `<button class="chip ${x.username === looking.of ? 'on' : ''}" data-who="${esc(x.username)}">${esc(x.display)}</button>`).join('')}`;
+  el.querySelectorAll('[data-who]').forEach((b) => b.onclick = async () => {
+    if (b.dataset.who === looking.of) return;
+    const was = looking.of; looking.of = b.dataset.who; F = { sup: '', reg: '', own: '' }; siteFilter = { q: '', st: 'all' }; day = null; past = {}; lastSeen = ''; reqSig = ''; loopRows = []; pending = null; loops.reset(); history.replaceState({ v: view, day }, '');
+    whoRender(); await load(); if (!lastSeen) { looking.of = was; await load(); } // no answer: back to whose page it was
+    await loadReqs().catch(() => {}); render(); scrollTo(0, 0);
+  });
+}
 function navRender() {
+  whoRender();
   const T = todo(), todoN = T.n;
-  $('nav').innerHTML = VIEWS.filter(([k]) => boss || !['sup', 'upload'].includes(k)).map(([k, l, ic]) => {
+  $('nav').innerHTML = VIEWS.filter(([k]) => boss || (k === 'upload' ? ME.upload : k !== 'sup')).map(([k, l, ic]) => {
     let n = '';
     if (ov?.plan && (k === 'cband' || k === 'refarm')) n = ov.sites.filter((s) => s.kind === k).length;
     if (ov?.plan && k === 'sites') n = ov.sites.length;
@@ -499,7 +516,7 @@ function navRender() {
   document.title = (todoN ? `(${todoN}) ` : '') + `LTE Tracker - ${ME.display || ''}`;
   localStorage.setItem('lte_pick', JSON.stringify({ u: ME.username, sup: F.sup, own: F.own }));
   if (anySup !== (view === 'mail')) { anySup = view === 'mail'; if (ov) fillFilters(); }
-  $('lSup').hidden = anySup || (!boss && !F.sup && new Set(ov?.sites?.map((s) => s.supplier)).size < 2); $('lOwn').hidden = !boss;
+  $('lSup').hidden = anySup || (!boss && !F.sup && new Set(ov?.sites?.map((s) => s.supplier)).size < 2); $('lOwn').hidden = !boss || !!looking.of;
   $('pickbar').hidden = !ov?.plan || ($('lSup').hidden && $('lOwn').hidden) || ['sup', 'upload', 'set', 'loop'].includes(view) || (view === 'mail' && !mails.usesPlan()); for (const i of ['fSup', 'fOwn']) $(i).classList.toggle('on', !!$(i).value);
   tabsRender(); stripRender();
   $('pwBanner').hidden = !weakPw || !['dash', 'set'].includes(view);
@@ -527,9 +544,13 @@ function render() {
   $('title').textContent = phone.matches && view === 'upload' ? 'Upload' : view === 'dash' && isAhead() ? phone.matches ? dayName(day) : cap(planName(day)).replace(/^The p/, 'P') : VIEWS.find((v) => v[0] === view)[1];
   if (!ov) return;
   if (boss && !ov.plan && !['upload', 'set', 'sup', 'mail', 'loop'].includes(view)) view = 'upload';
+  if (view === 'upload' && !ME.upload) view = 'dash';
   $('export').hidden = !ov.plan || ['mail', 'loop'].includes(view) || isAhead(); // nobody reported on a day that did not start
   $('view').className = ['dash', 'cband', 'refarm'].includes(view) ? 'dash' : '';
-  if (!boss && !ov.plan && !['set', 'mail', 'loop'].includes(view)) { $('view').innerHTML = '<div class="card"><div class="muted">No plan yet. Your sites show here once the admin uploads it.</div></div>'; return; }
+  // nothing of one's own yet: no plan at all, or only one of the office's without a site of this person
+  const none = !boss && (!ov.plan || (!!ME.to && !ME.line && !live.sites.length && !ahead.some((x) => hist.sites[x.day]?.length) && !hist.days.some((x) => hist.sites[x.day]?.length)));
+  if (none) { $('dataline').textContent = `${ME.display} · no plan yet`; $('export').hidden = $('dayTabs').hidden = true; }
+  if (none && !['set', 'mail', 'loop', 'upload'].includes(view)) { $('view').innerHTML = `<div class="card"><div class="muted">No plan yet. Upload yours and your sites show here.</div><button class="btn primary" id="firstUp" style="margin-top:14px">⇪ Upload plan</button></div>`; $('firstUp').onclick = () => go('upload'); return; }
   const main = day === 'all' ? overall : isAhead() ? prep : dash;
   ({ dash: () => main(''), cband: () => main('cband'), refarm: () => main('refarm'), sites: sitesView, req: reqView, loop: loops.view, mail: mails.view, sup: supView, upload: uploadView, set: setView })[view]();
 }
@@ -538,12 +559,12 @@ function render() {
 const weekday = (d, w = 'short') => dayLabel(d, { weekday: w });
 const sitesOn = (d) => (hist.sites[d] || []).filter((r) => (anySup || !F.sup || r.supplier === F.sup) && (!F.reg || r.region === F.reg) && fitsOwn(r.owner));
 function tabsRender() {
-  const el = $('dayTabs'), now = live?.plan?.day; el.hidden = !now || !hist || !DAYVIEWS.includes(view) || (!boss && !ahead.length);
+  const el = $('dayTabs'), now = live?.plan?.day; el.hidden = !now || !hist || !DAYVIEWS.includes(view) || (!boss && !ME.line && !ahead.length);
   if (el.hidden) return;
   const cur = isAhead() ? day : !day || ['loop', 'mail'].includes(view) ? now : '', isNow = now === cairoDay();
   const tab = (d) => { const soon = d > now, R = sitesOn(d), fix = (soon && boss && R.some((r) => !r.owner || !r.supplier)) || ((soon || view === 'loop') && loopOf(soon ? d : '').some((j) => j.need && !j.skip));
     return `<button class="daytab${soon ? ' soon' : ''}${d === cur ? ' on' : ''}" data-d="${d}">${svg(soon ? 'prep' : 'sun', 24)}<b>${soon || isNow ? dayName(d) : 'Current plan'}${soon ? '<i>preparation</i>' : ''}</b><span>${fullDay(d)} · ${plural(R.length, 'site')}${fix ? ' <em>⚠</em>' : ''}</span></button>`; };
-  el.innerHTML = [now, ...ahead.map((x) => x.day)].map(tab).join('') + (boss && !ahead.length ? `<button class="daytab soon" data-up>${svg('prep', 24)}<b>${isNow ? 'Tomorrow' : 'Next plan'}</b><span>${phone.matches ? 'Upload its plan' : 'Upload its plan to prepare it'}</span></button>` : '');
+  el.innerHTML = [now, ...ahead.map((x) => x.day)].map(tab).join('') + ((boss || ME.line) && !ahead.length ? `<button class="daytab soon" data-up>${svg('prep', 24)}<b>${isNow ? 'Tomorrow' : 'Next plan'}</b><span>${phone.matches ? 'Upload its plan' : 'Upload its plan to prepare it'}</span></button>` : '');
   el.querySelectorAll('[data-d]').forEach((b) => b.onclick = () => go(view, b.dataset.d === now ? null : b.dataset.d));
   if (el.querySelector('[data-up]')) el.querySelector('[data-up]').onclick = () => go('upload');
 }
@@ -862,7 +883,7 @@ async function openSite(key, d) {
   // any site can get its e-mail before there is an issue
   if ($('dtwin')) $('dtwin').onclick = () => { closeNow(); openSite(too.site_key, live.plan.day); };
   if (!soon && !bad && byJob().has(jobKey(s))) { $('dmail').innerHTML = `<details class="mailbox" ${photosFor('a:' + jobKey(s)).length ? 'open' : ''}><summary>📷 Send the access e-mail</summary><div class="rq" style="--c:var(--good)">${mailForm(jobKey(s), gate(s))}</div></details>`; wireTodo($('dmail'), closeOver); }
-  gatePick($('dg'), s); if (boss) ownerPick($('down'), s);
+  gatePick($('dg'), s); if (boss && !looking.of) ownerPick($('down'), s);
   $('drawer').querySelectorAll('.st').forEach((b) => b.onclick = () => { st = b.dataset.s; $('drawer').querySelectorAll('.st').forEach((x) => x.classList.toggle('on', x === b)); });
   if (!soon) $('fsend').onclick = async () => {
     if (!st) return toast('Pick a status', true);
@@ -1052,7 +1073,8 @@ function reqView() {
 }
 // asked often and on its own, so a new request shows whatever page is open
 async function loadReqs() {
-  const x = await api('/api/admin/requests'), sig = JSON.stringify(x), first = !reqSig, was = { fid, newest };
+  const of = looking.of, x = await api('/api/admin/requests'); if (of !== looking.of) return false;
+  const sig = JSON.stringify(x), first = !reqSig, was = { fid, newest };
   if (sig === reqSig) return false;
   if (!first && x.fid !== fid) await load('data'); // somebody reported
   const needed = new Set(loopRows.map((j) => j.day + j.site_key + j.need)); loopRows = x.loop || [];
@@ -1073,7 +1095,7 @@ async function loadReqs() {
 $('shade').onclick = closeOver;
 
 // ---------- the e-mail loop ----------
-const loops = loopPage({ $, here: () => view === 'loop', boss: () => boss, owners: () => (live?.users ? owners() : []), supName, sidHtml, dayLabel, plural, newPassword, openSite,
+const loops = loopPage({ $, here: () => view === 'loop', look: whose, boss: () => boss && !looking.of, owners: () => (live?.users ? owners() : []), supName, sidHtml, dayLabel, plural, newPassword, openSite,
   day: () => (isAhead() ? day : ''), now: () => live?.plan?.day || '', go: (d) => go('loop', d), dayName, fullDay }); // '' = today and what is still open from before
 
 // ---------- the e-mails that ask for a CR ----------
@@ -1093,10 +1115,11 @@ function supView() {
   sups.sort((a, b) => (inPlan.has(b.username) - inPlan.has(a.username)) || a.display.localeCompare(b.display));
   $('view').innerHTML = `<div class="sec" style="margin-top:0"><b>Owners</b> · implementation managers</div>
     <div class="muted" style="margin-bottom:12px;font-size:13px">Each one logs in with the name in the Owner column (any capital letters) and password <b>1234</b> until they change it, and sees only the sites under that name, of any company.
+    <b>Somebody who uploads a plan of their own</b> gets a panel of their own with it: their sites, their history, their e-mail loop and their Excel key. Your plans stay yours, and you can look into theirs under Plans of, on top.
     New names in a plan get an account on upload. A site with no owner in the sheet follows the only owner its company has; if it has several, you choose (inside the site, or below).</div>${lone.length ? `<div class="flag" style="margin-bottom:12px">⚠ No login for ${lone.map(esc).join(', ')}: a supplier has the same name. Give those sites to another owner name.</div>` : ''}
     <div class="sup-grid">${team.map((u, i) => { const S = ov.plan ? ov.sites.filter((s) => owns(owner(s), u.display)) : [], cos = {}, n = wait(u.display); for (const s of S) cos[supName(s.supplier)] = (cos[supName(s.supplier)] || 0) + 1;
-      return `<div class="card" style="--c:${SERIES[(i + 3) % SERIES.length]}"><div class="card-head"><span class="card-title" style="color:var(--c)">${esc(u.display)}</span><span class="card-sub">${u.active ? (u.last_login ? 'last login ' + esc(when(u.last_login)) : 'never logged in') : '<b style="color:var(--bad)">disabled</b>'}</span></div>
-      <div style="font-size:13px;line-height:1.7">${S.length ? `<b>${plural(S.length, 'site')}</b> ${onDay}<br>${Object.entries(cos).sort((a, b) => b[1] - a[1]).map(([c, k]) => `${esc(c)} ${k}`).join(' · ')}` : `<span class="muted">No sites in ${day ? 'this' : "today's"} plan</span>`}${n ? `<br><span class="flag" style="color:var(--bad)">🔔 ${n} to do</span>` : ''}</div>
+      const line = ME.lines.some((x) => x.username === u.username); return `<div class="card" style="--c:${SERIES[(i + 3) % SERIES.length]}"><div class="card-head"><span class="card-title" style="color:var(--c)">${esc(u.display)}</span><span class="card-sub">${u.active ? (u.last_login ? 'last login ' + esc(when(u.last_login)) : 'never logged in') : '<b style="color:var(--bad)">disabled</b>'}</span></div>
+      <div style="font-size:13px;line-height:1.7">${S.length ? `<b>${plural(S.length, 'site')}</b> ${onDay}<br>${Object.entries(cos).sort((a, b) => b[1] - a[1]).map(([c, k]) => `${esc(c)} ${k}`).join(' · ')}` : `<span class="muted">${line && !looking.of ? 'Has plans of their own' : `No sites in ${day ? 'this' : "today's"} plan`}</span>`}${n ? `<br><span class="flag" style="color:var(--bad)">🔔 ${n} to do</span>` : ''}</div>
       <div class="sbtns">${S.length ? `<button class="btn" data-see="${esc(u.display)}">See the sites</button>` : ''}<button class="btn ghost" data-act="reset" data-u="${esc(u.username)}">Reset password</button>
         <button class="btn ghost ${u.active ? 'danger' : ''}" data-act="${u.active ? 'disable' : 'enable'}" data-u="${esc(u.username)}">${u.active ? 'Disable' : 'Enable'}</button></div></div>`; }).join('') || '<div class="muted">No owner names in the plans yet.</div>'}</div>
     <div class="sec" style="margin-top:26px"><b>Suppliers</b></div><div class="muted" style="margin-bottom:12px;font-size:13px">A supplier logs in with its name exactly as in the SBC column (any capital letters) and password <b>1234</b> until it changes it.
@@ -1123,14 +1146,15 @@ function supView() {
   $('view').querySelectorAll('[data-mgr]').forEach((i) => i.onchange = async () => {
     try { await api('/api/admin/settings', { method: 'POST', body: { manager: { supplier: i.dataset.mgr, name: i.value } } }); toast(i.value ? `${supName(i.dataset.mgr)} sites with no owner go to ${i.value} ✓` : 'Saved ✓'); i.blur(); await load(); await loadReqs(); render(); } catch (e) { toast(e.message, true); }
   });
-  $('addsup').onclick = async () => { try { await api('/api/admin/user', { method: 'POST', body: { username: $('nsup').value, action: 'add', role: $('nrole').value } }); toast('Added ✓'); load(); } catch (e) { toast(e.message, true); } };
+  $('addsup').onclick = async () => { try { await api('/api/admin/user', { method: 'POST', body: { username: $('nsup').value, action: 'add', role: $('nrole').value } }); toast(`Added ✓ · signs in as ${$('nsup').value.trim()} with 1234`); await load(); render(); } catch (e) { toast(e.message, true); } };
 }
 
 // ---------- upload ----------
 function uploadView() {
+  if (mustPw()) { $('view').innerHTML = `<div class="card" style="max-width:520px"><b>First choose your own password</b><div class="muted" style="margin:8px 0 14px">Your plans and your e-mail loop open with it, so it cannot stay 1234.</div><button class="btn primary" id="upPw">Change my password</button></div>`; $('upPw').onclick = () => { go('set'); $('op').focus(); }; return; }
   $('view').innerHTML = `<div class="drop" id="drop">${svg('upload', 34)}<h3 style="margin:12px 0 6px">Drop a plan here: today's, or tomorrow's to prepare it</h3>
-    <div class="muted">or click to choose the file · any tabs, any columns, in any order: you see what was read before it is uploaded</div></div><div id="preview" style="margin-top:16px"></div>
-    ${hist?.days.length ? `<div class="card" style="margin-top:16px"><div class="card-head"><span class="card-title">All plans</span><span class="card-sub">the sheet of each day with its feedback</span></div>
+    <div class="muted">or click to choose the file · any tabs, any columns, in any order: you see what was read before it is uploaded</div></div>${looking.of ? `<div class="flag" style="margin-top:12px">What you upload here becomes the plan of ${esc(whose())}, not yours.</div>` : ''}<div id="preview" style="margin-top:16px"></div>
+    ${hist?.days.length && (boss || ownPlans()) ? `<div class="card" style="margin-top:16px"><div class="card-head"><span class="card-title">All plans</span><span class="card-sub">the sheet of each day with its feedback</span></div>
       <div class="plan-list">${[...hist.days, ...ahead].reverse().map((p) => `<div><div class="nm"><b>${weekday(p.day)} ${dayLabel(p.day)}</b>${isAhead(p.day) ? ' <span class="flag">in preparation</span>' : p.day === live.plan.day ? ' <span class="flag" style="color:var(--good)">the current plan</span>' : ''}<div class="muted" style="font-size:12.5px">${esc(p.filename)} · ${plural((hist.sites[p.day] || []).length, 'site')}</div></div><button class="btn ghost" data-exp="${p.id}">⇩ Export</button></div>`).join('')}</div></div>` : ''}`;
   const d = $('drop');
   d.onclick = () => $('file').click();
@@ -1141,7 +1165,8 @@ function uploadView() {
   if (pending?.parsed) showPreview();
 }
 $('file').onchange = () => { if ($('file').files[0]) { go('upload'); readPlan($('file').files[0]); } $('file').value = ''; };
-$('goUpload').onclick = () => { go('upload'); $('file').click(); };
+$('goUpload').onclick = () => { go('upload'); if (!mustPw()) $('file').click(); };
+const mustPw = () => !boss && weakPw; // everybody knows 1234: a plan is uploaded with a password of one's own
 async function readPlan(file) {
   try {
     const raw = await file.arrayBuffer();
@@ -1161,7 +1186,7 @@ async function readPlan(file) {
 const tabId = (t) => [t.sheet, t.headerRow, t.kind, t.side ?? ''].join('|'), colsId = (t) => `${t.sheet}|${t.headerRow}${t.side === undefined ? '' : '|' + t.side}`;
 function parsePlan() {
   const names = (role) => live.users.filter((u) => u.role === role).map((u) => u.display);
-  const p = pending.parsed = parseWorkbook(window.XLSX, pending.raw, { suppliers: names('supplier'), owners: names('owner'), day: guessDay(pending.file.name), force: pending.force });
+  const p = pending.parsed = parseWorkbook(window.XLSX, pending.raw, { suppliers: live.companies || names('supplier'), owners: names('owner'), day: guessDay(pending.file.name), force: pending.force });
   for (const t of p.tabs) if (tabId(t) in pending.pick) t.use = pending.pick[tabId(t)];
   numbered(p.tabs);
 }
@@ -1196,10 +1221,12 @@ function showPreview() {
   const n = used.reduce((a, t) => a + t.sites.length, 0), role = Object.fromEntries(live.users.map((u) => [u.username, u.role])), log = (x) => x.toLowerCase().replace(/\s+/g, ' ').trim();
   const sups = [...new Map(used.flatMap((t) => t.sites.map((s) => s.supplier)).filter(Boolean).map((x) => [log(x), x])).values()], own = {};
   for (const x of used.flatMap((t) => t.sites)) { const who = people(ownerIn(x.data)); for (const o of who.length ? who : ['']) own[o] = (own[o] || 0) + 1; }
+  const solo = !!looking.of || (!boss && !!ME.to), first = !boss && !!ME.to && !ME.line; // first: the first plan of their own; what is on the page until then comes from the office's
+  for (const c of live.companies || []) role[log(c)] ||= 'supplier';
   const fresh = (x, r) => { if (role[log(x)]) return ''; const like = live.users.find((u) => u.role === r && almost(u.display, x)); return like ? ` <span class="flag">new - is it ${esc(like.display)}?</span>` : ' <span class="muted">(new login)</span>'; };
   $('preview').innerHTML = `<div class="card"><div class="card-head"><span class="card-title">${esc(file.name)}</span><span class="card-sub">${plural(n, 'site')} · ${plural(sups.length, 'supplier')}</span></div>
     ${parsed.tabs.map(tabCard).join('') || '<div class="flag" style="font-size:13px">No site was found in this file. A site is a code like LCAIE20001, or any text under a header called Site.</div>'}
-    <div class="muted" style="font-size:12.5px;line-height:1.7">Suppliers: ${sups.map((x) => esc(x) + fresh(x, 'supplier')).join(', ') || '-'}<br>Owners: ${Object.entries(own).filter(([o]) => o).sort((a, b) => b[1] - a[1]).map(([o, k]) => `${esc(o)} (${k})${fresh(o, 'owner')}`).join(', ') || '-'}${own[''] ? ` · ${plural(own[''], 'site')} with no owner in the sheet` : ''}</div>
+    <div class="muted" style="font-size:12.5px;line-height:1.7">Suppliers: ${sups.map((x) => esc(x) + fresh(x, 'supplier')).join(', ') || '-'}<br>${solo ? `Every site goes under <b>${esc(whose() || ME.display)}</b>, whatever the Owner column says.` : `Owners: ${Object.entries(own).filter(([o]) => o).sort((a, b) => b[1] - a[1]).map(([o, k]) => `${esc(o)} (${k})${fresh(o, 'owner')}`).join(', ') || '-'}${own[''] ? ` · ${plural(own[''], 'site')} with no owner in the sheet` : ''}`}</div>
     ${old ? '<div class="flag" style="margin-top:8px">This is not a new Excel file (.xlsx): the export will be one, without the colours. Save the plan as .xlsx to keep them.</div>' : ''}
     <label class="who" style="margin:14px 0 6px"><span>Plan date</span><input class="input" type="date" id="pday" style="width:auto" value="${pending.day}" max="${cairoDay(Date.now() + 30 * 864e5)}"></label>
     <div id="pnote" style="font-size:13px"></div>
@@ -1216,13 +1243,14 @@ function showPreview() {
   // the date decides: today's plan is the one suppliers see, a day to come is prepared next to it until it starts, the same day again is a
   // correction, an earlier day only adds to the history. The server follows the same rule (planOf in worker.js)
   const tell = () => {
-    const d = $('pday').value, t = cairoDay(), now = live.plan?.day, there = [...hist.days, ...ahead].some((x) => x.day === d), kept = there ? (hist.sites[d] || []).filter((s) => s.last).length : 0;
+    const d = $('pday').value, t = cairoDay(), now = first ? undefined : live.plan?.day, there = !first && [...hist.days, ...ahead].some((x) => x.day === d), kept = there ? (hist.sites[d] || []).filter((s) => s.last).length : 0;
     const goes = !now || (d <= t ? now > t || d >= now : now > t && d <= now), soon = !goes && d > now, older = !goes && d < now, far = Math.round((Date.parse(d) - Date.parse(t)) / 864e5);
     if (isDay(d)) pending.day = d;
     $('pnote').innerHTML = !isDay(d) ? '<span class="flag">Pick the date of this plan.</span>'
       : soon ? `${there ? `Takes the place of the one that is being prepared for ${fullDay(d)}. ${cap(planName(now))} is not touched.` : `Prepared next to ${planName(now)}, which stays as it is. This one takes over by itself when ${fullDay(d)} starts, at 12 at night.`}${far > 1 ? ` <span class="flag">This date is ${far} days ahead - is it right?</span>` : ''}`
       : older ? `${there ? `Replaces the plan of ${dayLabel(d)} in the history and keeps its feedback.` : 'Goes into the history.'} Suppliers keep seeing the plan of ${dayLabel(now)}.`
       : there ? `A corrected copy of the current plan: it takes its place${kept ? `, and today's feedback is kept (${plural(kept, 'site')})` : ''}.`
+      : first ? `Your first plan. From now on this panel shows your own plans only.${d > t ? ` <span class="flag">It is for ${fullDay(d)}, a day that has not started.</span>` : ''}`
       : `A new day: suppliers see this plan now, and every site waits for new feedback.${far > 1 ? ` <span class="flag">This date is ${far} days ahead - is it right?</span>` : ''}`;
     $('doUp').disabled = !n || !isDay(d); $('doUp').textContent = older ? 'Add to the history' : soon ? `${there ? 'Update' : 'Prepare'} ${planName(d)}` : there ? 'Update the current plan' : `Make this ${d === t ? "today's" : 'the current'} plan`;
     if ($('useSheet')) { $('sheetBox').hidden = soon; $('useSheet').checked = !soon && (pending.count ?? !!older); } // nothing was done yet on a day to come
@@ -1235,9 +1263,11 @@ function showPreview() {
     try {
       const bytes = new Uint8Array(pending.buf); let bin = '';
       for (let i = 0; i < bytes.length; i += 0x8000) bin += String.fromCharCode.apply(null, bytes.subarray(i, i + 0x8000));
-      const r = await api('/api/admin/plan', { method: 'POST', body: { filename: file.name, fileB64: btoa(bin), tabs: used.map(({ titles, left, hiddenRows, hiddenTab, roles, ...t }) => t), day: pending.day, sheetFeedback: !!$('useSheet')?.checked } });
+      const r = await api('/api/admin/plan', { method: 'POST', body: { filename: file.name, fileB64: btoa(bin), tabs: used.map(({ titles, left, hiddenRows, hiddenTab, roles, ...t }) => t), day: pending.day, sheetFeedback: !!$('useSheet')?.checked, line: looking.of || ME.to } });
       toast(`${!r.live && r.day > live.plan?.day ? `${cap(planName(r.day))} is in preparation` : `Plan of ${dayLabel(r.day)} uploaded`}: ${r.sites} sites${r.fromSheet ? ` · ${r.fromSheet} with text from the sheet` : ''}${r.newSuppliers.length + r.newOwners.length ? ` · new logins: ${[...r.newSuppliers, ...r.newOwners].join(', ')}` : ''}`);
-      pending = null; view = 'dash'; day = r.live ? null : r.day; history.replaceState({ v: view, day }, ''); await load(); scrollTo(0, 0);
+      if (r.shared?.length) alert(`${plural(r.shared.length, 'site')} of this plan ${r.shared.length === 1 ? 'is' : 'are'} in somebody else's plan for the same day too:\n\n${r.shared.slice(0, 12).map((x) => `${x.site} (${x.who})`).join('\n')}${r.shared.length > 12 ? '\n…' : ''}\n\nIts TCR is asked for once, by the e-mail loop that had it first. Agree who works on ${r.shared.length === 1 ? 'it' : 'them'}.`);
+      if (first) { ME = { ...ME, ...(await api('/api/me')) }; reqSig = ''; hist = null; }
+      pending = null; view = 'dash'; day = r.live ? null : r.day; history.replaceState({ v: view, day }, ''); await load(); if (first) { await loadReqs().catch(() => {}); render(); } scrollTo(0, 0);
     } catch (e) { toast(e.message, true); $('doUp').disabled = false; }
   };
 }
@@ -1300,7 +1330,7 @@ function exportAll() {
   saveFile(`LTE_overall_${cairoDay()}.xlsx`, new Uint8Array(window.XLSX.write(wb, { type: 'array', bookType: 'xlsx' })));
   toast(`Exported · ${S.length} sites · ${plural(hist.days.length, 'day')}`);
 }
-$('export').onclick = () => (day === 'all' ? exportAll() : boss ? exportPlan(day ? ov.plan.id : null) : exportMine());
+$('export').onclick = () => (day === 'all' ? exportAll() : boss || ownPlans() ? exportPlan(day ? ov.plan.id : null) : exportMine());
 
 // ---------- settings ----------
 function setView() {
@@ -1314,7 +1344,7 @@ function setView() {
     <div class="card"><div class="card-head"><span class="card-title">My password</span></div>
       <input class="input" id="op" type="password" placeholder="Current password"><input class="input" id="np" type="password" placeholder="New password" style="margin-top:8px">
       <button class="btn primary" id="savePw" style="margin-top:12px">Change password</button>
-      <div class="muted" style="margin-top:18px;font-size:12.5px;line-height:1.6">${boss ? 'Sign-in names: <b>admin</b> for the whole job, the name in the Owner column for each implementation manager, the name in the SBC column for each supplier. Default password <b>1234</b>.' : `You are signed in as <b>${esc(ME.display)}</b>. You see the sites under your name in the plan, of any company.`}</div></div></div>`;
+      <div class="muted" style="margin-top:18px;font-size:12.5px;line-height:1.6">${boss ? 'Sign-in names: <b>admin</b> for the whole job, the name in the Owner column for each implementation manager, the name in the SBC column for each supplier. Default password <b>1234</b>.' : `You are signed in as <b>${esc(ME.display)}</b>. ${ME.line ? 'This panel shows the plans you upload: nobody else\'s sites are in it.' : 'You see the sites under your name in the plan, of any company.'}`}</div></div></div>`;
   if ($('saveCols')) $('saveCols').onclick = async () => {
     const boxes = [...$('view').querySelectorAll('[data-h]')], off = boxes.filter((c) => !c.checked).map((c) => c.dataset.h), shown = boxes.filter((c) => c.checked).map((c) => c.dataset.h);
     // columns of other plans stay as they were, unless one just ticked is the same thing under another name
@@ -1343,7 +1373,7 @@ api('/api/me').then((m) => {
   if (m.role === 'supplier') return location.replace('/app.html');
   ME = m; boss = m.role === 'admin'; weakPw = m.defaultPassword;
   try { const x = JSON.parse(localStorage.getItem('lte_pick')); if (x?.u === m.username) { F.sup = x.sup || ''; F.own = boss ? x.own || '' : ''; } } catch { /* nothing kept */ }
-  $('role').textContent = boss ? 'Admin panel' : `${m.display} · my sites`; $('goUpload').hidden = !boss;
+  $('role').textContent = boss ? 'Admin panel' : `${m.display} · my sites`; $('goUpload').hidden = !m.upload;
   return load().then(() => loadReqs()).then(render).catch(() => {});
 }).catch(() => {});
 const busy = () => /^(INPUT|SELECT|TEXTAREA)$/.test(document.activeElement?.tagName) || $('shade').classList.contains('open') || unsent();

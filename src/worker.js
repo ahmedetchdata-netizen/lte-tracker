@@ -50,7 +50,7 @@ async function ensureSchema(env) {
   if (!(await setting(env, 'owners_ready', false))) try {
     const managers = await setting(env, 'managers', {}), names = [];
     const { results: scope } = await env.DB.prepare('SELECT site_key, supplier, owner FROM scope').all();
-    const { results: plans } = await env.DB.prepare(`SELECT MAX(id) id, ${DAY} day FROM plans GROUP BY ${DAY} ORDER BY day`).all();
+    const { results: plans } = await env.DB.prepare(`SELECT MAX(id) id, ${DAY} day FROM plans WHERE ${LINE} = '' GROUP BY ${DAY} ORDER BY day`).all();
     const note = async (raw, day) => { const rows = realOwners(raw); names.push(...rows.flatMap((r) => people(r.o))); const st = ownerStatements(env, rows, day, managers); if (st.length) await env.DB.batch(st); };
     await note(scope.map((r) => ({ j: r.site_key, u: r.supplier, o: people(r.owner).join(' / ') })), '');
     for (const p of plans) {
@@ -152,16 +152,20 @@ const cookie = (token, maxAge) => `lte_s=${encodeURIComponent(token)}; Path=/; M
 // Uploading a day again corrects it: the new sheet takes over and the feedback stays, because feedback is always
 // stored under the first upload of its day (summary.baseId, or the plan itself).
 const DAY = "json_extract(summary, '$.day')";
-async function planOf(env, day) {
+// Several people can use the panel side by side, each with plans of their own. A plan that an owner uploads belongs to that owner (summary.who, a login
+// name): it makes a line of days that stands beside the office's own line (no summary.who), and nothing said above goes from one line to another.
+const LINE = "COALESCE(json_extract(summary, '$.who'), '')", lineIn = (p) => `COALESCE(json_extract(${p}.summary, '$.who'), '')`;
+const OWNER = (name) => `IIF(${name} = '', COALESCE(o.owner, ''), ${name})`; // the owner to show: in a line of one's own (name = that person) it is always that person
+async function planOf(env, day, line = '') {
   const cols = 'SELECT id, filename, uploaded_at, uploaded_by, summary FROM plans';
-  const p = isDay(day) ? await env.DB.prepare(`${cols} WHERE ${DAY}=? ORDER BY id DESC LIMIT 1`).bind(day).first()
-    : await env.DB.prepare(`${cols} WHERE ${DAY}<=? ORDER BY ${DAY} DESC, id DESC LIMIT 1`).bind(cairoDay()).first()
-      || await env.DB.prepare(`${cols} ORDER BY ${DAY}, id DESC LIMIT 1`).first(); // nothing but days to come: the nearest one
-  if (p) { p.summary = JSON.parse(p.summary); p.base = p.summary.baseId || p.id; p.day = p.summary.day; }
+  const p = isDay(day) ? await env.DB.prepare(`${cols} WHERE ${LINE}=? AND ${DAY}=? ORDER BY id DESC LIMIT 1`).bind(line, day).first()
+    : await env.DB.prepare(`${cols} WHERE ${LINE}=? AND ${DAY}<=? ORDER BY ${DAY} DESC, id DESC LIMIT 1`).bind(line, cairoDay()).first()
+      || await env.DB.prepare(`${cols} WHERE ${LINE}=? ORDER BY ${DAY}, id DESC LIMIT 1`).bind(line).first(); // nothing but days to come: the nearest one
+  if (p) { p.summary = JSON.parse(p.summary); p.base = p.summary.baseId || p.id; p.day = p.summary.day; p.line = line; }
   return p;
 }
-async function currentPlan(env) {
-  const p = await planOf(env, null);
+async function currentPlan(env, line = '') {
+  const p = await planOf(env, null, line);
   if (p?.summary.wait) { // its day has started: what it says about the owners of sites that were in the plan before it too counts from now on
     const { results } = await env.DB.prepare('SELECT kind, site_id, supplier, data FROM sites WHERE plan_id=?').bind(p.id).all();
     const rows = realOwners(results.map((r) => ({ j: `${r.kind}:${r.site_id}`, u: r.supplier, o: ownerIn(JSON.parse(r.data)) })));
@@ -172,8 +176,23 @@ async function currentPlan(env) {
 }
 // the nearest day after the current plan
 async function nextPlan(env, plan) {
-  const n = plan && await env.DB.prepare(`SELECT MIN(${DAY}) day FROM plans WHERE ${DAY} > ?`).bind(plan.day).first();
-  return n?.day ? planOf(env, n.day) : null;
+  const n = plan && await env.DB.prepare(`SELECT MIN(${DAY}) day FROM plans WHERE ${LINE}=? AND ${DAY} > ?`).bind(plan.line, plan.day).first();
+  return n?.day ? planOf(env, n.day, plan.line) : null;
+}
+// What a supplier works on: its sites in every line. now = the plans of today (a line whose last plan is days older than the newest one has stopped),
+// next = those of the nearest day to come. The office's line comes first: a site that is in two lines is shown once, from there
+async function supplierPlans(env, sup) {
+  const { results: lines } = await env.DB.prepare(`SELECT DISTINCT ${LINE} line FROM plans ORDER BY line`).all(), cur = [], soon = [];
+  for (const { line } of lines) { const p = await currentPlan(env, line); cur.push(p); soon.push(await nextPlan(env, p)); }
+  if (lines.length < 2) return { now: cur, next: soon.filter(Boolean) };
+  const { results: has } = await env.DB.prepare('SELECT DISTINCT plan_id FROM sites WHERE supplier=?1 AND plan_id IN (SELECT value FROM json_each(?2))').bind(sup, JSON.stringify([...cur, ...soon].filter(Boolean).map((p) => p.id))).all();
+  const ids = new Set(has.map((r) => r.plan_id)), mine = (L) => L.filter((p) => p && ids.has(p.id)), today = cairoDay(), top = (L) => L.map((p) => p.day).sort().at(-1);
+  let now = mine(cur), next = mine(soon);
+  if (now.some((p) => p.day <= today)) { next = [...now.filter((p) => p.day > today), ...next]; now = now.filter((p) => p.day <= today); } // the first plan of somebody can be one of a day to come
+  if (!now.length) now = cur.slice(0, 1);
+  const from = new Date(Date.parse(top(now)) - 3 * 864e5).toISOString().slice(0, 10); now = now.filter((p) => p.day >= from);
+  const day = next.map((p) => p.day).filter((d) => d > top(now)).sort()[0];
+  return { now, next: next.filter((p) => p.day === day) };
 }
 const isToday = (f, plan) => f.plan_id === plan.base;
 
@@ -185,10 +204,10 @@ async function hiddenColumns(env) {
 async function latestFeedback(env, plan, supplier) {
   const q = env.DB.prepare(`SELECT f.*, json_extract(p.summary, '$.day') day FROM sites s JOIN feedback f ON f.id = (
       SELECT f2.id FROM feedback f2 JOIN plans p2 ON p2.id = f2.plan_id
-      WHERE f2.site_key = s.site_key ${supplier ? 'AND f2.supplier = s.supplier' : ''} AND json_extract(p2.summary, '$.day') <= ?2
+      WHERE f2.site_key = s.site_key AND ${lineIn('p2')} = ?3 ${supplier ? 'AND f2.supplier = s.supplier' : ''} AND json_extract(p2.summary, '$.day') <= ?2
       ORDER BY json_extract(p2.summary, '$.day') DESC, f2.id DESC LIMIT 1)
-    JOIN plans p ON p.id = f.plan_id WHERE s.plan_id = ?1 ${supplier ? 'AND s.supplier = ?3' : ''}`)
-    .bind(...[plan.id, plan.day, supplier].filter((x) => x != null));
+    JOIN plans p ON p.id = f.plan_id WHERE s.plan_id = ?1 ${supplier ? 'AND s.supplier = ?4' : ''}`)
+    .bind(...[plan.id, plan.day, plan.line, supplier].filter((x) => x != null));
   const { results } = await q.all();
   const map = {};
   for (const f of results) map[f.site_key] = f;
@@ -217,7 +236,17 @@ const photoStatements = (env, photos, about, bind, job, supplier) => photos.map(
 
 const ownOf = async (env, me) => (me.role !== 'owner' ? null : JSON.stringify((await env.DB.prepare('SELECT DISTINCT owner FROM site_owner').all()).results
   .map((r) => r.owner).filter((o) => people(o).some((n) => loginName(n) === me.username))));
-const LEND = { setting, putSetting, now, DAY, clearanceStatement, ownOf, firstPassword, randHex, json, fail, currentPlan, loginName }; // what src/loop.js uses of this file
+// Which line of plans somebody works with, and which one gets what they upload. The admin has the office's; so has the owner whose sites the admin runs in
+// the e-mail loop, who is the same person under another name. Every other owner has a line of their own as soon as they upload a plan; before that they
+// see their sites in the office's plans
+async function linesOf(env, me) {
+  if (me.role !== 'owner') return { line: '', to: '' };
+  const { results } = await env.DB.prepare(`SELECT v->>'owner' o FROM settings WHERE k IN (SELECT 'loop:' || username FROM users WHERE role='admin')`).all();
+  if (results.some((r) => loginName(r.o) === me.username)) return { line: '', to: '' };
+  const has = await env.DB.prepare(`SELECT 1 FROM plans WHERE ${LINE}=? LIMIT 1`).bind(me.username).first();
+  return { line: has ? me.username : '', to: me.username };
+}
+const LEND = { setting, putSetting, now, DAY, LINE, linesOf, clearanceStatement, ownOf, firstPassword, randHex, json, fail, currentPlan, loginName }; // what src/loop.js uses of this file
 
 async function handle(req, env) {
   const url = new URL(req.url);
@@ -251,7 +280,9 @@ async function handle(req, env) {
   if (!me) return fail('Please log in', 401);
 
   if (path === '/api/me') {
-    return json({ username: me.username, display: me.display, role: me.role, defaultPassword: await firstPassword(me) });
+    return json({ username: me.username, display: me.display, role: me.role, defaultPassword: await firstPassword(me), upload: me.role !== 'supplier', ...(me.role === 'supplier' ? {} : await linesOf(env, me)),
+      // the admin can look into the panel of everybody who has plans of their own
+      ...(me.role === 'admin' ? { lines: (await env.DB.prepare(`SELECT username, display FROM users WHERE role='owner' AND username IN (SELECT ${LINE} FROM plans) ORDER BY display`).all()).results } : {}) });
   }
 
   if (path === '/api/password' && method === 'POST') {
@@ -269,56 +300,62 @@ async function handle(req, env) {
 
   // An owner (implementation manager) works with the sites under their name only. `own` = the owner texts that name this
   // person ("Said", "Said / Mohamed"), null for the admin: every query below takes it, so nothing else ever leaves the server.
-  const own = await ownOf(env, me);
+  // ?of=<login>: the admin looks at the panel of that person, and gets what that person gets. In a line of one's own every site is one's own.
+  const of = me.role === 'admin' && loginName(url.searchParams.get('of')), other = of ? await env.DB.prepare("SELECT username, display, role FROM users WHERE username=? AND role='owner'").bind(of).first() : null;
+  if (of && !other) return fail('There is no such owner', 404);
+  const as = other || me, own = await ownOf(env, as), { line, to } = await linesOf(env, as), here = line ? null : own;
+  // the sites (kind:site) of `as`, for what is kept by site and not by plan; null = all of them
+  const myKeys = async () => (own === null ? null : JSON.stringify((await env.DB.prepare(`SELECT site_key k FROM site_owner WHERE owner IN (SELECT value FROM json_each(?1))
+    UNION SELECT s.kind || ':' || s.site_id FROM plans p JOIN sites s ON s.plan_id = p.id WHERE ?2 <> '' AND ${lineIn('p')} = ?2`).bind(own, line).all()).results.map((r) => r.k)));
   const allMine = async (keys) => { // keys: kind:site
     if (own === null) return true;
-    const L = [...new Set(keys)];
-    const { n } = await env.DB.prepare('SELECT COUNT(*) n FROM site_owner WHERE site_key IN (SELECT value FROM json_each(?1)) AND owner IN (SELECT value FROM json_each(?2))').bind(JSON.stringify(L), own).first();
-    return n === L.length;
+    const L = new Set(JSON.parse(await myKeys())); return keys.every((k) => L.has(k));
   };
 
   // ---------------- supplier ----------------
   if (me.role === 'owner' && ['/api/my/sites', '/api/my/request'].includes(path)) return fail('For suppliers only', 403);
   if (path === '/api/my/sites' && method === 'GET') {
-    const cur = await currentPlan(env);
-    if (!cur) return json({ plan: null, tabs: [], sites: [], requests: [] });
-    const sup = me.role === 'admin' ? loginName(url.searchParams.get('supplier')) : me.username;
+    const sup = me.role === 'admin' ? loginName(url.searchParams.get('supplier')) : me.username, P = await supplierPlans(env, sup);
+    if (!P.now.length) return json({ plan: null, tabs: [], sites: [], requests: [] });
     // ?ahead=1: the plan of the next day, to look at before it starts
-    const soon = await nextPlan(env, cur), nSoon = soon ? (await env.DB.prepare('SELECT COUNT(*) n FROM sites WHERE plan_id=? AND supplier=?').bind(soon.id, sup).first()).n : 0;
-    const ahead = url.searchParams.get('ahead') === '1' && nSoon > 0, plan = ahead ? soon : cur;
-    const { results } = await env.DB.prepare('SELECT site_key, tab_key, kind, site_id, last4, data, flags FROM sites WHERE plan_id=? AND supplier=? ORDER BY kind, site_id')
-      .bind(plan.id, sup).all();
-    const hidden = isHidden(await hiddenColumns(env));
-    const last = await latestFeedback(env, plan, sup);
-    const { results: cl } = await env.DB.prepare("SELECT * FROM clearance WHERE site_key IN (SELECT kind || ':' || site_id FROM sites WHERE plan_id=? AND supplier=?)").bind(plan.id, sup).all();
-    const clearance = Object.fromEntries(cl.map((c) => [c.site_key, c]));
-    const tabs = [...new Map(plan.summary.tabs.map((t) => [t.key, { key: t.key, label: t.label }])).values()]; // C-Band on two tabs of the sheet is one C-Band here
-    // the latest access e-mail of each site stays with it while the access is clear
-    const { results: pics } = await env.DB.prepare(`SELECT id, about, name, site_key, created_at FROM photos WHERE supplier=?2 AND about >= 'f:' AND about < 'f;'
-      AND site_key IN (SELECT kind || ':' || site_id FROM sites WHERE plan_id=?1 AND supplier=?2) ORDER BY created_at DESC, rowid`).bind(plan.id, sup).all();
-    const newest = {}; for (const p of pics) newest[p.site_key] ||= p.about;
-    const mails = {}; for (const { about, site_key, created_at, ...p } of await withLinks(env, pics.filter((p) => newest[p.site_key] === p.about))) (mails[site_key] ||= { at: created_at, photos: [] }).photos.push(p);
-    const sites = results.map((s) => {
-      const data = JSON.parse(s.data);
-      const fields = Object.entries(data).filter(([h, v]) => v && !hidden(h) && !/^column [a-z]+$/i.test(h));
-      const f = last[s.site_key], job = `${s.kind}:${s.site_id}`, gate = gateOf(data, ahead ? fromDay(clearance[job], plan.day) : clearance[job], plan.day);
-      return { key: s.site_key, tab: s.tab_key, kind: s.kind, siteId: s.site_id, last4: s.last4, fields, shifted: s.flags.includes('columns_shifted'), gate, mail: gate.access === 'clear' ? mails[job] || null : null,
-        last: f ? { status: f.status, text: f.text, at: f.created_at, day: f.day, today: isToday(f, plan) } : null };
-    });
+    const nSoon = P.next.length ? (await env.DB.prepare('SELECT COUNT(DISTINCT site_key) n FROM sites WHERE plan_id IN (SELECT value FROM json_each(?)) AND supplier=?').bind(JSON.stringify(P.next.map((p) => p.id)), sup).first()).n : 0;
+    const ahead = url.searchParams.get('ahead') === '1' && nSoon > 0, plans = ahead ? P.next : P.now, newer = (L) => L.reduce((a, b) => (b.day > a.day ? b : a)), cur = newer(P.now), plan = newer(plans);
+    const hidden = isHidden(await hiddenColumns(env)), seen = new Set(), sites = [];
+    for (const q of [...plans].sort((a, b) => (a.day < b.day) - (a.day > b.day))) {
+      const { results } = await env.DB.prepare('SELECT site_key, tab_key, kind, site_id, last4, data, flags FROM sites WHERE plan_id=? AND supplier=? ORDER BY kind, site_id').bind(q.id, sup).all();
+      const last = await latestFeedback(env, q, sup);
+      const { results: cl } = await env.DB.prepare("SELECT * FROM clearance WHERE site_key IN (SELECT kind || ':' || site_id FROM sites WHERE plan_id=? AND supplier=?)").bind(q.id, sup).all();
+      const clearance = Object.fromEntries(cl.map((c) => [c.site_key, c]));
+      // the latest access e-mail of each site stays with it while the access is clear
+      const { results: pics } = await env.DB.prepare(`SELECT id, about, name, site_key, created_at FROM photos WHERE supplier=?2 AND about >= 'f:' AND about < 'f;'
+        AND site_key IN (SELECT kind || ':' || site_id FROM sites WHERE plan_id=?1 AND supplier=?2) ORDER BY created_at DESC, rowid`).bind(q.id, sup).all();
+      const newest = {}; for (const p of pics) newest[p.site_key] ||= p.about;
+      const mails = {}; for (const { about, site_key, created_at, ...p } of await withLinks(env, pics.filter((p) => newest[p.site_key] === p.about))) (mails[site_key] ||= { at: created_at, photos: [] }).photos.push(p);
+      for (const s of results) {
+        if (seen.has(s.site_key)) continue; seen.add(s.site_key);
+        const data = JSON.parse(s.data);
+        const fields = Object.entries(data).filter(([h, v]) => v && !hidden(h) && !/^column [a-z]+$/i.test(h));
+        const f = last[s.site_key], job = `${s.kind}:${s.site_id}`, gate = gateOf(data, ahead ? fromDay(clearance[job], q.day) : clearance[job], q.day);
+        sites.push({ key: s.site_key, tab: s.tab_key, kind: s.kind, siteId: s.site_id, last4: s.last4, fields, shifted: s.flags.includes('columns_shifted'), gate, mail: gate.access === 'clear' ? mails[job] || null : null,
+          last: f ? { status: f.status, text: f.text, at: f.created_at, day: f.day, today: isToday(f, q) } : null });
+      }
+    }
+    if (plans.length > 1) sites.sort((a, b) => (a.kind < b.kind ? -1 : a.kind > b.kind ? 1 : a.siteId < b.siteId ? -1 : 1));
+    const tabs = [...new Map(plans.flatMap((p) => p.summary.tabs).map((t) => [t.key, { key: t.key, label: t.label }])).values()]; // C-Band on two tabs of the sheet is one C-Band here
     const { results: requests } = await env.DB.prepare('SELECT id, kind, site_id, text, created_at, state, reply, closed_at FROM requests WHERE supplier=? ORDER BY id DESC LIMIT 200').bind(sup).all();
     const pr = await photosOf(env, requests.map((r) => 'r:' + r.id));
-    return json({ plan: { id: plan.id, filename: plan.filename, uploadedAt: plan.uploaded_at, day: plan.day }, day: cur.day, today: cairoDay(), ahead, next: nSoon ? { day: soon.day, n: nSoon } : null, tabs, sites, requests: requests.map((r) => ({ ...r, photos: (r.state !== 'open' && pr['r:' + r.id]) || [] })), files: env.FILES_URL || '' });
+    return json({ plan: { id: plan.id, filename: plan.filename, uploadedAt: plan.uploaded_at, day: plan.day }, day: cur.day, today: cairoDay(), ahead, next: nSoon ? { day: P.next[0].day, n: nSoon } : null, tabs, sites, requests: requests.map((r) => ({ ...r, photos: (r.state !== 'open' && pr['r:' + r.id]) || [] })), files: env.FILES_URL || '' });
   }
 
   if (path === '/api/my/history' && method === 'GET') {
     const key = url.searchParams.get('key') || '';
     const sup = me.role === 'supplier' ? me.username : null;
-    if (own !== null) {
+    if (here !== null || line) {
       const s = await env.DB.prepare('SELECT s.kind, s.site_id FROM plans p CROSS JOIN sites s ON s.plan_id = p.id AND s.site_key = ? ORDER BY p.id DESC LIMIT 1').bind(key).first();
       if (!s || !(await allMine([`${s.kind}:${s.site_id}`]))) return fail('This site is not yours', 403);
     }
     const q = env.DB.prepare(`SELECT f.id, f.status, f.text, f.author, f.created_at, json_extract(p.summary, '$.day') day FROM feedback f JOIN plans p ON p.id = f.plan_id
-      WHERE f.site_key = ?1 ${sup ? 'AND f.supplier = ?2' : ''} ORDER BY day DESC, f.id DESC LIMIT 200`).bind(...[key, sup].filter((x) => x != null));
+      WHERE f.site_key = ?1 ${sup ? 'AND f.supplier = ?2' : `AND ${lineIn('p')} = ?2`} GROUP BY f.site_key, f.author, f.created_at, f.status, f.text ORDER BY day DESC, f.id DESC LIMIT 200`).bind(key, sup || line); // a report on a site of two lines is one report
     const { results: history } = await q.all(), pf = await photosOf(env, history.map((f) => 'f:' + f.id));
     return json({ history: history.map((f) => ({ ...f, photos: pf['f:' + f.id] || [] })) });
   }
@@ -342,26 +379,28 @@ async function handle(req, env) {
     // a supplier's work ends at "need integration"; Done is set by the office once the integration team confirms
     const office = me.role !== 'supplier', status = said === 'done' && !office ? 'integration' : said;
     if (!STATUSES.includes(status) || (status === 'access_ok' && !office)) return fail('Pick a status');
-    const plan = await planOf(env, office ? day : null); // only the office can correct an earlier day
+    // only the office can correct an earlier day. A supplier's report goes to every line that has the site today
+    const plans = office ? [await planOf(env, day, line)] : (await supplierPlans(env, me.username)).now, at = plans.length < 2 ? [] : (await env.DB.prepare('SELECT plan_id FROM sites WHERE site_key=? AND supplier=? AND plan_id IN (SELECT value FROM json_each(?))').bind(String(key || ''), me.username, JSON.stringify(plans.map((p) => p.id))).all()).results.map((r) => r.plan_id);
+    const plan = plans.find((p) => at.includes(p?.id)) || plans[0];
     if (!plan) return fail('No plan yet');
-    if (office && plan.day > cairoDay() && plan.day > (await currentPlan(env)).day) return fail('This day has not started yet: there is nothing to report on it');
+    if (office && plan.day > cairoDay() && plan.day > (await currentPlan(env, line)).day) return fail('This day has not started yet: there is nothing to report on it');
     const site = await env.DB.prepare('SELECT site_key, site_id, kind, supplier FROM sites WHERE plan_id=? AND site_key=?').bind(plan.id, String(key || '')).first();
     if (!site) return fail('This site is not in today\'s plan', 404);
     if (office ? !(await allMine([`${site.kind}:${site.site_id}`])) : site.supplier !== me.username) return fail('This site is not yours', 403);
     const clean = cleanText(text, 1000), job = `${site.kind}:${site.site_id}`;
-    const add = env.DB.prepare('INSERT INTO feedback (site_key, site_id, supplier, plan_id, status, text, author, created_at) VALUES (?,?,?,?,?,?,?,?)')
-      .bind(site.site_key, site.site_id, site.supplier, plan.base, status, clean, me.username, now());
+    const when = now(), write = (p) => env.DB.prepare('INSERT INTO feedback (site_key, site_id, supplier, plan_id, status, text, author, created_at) VALUES (?,?,?,?,?,?,?,?)')
+      .bind(site.site_key, site.site_id, site.supplier, p.base, status, clean, me.username, when), add = write(plan);
     if (office && (status === 'access_ok' || mail)) { // the e-mail that gives access: the report, the photos and the clear access go together or not at all
       const pics = await takeWaiting(env, photos, me.username, `Access_${site.site_id}_${plan.day.slice(8)}-${plan.day.slice(5, 7)}`);
       if (typeof pics === 'string') return fail(pics);
-      const liveNow = await currentPlan(env); // correcting an earlier day says nothing about the access now
+      const liveNow = await currentPlan(env, line); // correcting an earlier day says nothing about the access now
       const r = await env.DB.batch([add, ...photoStatements(env, pics, "'f:' || (SELECT MAX(id) FROM feedback WHERE site_key = ?2)", site.site_key, job, site.supplier),
         ...(plan.id === liveNow.id ? [clearanceStatement(env, [{ k: job, access: 'clear' }], liveNow.day, me.display)] : [])]);
       return json({ ok: true, status, photos: pics.length, full: r.at(-1).meta.size_after > 4e8 }); // the free database holds 500 MB
     }
-    await add.run();
+    await env.DB.batch([...plans.filter((p) => p !== plan && at.includes(p.id)).map(write), add]);
     // the access of the site follows what is reported now: an access issue is a problem until the admin clears it or work goes on
-    const isLive = !day || plan.id === (await currentPlan(env)).id;
+    const isLive = !office || !day || plan.id === (await currentPlan(env, line)).id;
     if (isLive && status === 'access') await setClearance(env, [{ k: job, access: 'problem' }], plan.day, me.username);
     else if (isLive && ['working', 'integration', 'done'].includes(status)) await env.DB.prepare("UPDATE clearance SET access='clear', access_day=?, updated_at=?, updated_by=? WHERE site_key=? AND access='problem'").bind(plan.day, now(), me.username, job).run();
     return json({ ok: true, status });
@@ -373,8 +412,10 @@ async function handle(req, env) {
     const clean = cleanText(text, 1000);
     if (!clean) return fail('Write what you need · اكتب الطلب');
     const find = (p) => p && env.DB.prepare('SELECT site_key, site_id, kind, supplier FROM sites WHERE plan_id=? AND site_key=?').bind(p.id, String(key || '')).first();
-    let plan = await currentPlan(env), site = ahead ? null : await find(plan);
-    if (plan && !site) { plan = await nextPlan(env, plan); site = await find(plan); } // something the next day needs
+    const P = await supplierPlans(env, me.username); if (me.role === 'admin') { const c = await currentPlan(env, line); P.now = c ? [c] : []; P.next = [await nextPlan(env, c)].filter(Boolean); }
+    let plan, site = null, theirs = null; // theirs: found, on another company's name
+    for (const p of [...(ahead ? [] : P.now), ...P.next]) { const s = await find(p); if (!s) continue; if (me.role === 'admin' || s.supplier === me.username) { plan = p; site = s; break; } theirs ||= s; } // P.next: something the next day needs
+    site ||= theirs;
     if (!site) return fail('This site is not in today\'s plan', 404);
     if (me.role !== 'admin' && site.supplier !== me.username) return fail('This site is not yours', 403);
     // the same request pressed twice is one request
@@ -387,7 +428,7 @@ async function handle(req, env) {
 
   // ---------------- admin, and owners for their own sites ----------------
   if (!path.startsWith('/api/admin/')) return fail('Not found', 404);
-  const OWNER_MAY = ['overview', 'history', 'requests', 'clearance', 'request', 'scope', 'mail', 'mails', 'loop'];
+  const OWNER_MAY = ['overview', 'history', 'requests', 'clearance', 'request', 'scope', 'mail', 'mails', 'loop', 'plan', 'export'];
   if (me.role !== 'admin' && !(me.role === 'owner' && OWNER_MAY.includes(path.slice(11)))) return fail('Admins only', 403);
 
   if (path === '/api/admin/plan' && method === 'POST') {
@@ -395,10 +436,12 @@ async function handle(req, env) {
     if (!body || !Array.isArray(body.tabs) || !body.fileB64) return fail('Upload is missing the file or its tabs');
     const day = isDay(body.day) ? body.day : guessDay(body.filename) || cairoDay();
     if (day > cairoDay(Date.now() + 31 * 864e5)) return fail('This date is too far ahead. Check the plan date');
-    const same = await planOf(env, day), cur = await currentPlan(env); // same: this day was uploaded before, so this sheet corrects it
+    if (me.role !== 'admin' && await firstPassword(me)) return fail('Choose your own password first (Settings), then upload your plan', 403); // everybody knows 1234
+    if (typeof body.line === 'string' && body.line !== to) return fail('This page is out of date. Refresh it, then upload again', 409);
+    const same = await planOf(env, day, to), cur = await currentPlan(env, to); // same: this day was uploaded before, so this sheet corrects it
     // a day to come is prepared next to the current plan, which goes on as it is: also who follows its sites
-    const ahead = !!cur && day > cur.day && day > cairoDay(), held = new Set(ahead ? (await env.DB.prepare("SELECT kind || ':' || site_id k FROM sites WHERE plan_id=?").bind(cur.id).all()).results.map((r) => r.k) : []);
-    const summary = { day, ...(same ? { baseId: same.base } : {}), ...(ahead && body.tabs.some((t) => t.sites.some((s) => held.has(`${t.kind}:${s.siteId}`))) ? { wait: 1 } : {}),
+    const ahead = !!cur && day > cur.day && day > cairoDay(), held = new Set(ahead && !to ? (await env.DB.prepare("SELECT kind || ':' || site_id k FROM sites WHERE plan_id=?").bind(cur.id).all()).results.map((r) => r.k) : []);
+    const summary = { day, ...(to ? { who: to } : {}), ...(same ? { baseId: same.base } : {}), ...(ahead && body.tabs.some((t) => t.sites.some((s) => held.has(`${t.kind}:${s.siteId}`))) ? { wait: 1 } : {}),
       tabs: body.tabs.map((t) => ({ key: t.key, sheet: t.sheet, kind: t.kind, label: t.label, headerRow: t.headerRow,
         headers: t.headers, progressCol: t.progressCol, progressAdded: t.progressAdded, skipped: t.skipped, notes: t.notes, count: t.sites.length,
         ...(t.across ? { across: true } : {}), ...(t.cells ? { cells: t.cells } : {}), ...(t.head ? { head: t.head } : {}) })) };
@@ -433,8 +476,9 @@ async function handle(req, env) {
           SELECT ?1, value->>'k', value->>'t', value->>'sh', value->>'kd', value->>'r', value->>'s', value->>'l', value->>'u', value->>'d', value->>'p', value->>'f'
           FROM json_each(?2)`).bind(planId, JSON.stringify(all.slice(i, i + 300))));
       }
-      const accounts = await accountStatements(env, suppliers, follow.flatMap((r) => people(r.o)));
-      stmts.push(...accounts.stmts, ...ownerStatements(env, follow, day, await setting(env, 'managers', {}), held));
+      // in a line of one's own every site is its person's, whatever the Owner column says: no other logins, and nothing changes in who follows the office's sites
+      const accounts = await accountStatements(env, suppliers, to ? [] : follow.flatMap((r) => people(r.o)));
+      stmts.push(...accounts.stmts, ...(to ? [] : ownerStatements(env, follow, day, await setting(env, 'managers', {}), held)));
       created = accounts.fresh;
       // Progress already written in the sheet, when the admin asks to count it: the feedback of sites nobody reported here
       const base = same ? same.base : planId;
@@ -453,26 +497,32 @@ async function handle(req, env) {
       await env.DB.prepare('DELETE FROM plans WHERE id=?').bind(planId).run(); // yesterday's plan stays the live one
       throw e;
     }
-    return json({ ok: true, planId, day, live: (await currentPlan(env)).id === planId, sites: rows.size, fromSheet, newSuppliers: created.filter((x) => x[2] === 'supplier').map((x) => x[1]), newOwners: created.filter((x) => x[2] === 'owner').map((x) => x[1]) });
+    // sites that somebody else has on the same day: both would work on them. The TCR is asked for once, by the loop that had the site first (key of the table loop)
+    const { results: shared } = await env.DB.prepare(`SELECT DISTINCT s.site_id site, COALESCE(u.display, 'the office') who FROM plans p JOIN sites s ON s.plan_id = p.id LEFT JOIN users u ON u.username = ${lineIn('p')}
+      WHERE ${lineIn('p')} <> ?1 AND json_extract(p.summary, '$.day') = ?2 AND p.id = (SELECT MAX(q.id) FROM plans q WHERE ${lineIn('q')} = ${lineIn('p')} AND json_extract(q.summary, '$.day') = ?2)
+      AND s.site_key IN (SELECT value FROM json_each(?3)) ORDER BY 1 LIMIT 200`).bind(to, day, JSON.stringify([...rows.keys()])).all();
+    return json({ ok: true, planId, day, shared, live: (await currentPlan(env, to)).id === planId, sites: rows.size, fromSheet, newSuppliers: created.filter((x) => x[2] === 'supplier').map((x) => x[1]), newOwners: created.filter((x) => x[2] === 'owner').map((x) => x[1]) });
   }
 
   // the current plan, or the plan of ?day= as it stood at the end of that day
   if (path === '/api/admin/overview' && method === 'GET') {
-    const plan = await planOf(env, url.searchParams.get('day'));
-    const { results: users } = own === null ? await env.DB.prepare('SELECT username, display, role, active, last_login FROM users ORDER BY role, display').all()
-      : await env.DB.prepare("SELECT username, display, role FROM users WHERE role='supplier' AND username IN (SELECT supplier FROM site_owner WHERE owner IN (SELECT value FROM json_each(?)))").bind(own).all();
-    const hidden = await hiddenColumns(env), managers = own === null ? await setting(env, 'managers', {}) : {};
-    if (!plan) return json({ plan: null, sites: [], log: [], users, hidden, managers });
+    const plan = await planOf(env, url.searchParams.get('day'), line);
+    const { results: users } = me.role === 'admin' ? await env.DB.prepare('SELECT username, display, role, active, last_login FROM users ORDER BY role, display').all()
+      : await env.DB.prepare("SELECT username, display, role FROM users WHERE role='supplier' AND (username IN (SELECT supplier FROM site_owner WHERE owner IN (SELECT value FROM json_each(?1))) OR username IN (SELECT s.supplier FROM plans p JOIN sites s ON s.plan_id = p.id WHERE ?2 <> '' AND json_extract(p.summary, '$.who') = ?2))").bind(own, line).all();
+    // the companies whose names a plan can hold, to read one that is being uploaded
+    const companies = me.role === 'admin' ? undefined : (await env.DB.prepare("SELECT display FROM users WHERE role='supplier' ORDER BY display").all()).results.map((r) => r.display);
+    const hidden = await hiddenColumns(env), managers = me.role === 'admin' ? await setting(env, 'managers', {}) : {};
+    if (!plan) return json({ plan: null, sites: [], log: [], users, companies, hidden, managers });
     const soon = await nextPlan(env, plan); // an open page learns from it that the plan of a day to come was uploaded or corrected
-    const { results: sites } = await env.DB.prepare(`SELECT s.site_key, s.tab_key, s.sheet, s.kind, s.excel_row, s.site_id, s.last4, s.supplier, s.data, s.progress, s.flags, COALESCE(o.owner, '') owner, o.set_owner
-      FROM sites s LEFT JOIN site_owner o ON o.site_key = s.kind || ':' || s.site_id WHERE s.plan_id = ?1 AND (?2 IS NULL OR o.owner IN (SELECT value FROM json_each(?2)))`).bind(plan.id, own).all();
+    const { results: sites } = await env.DB.prepare(`SELECT s.site_key, s.tab_key, s.sheet, s.kind, s.excel_row, s.site_id, s.last4, s.supplier, s.data, s.progress, s.flags, ${OWNER('?3')} owner, IIF(?3 = '', o.set_owner, NULL) set_owner
+      FROM sites s LEFT JOIN site_owner o ON o.site_key = s.kind || ':' || s.site_id WHERE s.plan_id = ?1 AND (?2 IS NULL OR o.owner IN (SELECT value FROM json_each(?2)))`).bind(plan.id, here, line && as.display).all();
     const last = await latestFeedback(env, plan, null);
     const { results: log } = await env.DB.prepare('SELECT id, site_key, status, text, author, created_at FROM feedback WHERE plan_id=?1 AND (?2 IS NULL OR site_key IN (SELECT value FROM json_each(?2))) ORDER BY id DESC LIMIT 500')
-      .bind(plan.base, own && JSON.stringify(sites.map((s) => s.site_key))).all();
+      .bind(plan.base, here && JSON.stringify(sites.map((s) => s.site_key))).all();
     return json({
       plan: { id: plan.id, filename: plan.filename, uploadedAt: plan.uploaded_at, uploadedBy: plan.uploaded_by, ...plan.summary, baseId: plan.base },
       sites: sites.map((s) => ({ ...s, data: JSON.parse(s.data), flags: s.flags ? s.flags.split(',') : [], last: last[s.site_key] || null })),
-      log, users, hidden, managers, next: soon && { id: soon.id, day: soon.day },
+      log, users, companies, hidden, managers, next: soon && { id: soon.id, day: soon.day },
     });
   }
 
@@ -480,20 +530,20 @@ async function handle(req, env) {
   if (path === '/api/admin/history' && method === 'GET') {
     const { results: days } = await env.DB.prepare(`SELECT MAX(id) id, ${DAY} day, COALESCE(json_extract(summary, '$.baseId'), id) base, filename, uploaded_at,
         (SELECT json_group_array(DISTINCT h.value) FROM json_each(summary, '$.tabs') t, json_each(t.value, '$.headers') h) heads
-      FROM plans GROUP BY ${DAY} ORDER BY day DESC LIMIT 400`).all();
+      FROM plans WHERE ${LINE} = ? GROUP BY ${DAY} ORDER BY day DESC LIMIT 400`).bind(line).all();
     // which columns of each plan are its region and its action, the surest first
     const namesOf = (role, heads) => JSON.parse(heads || '[]').map((h) => [headRank(role, h), h]).filter(([r]) => r >= 0).sort((a, b) => a[0] - b[0]).map(([, h]) => h);
     // the database packs each day into one text, so a long history stays light for the server
     const { results } = days.length ? await env.DB.prepare(`SELECT d.value->>'day' day, json_group_array(json_array(s.site_key, s.tab_key, s.kind, s.site_id, s.supplier,
         (SELECT j.value FROM json_each(d.value, '$.region') r CROSS JOIN json_each(s.data) j ON j.key = r.value WHERE j.value <> '' ORDER BY r.key LIMIT 1),
-        COALESCE(o.owner, ''),
+        ${OWNER('?3')},
         (SELECT j.value FROM json_each(d.value, '$.action') r CROSS JOIN json_each(s.data) j ON j.key = r.value WHERE j.value <> '' ORDER BY r.key LIMIT 1),
         f.status, f.text, f.created_at, f.author, f.id)) sites
       FROM json_each(?1) d JOIN sites s ON s.plan_id = d.value->>'id'
       LEFT JOIN site_owner o ON o.site_key = s.kind || ':' || s.site_id
       LEFT JOIN feedback f ON f.id = (SELECT MAX(x.id) FROM feedback x WHERE x.site_key = s.site_key AND x.plan_id = d.value->>'base')
       WHERE ?2 IS NULL OR o.owner IN (SELECT value FROM json_each(?2))
-      GROUP BY d.key`).bind(JSON.stringify(days.map(({ id, day, base, heads }) => ({ id, day, base, region: namesOf('region', heads), action: namesOf('action', heads) }))), own).all() : { results: [] };
+      GROUP BY d.key`).bind(JSON.stringify(days.map(({ id, day, base, heads }) => ({ id, day, base, region: namesOf('region', heads), action: namesOf('action', heads) }))), here, line && as.display).all() : { results: [] };
     const { results: scope } = await env.DB.prepare(`SELECT c.site_key, c.kind, c.site_id, c.supplier, c.region, COALESCE(o.owner, '') owner, c.action, c.status, c.text, c.updated_at
       FROM scope c LEFT JOIN site_owner o ON o.site_key = c.site_key WHERE ?1 IS NULL OR o.owner IN (SELECT value FROM json_each(?1))`).bind(own).all();
     return json({ scope, days: days.reverse().map(({ heads, ...d }) => d), sites: Object.fromEntries(results.map((r) => [r.day, r.sites])) });
@@ -502,19 +552,21 @@ async function handle(req, env) {
   // requests from suppliers: every open one, and the latest answered ones; what was set on each site; and the newest report (fid),
   // so an open page knows when there is something new to read
   if (path === '/api/admin/requests' && method === 'GET') {
-    const { results } = await env.DB.prepare(`SELECT r.*, json_extract(p.summary, '$.day') day, COALESCE(o.owner, '') owner FROM requests r LEFT JOIN plans p ON p.id = r.plan_id
+    const { results } = await env.DB.prepare(`SELECT r.*, json_extract(p.summary, '$.day') day, ${OWNER('?3')} owner FROM requests r LEFT JOIN plans p ON p.id = r.plan_id
       LEFT JOIN site_owner o ON o.site_key = r.kind || ':' || r.site_id
-      WHERE (r.state = 'open' OR r.id > (SELECT COALESCE(MAX(id), 0) - 300 FROM requests)) AND (?1 IS NULL OR o.owner IN (SELECT value FROM json_each(?1))) ORDER BY r.id DESC`).bind(own).all();
-    const { results: clearance } = await env.DB.prepare('SELECT * FROM clearance WHERE ?1 IS NULL OR site_key IN (SELECT site_key FROM site_owner WHERE owner IN (SELECT value FROM json_each(?1)))').bind(own).all();
+      WHERE (r.state = 'open' OR r.id > (SELECT COALESCE(MAX(id), 0) - 300 FROM requests)) AND (?1 IS NULL OR o.owner IN (SELECT value FROM json_each(?1)))
+        AND (${lineIn('p')} = ?2 OR (r.state = 'open' AND EXISTS (SELECT 1 FROM plans q JOIN sites s ON s.plan_id = q.id AND s.site_key = r.site_key WHERE ${lineIn('q')} = ?2 AND json_extract(q.summary, '$.day') = json_extract(p.summary, '$.day'))))
+      ORDER BY r.id DESC`).bind(here, line, line && as.display).all();
+    const { results: clearance } = await env.DB.prepare('SELECT * FROM clearance WHERE ?1 IS NULL OR site_key IN (SELECT value FROM json_each(?1))').bind(await myKeys()).all();
     const { fid } = await env.DB.prepare('SELECT COALESCE(MAX(id), 0) fid FROM feedback').first();
     const pr = await photosOf(env, results.map((r) => 'r:' + r.id));
-    const day0 = cairoDay(), { results: loop } = await env.DB.prepare(`SELECT day, site_key, site_id, tcr, access, close, need, skip FROM loop l WHERE ${ROWS} ORDER BY day, site_id`).bind(me.username, day0, cairoDay(Date.now() - 7 * 864e5)).all();
+    const day0 = cairoDay(), { results: loop } = await env.DB.prepare(`SELECT day, site_key, site_id, tcr, access, close, need, skip FROM loop l WHERE ${ROWS} ORDER BY day, site_id`).bind(as.username, day0, cairoDay(Date.now() - 7 * 864e5)).all();
     const again = new Set(loop.filter((j) => j.day === day0 && !j.skip).map((j) => j.site_key)); // today's plan asks for it again: the row of the day before is over
     return json({ requests: results.map((r) => ({ ...r, photos: (r.state !== 'open' && pr['r:' + r.id]) || [] })), clearance, fid, loop: loop.filter((j) => j.day >= day0 || !again.has(j.site_key)), files: env.FILES_URL || '' });
   }
   if (path === '/api/admin/clearance' && method === 'POST') {
-    const { items, plan: of } = await req.json().catch(() => ({}));
-    const cur = await currentPlan(env), plan = isDay(of) && cur && of > cur.day ? await planOf(env, of) : cur; // `plan`: a day to come that is being prepared
+    const { items, plan: ofDay } = await req.json().catch(() => ({}));
+    const cur = await currentPlan(env, line), plan = isDay(ofDay) && cur && ofDay > cur.day ? await planOf(env, ofDay, line) : cur; // `plan`: a day to come that is being prepared
     // `day` with a closed CR: the day of the work it was for
     const list = !plan ? [] : (Array.isArray(items) ? items : []).slice(0, 2000).filter((x) => /^\w+:\S/.test(x?.key || '')).map((x) => ({ k: String(x.key).slice(0, 120),
       ...(['wait', 'approved', 'closed'].includes(x.cr) ? { cr: x.cr } : {}), ...(x.cr === 'closed' && isDay(x.day) && x.day <= plan.day ? { d: x.day } : {}), ...(['wait', 'clear', 'problem'].includes(x.access) ? { access: x.access } : {}),
@@ -551,7 +603,7 @@ async function handle(req, env) {
     // the last one of each site for each day of work. One that does not say its day was made for the next 8 in the morning, when it left
     const { results: made } = await env.DB.prepare(`SELECT m.site_key key, m.site_id site, m.supplier sbc, m.cr, m.name, m.phone, m.created_at at, m.day, COALESCE(u.display, m.created_by) who
       FROM mails m LEFT JOIN users u ON u.username = m.created_by WHERE m.id IN (SELECT MAX(id) FROM mails GROUP BY site_key, day)
-      AND (?1 IS NULL OR m.created_by = ?2 OR m.site_key IN (SELECT site_key FROM site_owner WHERE owner IN (SELECT value FROM json_each(?1)))) ORDER BY m.id DESC LIMIT 3000`).bind(own, me.username).all(); for (const m of made) m.day ||= cairoDay(Date.parse(m.at) + 16 * 36e5);
+      AND (?1 IS NULL OR m.created_by = ?2 OR m.site_key IN (SELECT value FROM json_each(?1))) ORDER BY m.id DESC LIMIT 3000`).bind(await myKeys(), as.username).all(); for (const m of made) m.day ||= cairoDay(Date.parse(m.at) + 16 * 36e5);
     // whose turn was long ago comes first when the page picks names: the last day each phone was in an e-mail, whoever made it
     const { results: used } = shut ? { results: [] } : await env.DB.prepare("SELECT phone, MAX(created_at) at FROM mails WHERE phone <> '' GROUP BY phone").all();
     return json({ set: await setting(env, 'mail', {}), used: Object.fromEntries(used.map((u) => [u.phone, cairoDay(u.at)])), names: shut ? [] : names?.list || [], namesAt: names?.at || '', count: names?.list.length || 0, shut, me: mine || { name: me.role === 'admin' ? '' : me.display, phone: '', cc: '' }, made: shut ? made.map((m) => ({ ...m, name: '', phone: '' })) : made });
@@ -582,7 +634,7 @@ async function handle(req, env) {
     }
     return json({ ok: true });
   }
-  if (path === '/api/admin/loop') return loopAdmin(method, req, env, LEND, me, own);
+  if (path === '/api/admin/loop') return other && method !== 'GET' ? fail(`This is the loop of ${other.display}. Only ${other.display} can change it`, 403) : loopAdmin(method, req, env, LEND, as, own, me);
   // which sites an e-mail was made for
   if (path === '/api/admin/mails' && method === 'POST') {
     const { items } = await req.json().catch(() => ({}));
@@ -590,7 +642,7 @@ async function handle(req, env) {
     if (!list.length) return fail('Nothing to note');
     const at = now(), r = await env.DB.prepare(`INSERT INTO mails (site_key, site_id, supplier, cr, name, phone, day, created_at, created_by)
       SELECT value->>'k', value->>'s', value->>'u', value->>'c', value->>'n', value->>'p', value->>'d', ?2, ?3 FROM json_each(?1)
-      WHERE ?4 IS NULL OR NOT EXISTS (SELECT 1 FROM site_owner o WHERE o.site_key = value->>'k' AND o.owner NOT IN (SELECT value FROM json_each(?4)))`).bind(JSON.stringify(list), at, me.username, own).run();
+      WHERE ?4 IS NULL OR NOT EXISTS (SELECT 1 FROM site_owner o WHERE o.site_key = value->>'k' AND o.owner NOT IN (SELECT value FROM json_each(?4))) OR value->>'k' IN (SELECT value FROM json_each(?5))`).bind(JSON.stringify(list), at, me.username, own, await myKeys()).run();
     return json({ ok: true, n: r.meta.changes, at, who: me.display });
   }
 
@@ -614,9 +666,10 @@ async function handle(req, env) {
   }
 
   if (path === '/api/admin/export' && method === 'GET') {
-    const id = Number(url.searchParams.get('plan')) || (await currentPlan(env))?.id;
+    const id = Number(url.searchParams.get('plan')) || (await currentPlan(env, line))?.id;
     const plan = id && await env.DB.prepare('SELECT * FROM plans WHERE id=?').bind(id).first();
     if (!plan) return fail('No plan yet', 404);
+    if (me.role !== 'admin' && (!line || JSON.parse(plan.summary).who !== line)) return fail('This is not your plan', 403); // the file of the office holds everybody's sites
     const summary = JSON.parse(plan.summary), base = summary.baseId || id;
     const { results: parts } = await env.DB.prepare('SELECT b64 FROM plan_files WHERE plan_id=? ORDER BY part').bind(id).all();
     const { results: sites } = await env.DB.prepare('SELECT site_key, sheet, kind, site_id, excel_row, progress FROM sites WHERE plan_id=?').bind(id).all();

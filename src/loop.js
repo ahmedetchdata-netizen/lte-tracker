@@ -20,19 +20,20 @@ export function shareOf(data) {
 }
 const riggers = (data) => Object.entries(data || {}).some(([h, v]) => /access.*spoc/i.test(h) && /rigger/i.test(v));
 
-// x = what worker.js lends: { setting, putSetting, now, DAY, clearanceStatement, currentPlan, loginName }
+// x = what worker.js lends: { setting, putSetting, now, DAY, LINE, linesOf, clearanceStatement, currentPlan, loginName }. own: null = the admin, else the owner texts
+// that name this person. Somebody with plans of their own (a line, see worker.js) gets the sites of those plans, and nothing of anybody else's
 // The sites of `who` from today on, with those whose TCR is still open from the days before. New ones get their CR number and a technician here
 export async function jobsOf(env, x, who, own, today = cairoDay()) {
-  const set = await x.setting(env, 'loop:' + who, {}); if (!set.owner && own === null) return { set, jobs: [], days: [] };
-  await x.currentPlan(env); // a day that has just started settles its owners first
-  const { results: plans } = await env.DB.prepare(`SELECT MAX(id) id, ${x.DAY} day, COALESCE(json_extract(summary, '$.baseId'), id) base FROM plans WHERE ${x.DAY} >= ? GROUP BY ${x.DAY} ORDER BY day`).bind(before(today, LATE)).all();
+  const set = await x.setting(env, 'loop:' + who, {}); if (!set.owner && own === null) return { set, jobs: [], taken: [], days: [] };
+  const { line } = await x.linesOf(env, { username: who, role: own === null ? 'admin' : 'owner' }); await x.currentPlan(env, line); // a day that has just started settles its owners first
+  const { results: plans } = await env.DB.prepare(`SELECT MAX(id) id, ${x.DAY} day, COALESCE(json_extract(summary, '$.baseId'), id) base FROM plans WHERE ${x.LINE} = ? AND ${x.DAY} >= ? GROUP BY ${x.DAY} ORDER BY day`).bind(line, before(today, LATE)).all();
   const { results: all } = await env.DB.prepare(`SELECT p.value->>'day' day, s.site_key, s.kind, s.site_id, s.supplier, s.data, COALESCE(o.owner, '') owner,
       (SELECT f.status FROM feedback f WHERE f.site_key = s.site_key AND f.plan_id = p.value->>'base' ORDER BY f.id DESC LIMIT 1) said
     FROM json_each(?1) p JOIN sites s ON s.plan_id = p.value->>'id' LEFT JOIN site_owner o ON o.site_key = s.kind || ':' || s.site_id
-    WHERE ?2 IS NULL OR o.owner IN (SELECT value FROM json_each(?2))`).bind(JSON.stringify(plans), own).all();
+    WHERE ?2 IS NULL OR o.owner IN (SELECT value FROM json_each(?2))`).bind(JSON.stringify(plans), line ? null : own).all();
   const mine = (o) => own !== null || set.owner === '*' || people(o).some((n) => n.toLowerCase() === set.owner.toLowerCase());
   // a site that is in today's plan too, and that the plan of the next day gives to somebody else: it stays out of that day until the day starts
-  const leaves = (s) => { const o = s.day > today ? ownerIn(s.data) : ''; return !!o && o !== s.owner && !(own === null ? mine(o) : people(o).some((n) => x.loginName(n) === who)); };
+  const leaves = (s) => { const o = !line && s.day > today ? ownerIn(s.data) : ''; return !!o && o !== s.owner && !(own === null ? mine(o) : people(o).some((n) => x.loginName(n) === who)); };
   const plan = new Map(); for (const s of all) { const key = `${s.kind}:${s.site_id}`, k = `${s.day}|${key}`; if (!mine(s.owner)) continue; if (plan.has(k)) { if (s.said === 'done') plan.get(k).said = 'done'; } else plan.set(k, { ...s, key, data: JSON.parse(s.data) }); }
   const read = async () => (await env.DB.prepare(`SELECT * FROM loop l WHERE ${ROWS} ORDER BY day, site_id`).bind(who, today, before(today, LATE)).all()).results;
   let rows = await read();
@@ -57,6 +58,9 @@ export async function jobsOf(env, x, who, own, today = cairoDay()) {
   if (stmts.length) { await env.DB.batch(stmts); rows = await read(); }
   const { results: cl } = await env.DB.prepare('SELECT * FROM clearance WHERE site_key IN (SELECT value FROM json_each(?))').bind(JSON.stringify(rows.map((r) => r.site_key))).all();
   const clear = new Map(cl.map((c) => [c.site_key, c]));
+  // a site is in one person's loop only on a day, so that one TCR is asked for and not two. Those of this plan that are in somebody else's
+  const got = new Set(rows.map((r) => `${r.day}|${r.site_key}`)), lost = [...plan].filter(([id, s]) => s.day >= today && !got.has(id) && !leaves(s)).map(([id]) => id);
+  const taken = lost.length ? (await env.DB.prepare("SELECT l.day, l.site_id, IIF(u.role = 'admin', 'the office', COALESCE(u.display, l.who)) who FROM loop l LEFT JOIN users u ON u.username = l.who WHERE l.who <> ?1 AND l.day || '|' || l.site_key IN (SELECT value FROM json_each(?2)) ORDER BY l.day, l.site_id").bind(who, JSON.stringify(lost)).all()).results : [];
   // finished on its own day, or on a later one: then its TCR is to be closed
   const done = (r) => plans.some((p) => p.day >= r.day && (p.day <= today || p.day === r.day) && plan.get(`${p.day}|${r.site_key}`)?.said === 'done');
   const all_ = rows.map((r) => {
@@ -69,7 +73,7 @@ export async function jobsOf(env, x, who, own, today = cairoDay()) {
   });
   // the plan of today asks for it again: then the row of the day before is over
   const again = new Set(all_.filter((j) => j.day === today && !j.skip && !j.gone && (j.tcr || !(j.done || j.closeBy))).map((j) => j.site_key)), jobs = all_.filter((j) => j.day >= today || !again.has(j.site_key));
-  return { set, jobs, days: plans.map((p) => p.day).filter((d) => d >= today), mail };
+  return { set, jobs, taken, days: plans.map((p) => p.day).filter((d) => d >= today), mail };
 }
 
 // What Excel found out. A step that moved on also shows where the panel and the supplier's app look: CR approved, access clear, CR closed
@@ -103,9 +107,9 @@ export function readReport(text) {
   return { mode: ['auto', 'review', 'off'].includes(head[1]) ? head[1] : 'off', note: said(head[2], 200), file: /^\d{1,4}$/.test(head[3] || '') ? +head[3] : 0, // the number in the name of the Excel file; those before 9 do not say it
     states: lines.slice(0, 1000).filter((l) => l[0] === 'S' && /^\d{4}-\d\d-\d\d$/.test(l[1]) && KEY.test(l[2] || '')).map((l) => ({ day: l[1], key: l[2], tcr: one(TCR, l[3]), tcr_at: time(l[4]), access: one(ACCESS, l[5]), access_at: time(l[6]), close: one(CLOSE, l[7]), close_at: time(l[8]), need: said(l[9], 240), share: one(['ETS', 'ORG', 'VDF'], l[10]) })) };
 }
-export function writeJobs({ set, jobs, mail }, me) {
+export function writeJobs({ set, jobs, mail }, me, whose = null) { // whose: null = the admin, who chooses it; an owner's loop has the owner's sites
   const blank = Object.fromEntries(['site', 'cr', 'name', 'phone', 'sbc', 'region', 'work'].map((k) => [k, `@@${k.toUpperCase()}@@`])), list = (t) => addresses(t).list.map((a) => a.mail).join('; ');
-  const out = [['LTE1', set.owner ? 'on' : 'off']];
+  const out = [['LTE1', set.owner || whose !== null ? 'on' : 'off']];
   if (mail) out.push(['T', list(mail.to), list(me.cc || mail.cc), mailHtml(blank, mail, me, { bare: true }), signOf(mail, me, '')]);
   for (const j of jobs) out.push(['J', j.day, j.site_key, j.site_id, j.work, j.share, j.action, j.cr, j.name, j.phone, j.sbc, subjectOf({ ...j, site: j.site_id }, mail || {}), j.region, j.crBy, j.accessBy, j.closeBy, j.done ? 1 : 0, j.skip, j.gone ? 1 : 0, j.hold]);
   return out.map((l) => l.map(oneLine).join('\t')).join('\n') + '\nEND\n'; // Excel looks for END: a page that a network puts in place of this answer has none
@@ -143,20 +147,20 @@ export async function sync(req, env, x) {
   if (said.states.length) await takeStates(env, x, user.username, said.states);
   await x.putSetting(env, 'loop_seen:' + user.username, { at: x.now(), mode: said.mode, note: said.note, file: said.file });
   const own = await x.ownOf(env, user), me = await x.setting(env, 'mail_me:' + user.username, { name: user.role === 'admin' ? '' : user.display, phone: '', cc: '' });
-  return plain(writeJobs(await jobsOf(env, x, user.username, own), me));
+  return plain(writeJobs(await jobsOf(env, x, user.username, own), me, own));
 }
 
 // The page of the panel
-export async function loopAdmin(method, req, env, x, me, own) {
+export async function loopAdmin(method, req, env, x, me, own, reader = me) { // reader: who is signed in, when the admin looks at somebody else's
   const { json, fail } = x, k = 'loop:' + me.username;
   if (method === 'GET' && new URL(req.url).searchParams.has('file')) { // the Excel file itself. It holds the addresses the e-mails go to, so not before one has a password of one's own
-    if (await x.firstPassword(me)) return fail('Choose your own password first', 403);
+    if (await x.firstPassword(reader)) return fail('Choose your own password first', 403);
     const f = await x.setting(env, 'loop_xlsm', null), b64 = f && (await x.setting(env, 'loop_xlsm:data', null)); // scripts/excel.mjs puts them there
     return b64 ? json({ name: f.name, b64 }) : fail('There is no Excel file here yet', 404);
   }
   if (method === 'GET') {
-    const { set, jobs, days } = await jobsOf(env, x, me.username, own), shut = await x.firstPassword(me);
-    return json({ owner: own === null ? set.owner || '' : me.display, linked: !!set.hash, linkedAt: set.linkedAt || '', seen: await x.setting(env, 'loop_seen:' + me.username, null), oldFile: (await x.setting(env, 'loop_file:' + me.username, {})).old || '', excel: await x.setting(env, 'loop_xlsm', null), days, today: cairoDay(), shut,
+    const { set, jobs, taken, days } = await jobsOf(env, x, me.username, own), shut = await x.firstPassword(reader);
+    return json({ owner: own === null ? set.owner || '' : me.display, linked: !!set.hash, linkedAt: set.linkedAt || '', seen: await x.setting(env, 'loop_seen:' + me.username, null), oldFile: (await x.setting(env, 'loop_file:' + me.username, {})).old || '', excel: await x.setting(env, 'loop_xlsm', null), taken, days, today: cairoDay(), shut,
       jobs: jobs.map(({ who, updated_at, name, phone, ...j }) => (shut ? j : { ...j, name, phone })) });
   }
   const b = await req.json().catch(() => ({})), set = await x.setting(env, k, {});

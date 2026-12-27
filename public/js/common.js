@@ -30,7 +30,10 @@ export const ACCESS = {
 export const ISSUE = new Set(['access', 'material', 'hold']);
 
 export function token() { return localStorage.getItem('lte_token') || ''; }
+// the admin looks at the panel of somebody who has plans of their own: every question of the page is then about that person's
+export const looking = { of: '' };
 export async function api(path, opts = {}) {
+  if (looking.of && /^\/api\/(admin|my)\//.test(path)) path += `${path.includes('?') ? '&' : '?'}of=${encodeURIComponent(looking.of)}`;
   const headers = { ...(opts.body ? { 'content-type': 'application/json' } : {}), ...(token() ? { authorization: `Bearer ${token()}` } : {}) };
   let res;
   try { res = await fetch(path, { ...opts, headers, body: opts.body ? JSON.stringify(opts.body) : undefined, credentials: 'same-origin' }); }

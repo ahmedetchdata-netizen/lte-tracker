@@ -157,6 +157,13 @@ Rules worth knowing:
 | owner (implementation manager) | the name in the plan's Owner column | the sites under their name only, of any company, with their requests, alerts, history and export |
 | supplier | the name in the SBC column | its own sites, in the supplier app |
 
+**Several people side by side.** An owner who uploads a plan (with a password of their own, not 1234) gets a panel of their own: their plans, history, export,
+e-mail loop and Excel key. Such a plan has `summary.who` (the login); plans without it are the office's, the admin's. The two never mix: a day can have one plan
+in each line (`LINE`, `linesOf`, `planOf` in `src/worker.js`), and in a line of one's own every site is that person's, whatever the Owner column says. Until the
+first upload an owner sees their sites in the office's plans. The owner whose sites the admin runs in the loop is the same person as the admin and uploads to the
+office's line. The admin looks into another panel with "Plans of" (`?of=<login>`); that person's loop can only be looked at. A company that works for both sees its
+sites of both in one list. CR and access are kept once per site, and a site is in one person's loop on a day, so one TCR goes out for it. Test: `npm run test:two`.
+
 New names in a plan get an account on upload (default password 1234). The limit is on the server: an owner's login is never sent another owner's site.
 
 The owner belongs to the site, not to the company, and stays with it over the days (table `site_owner`). In order: the owner the admin chose for the
