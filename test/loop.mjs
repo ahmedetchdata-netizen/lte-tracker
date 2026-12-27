@@ -20,6 +20,7 @@ await post({owner:'Hany Adel'}); let p=await page();
 t('the sites of the owner, and nobody else\'s',p.jobs.map(j=>j.site_id).join()==='LCAIE20001,LCAIE20002,LCAIE20004,LCAIE20005,LDELE20006'&&p.linked===false,p.jobs.map(j=>j.site_id).join());
 t('each with its CR number and a technician',p.jobs.every(j=>j.cr===(j.site_id[1]==='C'?'900001':'900002')&&j.name&&/^1\d{9}$/.test(j.phone)&&j.sbc)&&new Set(p.jobs.map(j=>j.name)).size===3);
 t('sharing, the plan\'s own Access column and the rigger plan',p.jobs.map(j=>j.share).join()===',ETS,VDF,,'&&p.jobs[4].accessBy==='plan'&&p.jobs[3].hold==='TE rigger plan'&&!p.jobs[0].hold);
+t('the Excel file: only for who has a password of one\'s own, and none before it is put there',(await raw('/api/admin/loop?file=1',null,(await login('hany adel')).token)).status===403&&(await raw('/api/admin/loop?file=1',null,A)).status===404&&(await raw('/api/admin/loop?file=1',null,(await login('afro')).token)).status>=400&&(await page()).excel===null);
 const key=(await (await post({link:1})).json()).key; t('a key of its own for Excel',/^[0-9a-f]{48}$/.test(key)&&(await page()).linked===true&&!JSON.stringify(await page()).includes(key));
 t('no key, no list',(await sync('0'.repeat(48))).s===401&&(await sync('')).s===401&&(await fetch(B+'/api/loop/sync',{method:'POST',headers:{authorization:'Bearer '+A},body:'LTE1\toff'})).status===401&&(await raw('/api/admin/overview',null,key)).status===401);
 let s=await sync(key); const T=s.x.split('\n').find(l=>l[0]==='T').split('\t');

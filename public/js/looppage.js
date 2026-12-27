@@ -49,15 +49,21 @@ export function loopPage(x) {
         : on ? [T.ok, `Excel is working · ${mode}`, `Last check ${when(D.seen.at)}${D.seen.file ? ` · file CR-tracker-${D.seen.file}` : ''}`] : [T.bad, D.seen.mode === 'off' ? 'Excel is stopped' : 'Excel does not answer', `Last check ${when(D.seen.at)}. Nothing is sent or read until Start is pressed in the Excel file.`];
     return `<div class="lpx"><i style="--c:${c}"></i><div><b>${say}</b><span>${esc(more)}</span>${D.seen?.note ? `<span class="flag">⚠ ${esc(D.seen.note)}</span>` : ''}${Date.now() - Date.parse(D.oldFile || 0) < 6e5 ? '<span class="flag">⚠ An older CR-tracker file is open too. It gets no sites from here any more. Close it and delete it.</span>' : ''}</div>
       <div class="lpb">${x.boss() ? `<label>Sites of <select class="input" id="lpOwn"><option value="">Choose…</option>${[...new Set([...x.owners(), ...(D.owner && D.owner !== '*' ? [D.owner] : [])])].map((o) => `<option ${o === D.owner ? 'selected' : ''}>${esc(o)}</option>`).join('')}<option value="*" ${D.owner === '*' ? 'selected' : ''}>Everybody</option></select></label>` : ''}
-      <button class="btn${D.linked ? ' ghost' : ' primary'}" data-link>${D.linked ? 'New key' : 'Connect Excel'}</button></div></div>${
+      <button class="btn${D.linked ? ' ghost' : ' primary'}" data-link>${D.linked ? 'New key' : 'Connect Excel'}</button></div></div>${fileHtml()}${
       key ? `<div class="lpk"><b>The key for Excel</b> <span class="muted">Shown once. Whoever has it can read this list, so keep it in the Excel file only.</span><div><input class="input num" id="lpKey" readonly value="${key}"><button class="btn primary" data-copy>Copy</button></div></div>` : ''}${
       D.shut ? `<div class="lpk"><b>First choose your own password</b> <span class="muted">The key opens the names and phones of the technicians, so it waits until your password is not 1234.</span><div><input class="input" id="lpPw" dir="ltr" autocomplete="new-password" autocapitalize="off" maxlength="60" placeholder="New password" aria-label="New password"><button class="btn primary" data-pw>Save</button></div></div>` : ''}`;
+  }
+  // the Excel file, always the newest one. It takes the key, the teams and everything else from the older file by itself
+  function fileHtml() {
+    const f = D.excel; if (!f || D.shut) return '';
+    const newer = D.seen?.file && D.seen.file < f.no;
+    return `<div class="lpk"><b>${esc(f.name)}</b> <span class="muted">${newer ? `Newer than the one you work with (CR-tracker-${D.seen.file}). ` : ''}Put it in the same folder as the older file and open it: it takes the key, the teams and what was sent from there by itself.</span><div><button class="btn${newer || !D.linked ? ' primary' : ' ghost'}" data-file>⬇ Download the Excel file</button></div></div>`;
   }
   const step = (j, k, name) => {
     let [say, c] = STEP[k][j[k]] || STEP[k][''], at = j[k + '_at'] || '';
     const by = { tcr: j.crBy, access: j.accessBy, close: j.closeBy }[k]; if (by && !['open', 'clear', 'closed'].includes(j[k])) [say, c, at] = [by === 'plan' ? 'Done in the plan' : 'Set by hand', 'ok', ''];
     if (k === 'close' && !j.close && !by) [say, c] = j.tcr === 'open' ? ['Open, no Close sent', 'info'] : ['', 'none'];
-    if (k === 'access' && !j.access && !by && soon(j)) say = 'On the day itself';
+    if (k === 'access' && !j.access && !by && !j.share && soon(j)) say = 'On the day itself';
     return `<div class="lps${c === 'none' ? ' off' : ''}" style="--c:${T[c]}"><b>${name}</b><span>${say || '–'}${at ? ` <span class="num">${at.slice(0, 10) === D.today ? '' : x.dayLabel(at.slice(0, 10)) + ' '}${at.slice(11)}</span>` : ''}</span></div>`;
   };
   const rowHtml = (j) => `<div class="card lpr${j.skip ? ' skip' : ''}${j.need && !j.skip ? ' need' : ''}"><div class="lph"><button class="lpsid" data-site="${esc(j.site_key)}" data-of="${esc(j.day)}">${x.sidHtml(j.site_id)}</button>${j.share ? `<span class="pill" style="--c:var(--s8)">Sharing ${esc(j.share === 'SHARING' ? '' : j.share)}</span>` : ''}
@@ -98,6 +104,11 @@ export function loopPage(x) {
     $('lpFind').oninput = () => { q = latinDigits($('lpFind').value).trim(); $('lpList').innerHTML = listHtml(); wireList(); };
     if ($('lpOwn')) $('lpOwn').onchange = () => act(async () => { await post({ owner: $('lpOwn').value }); draw(); });
     on('[data-link]', async () => { if (D.linked && !confirm('Make a new key? The Excel file stops until you paste the new one in it.')) return; key = (await post({ link: 1 })).key; draw(); });
+    on('[data-file]', async () => {
+      const f = await api('/api/admin/loop?file=1'), a = document.createElement('a');
+      a.href = URL.createObjectURL(new Blob([Uint8Array.from(atob(f.b64), (c) => c.charCodeAt(0))], { type: 'application/vnd.ms-excel.sheet.macroEnabled.12' }));
+      a.download = f.name; document.body.appendChild(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(a.href), 60000);
+    });
     on('[data-copy]', async () => { $('lpKey').select(); try { await navigator.clipboard.writeText(key); } catch { document.execCommand('copy'); } toast('Copied'); });
     on('[data-pw]', async () => { await x.newPassword('1234', $('lpPw').value); await read(); toast('Saved'); draw(); });
     on('[data-adding]', () => { adding = !adding; draw(); });

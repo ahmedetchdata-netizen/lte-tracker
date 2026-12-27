@@ -149,9 +149,14 @@ export async function sync(req, env, x) {
 // The page of the panel
 export async function loopAdmin(method, req, env, x, me, own) {
   const { json, fail } = x, k = 'loop:' + me.username;
+  if (method === 'GET' && new URL(req.url).searchParams.has('file')) { // the Excel file itself. It holds the addresses the e-mails go to, so not before one has a password of one's own
+    if (await x.firstPassword(me)) return fail('Choose your own password first', 403);
+    const f = await x.setting(env, 'loop_xlsm', null), b64 = f && (await x.setting(env, 'loop_xlsm:data', null)); // scripts/excel.mjs puts them there
+    return b64 ? json({ name: f.name, b64 }) : fail('There is no Excel file here yet', 404);
+  }
   if (method === 'GET') {
     const { set, jobs, days } = await jobsOf(env, x, me.username, own), shut = await x.firstPassword(me);
-    return json({ owner: own === null ? set.owner || '' : me.display, linked: !!set.hash, linkedAt: set.linkedAt || '', seen: await x.setting(env, 'loop_seen:' + me.username, null), oldFile: (await x.setting(env, 'loop_file:' + me.username, {})).old || '', days, today: cairoDay(), shut,
+    return json({ owner: own === null ? set.owner || '' : me.display, linked: !!set.hash, linkedAt: set.linkedAt || '', seen: await x.setting(env, 'loop_seen:' + me.username, null), oldFile: (await x.setting(env, 'loop_file:' + me.username, {})).old || '', excel: await x.setting(env, 'loop_xlsm', null), days, today: cairoDay(), shut,
       jobs: jobs.map(({ who, updated_at, name, phone, ...j }) => (shut ? j : { ...j, name, phone })) });
   }
   const b = await req.json().catch(() => ({})), set = await x.setting(env, k, {});

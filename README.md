@@ -147,6 +147,8 @@ Rules worth knowing:
 - A corrected plan takes away the sites that have no e-mail yet. The others stay and are marked as not planned any more.
 - Sharing (ETS, ORG, VDF) comes from the plan's Type column; Excel fills in the rest from its own list. National IDs never come here, and phone
   numbers inside an answer are blanked on both sides.
+- The page offers the newest Excel file for download, to who has a password of one's own. `node scripts/excel.mjs path/CR-tracker-<number>.xlsm` puts it there: it is kept in
+  the database and never in this repository, because it holds real addresses.
 
 ## Who sees what
 | Login | Name | Sees |
