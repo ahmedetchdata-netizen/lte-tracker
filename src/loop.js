@@ -64,11 +64,11 @@ export async function jobsOf(env, x, who, own, today = cairoDay()) {
   // finished on its own day, or on a later one: then its TCR is to be closed
   const done = (r) => plans.some((p) => p.day >= r.day && (p.day <= today || p.day === r.day) && plan.get(`${p.day}|${r.site_key}`)?.said === 'done');
   const all_ = rows.map((r) => {
-    const s = plan.get(`${r.day}|${r.site_key}`), c = clear.get(r.site_key), kind = r.site_key.split(':')[0], data = s?.data || {}, g = gateOf(data, null, r.day), reg = regionOf(r.site_id, field(data, 'region'));
+    const s = plan.get(`${r.day}|${r.site_key}`), like = s || (r.added ? [...plan.values()].filter((p) => p.key === r.site_key && p.day < r.day).sort((a, b) => b.day.localeCompare(a.day))[0] : null), c = clear.get(r.site_key), kind = r.site_key.split(':')[0], data = like?.data || {}, g = gateOf(s?.data || {}, null, r.day), reg = regionOf(r.site_id, field(data, 'region'));
     // what a person said on this site for this very day: then the loop does not ask for it. A CR that the plan calls approved is one of before, so it is asked for all the same
     const crBy = c?.cr === 'approved' && c.cr_day === r.day && r.tcr !== 'open' ? 'hand' : '';
     const accessBy = c?.access === 'clear' && c.access_day === r.day && r.access !== 'clear' ? 'hand' : g.access === 'clear' ? 'plan' : '';
-    return { ...r, kind, cr: r.tcr ? r.cr : r.cr || codeOf(kind, r.site_id, field(data, 'region')), supplier: s?.supplier || '', owner: s?.owner || '', action: field(data, 'action'), work: KINDS[kind] || '', region: REGION[reg] && reg !== 'other' ? REGION[reg] : field(data, 'region'),
+    return { ...r, kind, cr: r.tcr ? r.cr : r.cr || codeOf(kind, r.site_id, field(data, 'region')), supplier: like?.supplier || '', owner: like?.owner || '', action: field(data, 'action'), work: KINDS[kind] || '', region: REGION[reg] && reg !== 'other' ? REGION[reg] : field(data, 'region'),
       share: s ? shareOf(data) || r.share : r.share, crBy, accessBy, closeBy: c?.cr === 'closed' && c.cr_day >= r.day && r.close !== 'closed' ? 'hand' : '', done: done(r), gone: !s && !r.added, hold: riggers(data) ? 'TE rigger plan' : '' };
   });
   // the plan of today asks for it again: then the row of the day before is over
@@ -174,6 +174,12 @@ export async function loopAdmin(method, req, env, x, me, own, reader = me) { // 
   }
   if (b.unlink && set.hash) { await env.DB.prepare('DELETE FROM settings WHERE k=?').bind('loop_key:' + set.hash).run(); delete set.hash; await x.putSetting(env, k, set); }
   if (b.skip) await env.DB.prepare('UPDATE loop SET skip=?, updated_at=? WHERE day=? AND site_key=? AND who=?').bind(b.skip.on ? 1 : 0, x.now(), String(b.skip.day), String(b.skip.key), me.username).run();
+  if (b.again) { // open since a day before and not in today's plan: today gets a TCR of its own for them, like every other site of today
+    const today = cairoDay(), want = new Set([].concat(b.again).map(String)), ids = (await jobsOf(env, x, me.username, own)).jobs.filter((j) => j.day < today && !j.skip && want.has(`${j.day}|${j.site_key}`)).map((j) => `${j.day}|${j.site_key}`);
+    const r = await env.DB.prepare(`INSERT OR IGNORE INTO loop (day, site_key, who, site_id, cr, share, added, updated_at)
+      SELECT ?2, l.site_key, l.who, l.site_id, l.cr, l.share, 1, ?3 FROM loop l WHERE l.who = ?1 AND l.day < ?2 AND l.tcr = 'open' AND l.close <> 'closed' AND l.day || '|' || l.site_key IN (SELECT value FROM json_each(?4)) ORDER BY l.day DESC`).bind(me.username, today, x.now(), JSON.stringify(ids)).run();
+    return json({ ok: true, n: r.meta.changes, of: want.size });
+  }
   if (b.add) { // sites that are in no plan
     const kind = KINDS[b.add.kind] ? b.add.kind : 'cband', sites = [...new Set(String(b.add.sites || '').toUpperCase().match(/\b[A-Z]{3,6}\d{4,6}\b/g) || [])].slice(0, 100);
     if (!sites.length) return fail('Write site codes, like LCAIW12345');

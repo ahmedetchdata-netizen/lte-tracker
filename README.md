@@ -52,7 +52,7 @@ pressed. An open page notices the new day within half a minute.
 - A site that is in both plans keeps today's owner, CR and access until its new day starts. What its next sheet says about its owner is taken then.
 - CR e-mails are kept per day: one that was made for today's plan does not count for tomorrow's. Those of tomorrow leave at 8:00 of that morning, those of
   today at once when it is past 8:00.
-- The e-mail loop shows today with what is still open from earlier days, or the day in preparation.
+- The e-mail loop shows today, or the day in preparation. TCRs still open from earlier days are only named on top; "Ask again today" adds them to today.
 
 The day strip and the calendar on the dashboard open any day as it was. "Overall" puts all days together: sites done out of all
 sites, with each site counted once and its last report deciding. A past report is corrected from the site itself.

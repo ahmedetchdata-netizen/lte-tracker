@@ -33,14 +33,14 @@ const PREP = [
 export const countsOf = (jobs, groups = GROUPS) => groups.map(([k, l, c, is]) => ({ k, l, c: T[c], n: jobs.filter(is).length })).filter((g) => g.n || !['went', 'tcrgo'].includes(g.k));
 
 // x = what the panel lends: { $, here, look (the name of somebody else whose loop this is, only to look at), boss, owners, supName, sidHtml, openSite, dayLabel, plural, newPassword, day, now, go, dayName, fullDay }
-// The two big buttons of the panel say which day the page shows: x.day() is the day that is being prepared, or '' for today, with what is still open
-// from the days before. The two are never in one list.
+// The two big buttons of the panel say which day the page shows: x.day() is the day that is being prepared, or '' for today. The days are never in one
+// list: what is still open from a day before is only named on top, with a button that asks for it again today. In the list it is when its close was refused.
 export function loopPage(x) {
   const { $ } = x; let D = null, show = 'all', q = '', key = '', adding = false, busy = false;
   let turn = 0; const read = async () => { const t = turn, d = await api('/api/admin/loop'); if (t === turn) D = d; };
   const post = async (body) => { const r = await api('/api/admin/loop', { method: 'POST', body }); await read(); return r; };
   const late = () => (D.seen ? (Date.now() - Date.parse(D.seen.at)) / 60000 : Infinity); // minutes since Excel was here
-  const last = () => (x.now() > D.today ? x.now() : D.today), inDay = (j) => (x.day() ? j.day === x.day() : j.day <= last()); // last: with nothing but plans of days to come, the nearest one is the current plan
+  const last = () => (x.now() > D.today ? x.now() : D.today), inDay = (j) => (x.day() ? j.day === x.day() : j.day <= last() && (j.day >= D.today || j.close === 'problem')), old = () => (x.day() ? [] : D.jobs.filter((j) => j.day < D.today && isOpen(j) && !j.closeBy && !j.skip)); // last: with nothing but plans of days to come, the nearest one is the current plan
   const groups = () => (x.day() ? PREP : GROUPS), soon = (j) => j.day > last(), dayWord = (d) => (d === D.today ? 'Today' : `${d > D.today ? x.dayName(d) : 'From'} · ${x.fullDay(d)}`);
 
   function excelHtml() {
@@ -76,7 +76,7 @@ export function loopPage(x) {
     const g = groups().find((y) => y[0] === show), L = D.jobs.filter((j) => (q ? j.site_id.includes(q.toUpperCase()) : inDay(j)) && (!g || g[3](j))); // what is typed is looked for in every day
     L.sort((a, b) => a.day.localeCompare(b.day) || (b.need && !b.skip ? 1 : 0) - (a.need && !a.skip ? 1 : 0) || a.skip - b.skip || a.site_id.localeCompare(b.site_id));
     const heads = q || L.some((j) => j.day < D.today); let was = ''; // days are named when the list holds more than the shown one
-    if (L.length) return L.map((j) => { const h = q ? dayWord(j.day) : j.day < D.today ? 'Still open from before' : dayWord(j.day), head = heads && h !== was ? `<div class="sec">${h}</div>` : ''; was = h; return head + rowHtml(j); }).join('');
+    if (L.length) return L.map((j) => { const h = q ? dayWord(j.day) : j.day < D.today ? 'Not closed the day before' : dayWord(j.day), head = heads && h !== was ? `<div class="sec">${h}</div>` : ''; was = h; return head + rowHtml(j); }).join('');
     const next = !x.day() && !q && !D.jobs.some(inDay) && D.jobs.find(soon)?.day;
     return `<div class="muted" style="padding:26px;text-align:center">${!D.owner ? 'Choose above whose sites go in the loop. Nothing is sent before that.' : D.jobs.some(inDay) || q ? 'No site here.' : D.days.includes(x.day() || last()) ? `None of ${D.owner === '*' ? 'the' : 'your'} sites is in this plan.` : 'No plan for this day yet. It fills by itself when the plan is uploaded.'}${
       next ? `<div style="margin-top:14px"><button class="btn" data-next="${next}">Open ${x.dayName(next).replace('Tomorrow', 'tomorrow')} (${x.plural(D.jobs.filter((j) => j.day === next).length, 'site')})</button></div>` : ''}</div>`;
@@ -88,6 +88,7 @@ export function loopPage(x) {
       ${d && J.length ? `<div class="lpd">The TCR e-mails of ${x.dayName(d) === 'Tomorrow' ? 'tomorrow' : esc(x.fullDay(d))} leave at <b>8:00 AM on ${esc(x.fullDay(d))}</b>. Today's sites are not touched from here.${D.seen?.mode === 'review' ? ' In "Review first" they wait for you on the Send sheet of Excel.' : ''}</div>` : ''}
       ${J.length ? `<div class="lpg${d ? ' prep' : ''}">${countsOf(J, groups()).map((g) => `<button class="lpq ${g.k === show ? 'on' : ''}${g.n ? '' : ' zero'}" data-g="${g.k}" style="--c:${g.c}"><b class="num">${g.n}</b><span>${g.l}</span></button>`).join('')}</div>` : ''}
       ${D.taken.filter(inDay).length ? `<div class="flag" style="margin-bottom:12px">⚠ Not here, because somebody else's loop has ${D.taken.filter(inDay).length === 1 ? 'it' : 'them'} already: ${D.taken.filter(inDay).map((s) => `${esc(s.site_id)} (${esc(s.who)})`).join(', ')}. One TCR goes out for a site, not two.</div>` : ''}
+      ${old().length ? `<div class="lpk" style="margin:0 0 12px"><b>${x.plural(old().length, 'TCR')} of the days before not closed yet</b> <span class="muted">${old().map((j) => esc(j.site_id)).join(', ')}. Not in today's plan, so no e-mail goes for ${old().length === 1 ? 'it' : 'them'} today. Close on the CRs sheet of Excel${x.look() ? '' : ', or, if somebody goes there today, ask for a new TCR'}.</span>${x.look() ? '' : '<div><button class="btn" data-again>Ask again today</button></div>'}</div>` : ''}
       <div class="toolbar"><input class="input" id="lpFind" placeholder="Find a site" value="${esc(q)}" autocapitalize="characters"><button class="chip ${show === 'all' ? 'on' : ''}" data-g="all">All ${J.length}</button>${x.look() ? '' : '<button class="btn ghost" data-adding>+ Add sites</button>'}</div>
       ${adding ? `<div class="card lpa"><b>Sites that are not in the plan</b><textarea class="input" id="lpNew" rows="3" placeholder="LCAIW12345, LDELE12345 …"></textarea><div><select class="input" id="lpKind"><option value="cband">C-Band</option><option value="refarm">Refarming</option></select><select class="input" id="lpDay">${[...new Set([D.today, ...D.days])].map((d) => `<option value="${d}" ${d === (x.day() || last()) ? 'selected' : ''}>${esc(dayWord(d))}</option>`).join('')}</select><button class="btn primary" data-add>Add them</button></div></div>` : ''}
       <div id="lpList" class="lpl">${listHtml()}</div>`;
@@ -113,6 +114,10 @@ export function loopPage(x) {
     });
     on('[data-copy]', async () => { $('lpKey').select(); try { await navigator.clipboard.writeText(key); } catch { document.execCommand('copy'); } toast('Copied'); });
     on('[data-pw]', async () => { await x.newPassword('1234', $('lpPw').value); await read(); toast('Saved'); draw(); });
+    on('[data-again]', async () => {
+      const L = old(); if (!confirm(`Ask for a new TCR today for ${x.plural(L.length, 'site')}?\n\n${L.map((j) => j.site_id).join('\n')}`)) return;
+      const r = await post({ again: L.map((j) => `${j.day}|${j.site_key}`) }); toast(`${x.plural(r.n, 'site')} added to today`); draw();
+    });
     on('[data-adding]', () => { adding = !adding; draw(); });
     on('[data-add]', async () => { const r = await post({ add: { sites: latinDigits($('lpNew').value), kind: $('lpKind').value, day: $('lpDay').value } }); adding = false; toast(`${x.plural(r.n, 'site')} added${r.n < r.of ? ` · ${r.of - r.n} already there` : ''}`); if (r.day === x.day() || (!x.day() && r.day <= last())) draw(); else openDay(r.day); });
     wireList();
