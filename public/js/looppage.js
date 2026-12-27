@@ -13,7 +13,8 @@ const isOpen = (j) => j.tcr === 'open' && j.close !== 'closed';
 // what the numbers on top count; each one also filters the list
 export const GROUPS = [
   ['need', 'Needs you', 'bad', (j) => !!j.need && !j.skip],
-  ['tcrwait', 'TCR: no answer yet', 'wait', (j) => ['later', 'asked'].includes(j.tcr)],
+  ['tcrwait', 'TCR: no answer yet', 'wait', (j) => j.tcr === 'asked'],
+  ['tcrgo', 'TCR: scheduled, not sent yet', 'info', (j) => j.tcr === 'later'], // it waits in the Outbox: nobody can have answered it
   ['tcrbad', 'TCR problem', 'bad', (j) => j.tcr === 'problem'],
   ['accwait', 'Access: no answer yet', 'wait', (j) => j.access === 'asked'],
   ['accbad', 'Access problem', 'bad', (j) => j.access === 'problem'],
@@ -29,7 +30,7 @@ const PREP = [
   ['went', 'Sent already', 'info', (j) => !!j.tcr && j.tcr !== 'later' && !j.need && !j.skip],
   ['out', 'Left out', 'done', (j) => !!j.skip],
 ];
-export const countsOf = (jobs, groups = GROUPS) => groups.map(([k, l, c, is]) => ({ k, l, c: T[c], n: jobs.filter(is).length })).filter((g) => g.n || g.k !== 'went');
+export const countsOf = (jobs, groups = GROUPS) => groups.map(([k, l, c, is]) => ({ k, l, c: T[c], n: jobs.filter(is).length })).filter((g) => g.n || !['went', 'tcrgo'].includes(g.k));
 
 // x = what the panel lends: { $, here, look (the name of somebody else whose loop this is, only to look at), boss, owners, supName, sidHtml, openSite, dayLabel, plural, newPassword, day, now, go, dayName, fullDay }
 // The two big buttons of the panel say which day the page shows: x.day() is the day that is being prepared, or '' for today, with what is still open
