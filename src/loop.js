@@ -1,7 +1,8 @@
 // The e-mail loop. The plan is here, Outlook is on the office computer: an Excel file there asks this server every two minutes what is planned, sends the
 // e-mails, reads the answers, and reports how far each site is. No e-mail is sent from here and no text of an e-mail is kept: only the state of each step.
 import { cairoDay, field, gateOf, KINDS, ownerIn, people } from '../public/js/shared.js';
-import { addresses, caseOf, deal, mailHtml, regionOf, REGION, signOf, subjectOf } from '../public/js/mail.js';
+import { clashes, GUARD, heldOf, phonesOf } from './held.js';
+import { addresses, caseOf, deal, freeOf, mailHtml, regionOf, REGION, signOf, subjectOf } from '../public/js/mail.js';
 
 const LATE = 7; // days that a TCR nobody closed stays in the loop
 // Every site of a plan gets its own TCR for that day, also when the one of the day before is still open: it renews the permission. So the row of an
@@ -22,7 +23,8 @@ const riggers = (data) => Object.entries(data || {}).some(([h, v]) => /access.*s
 
 // x = what worker.js lends: { setting, putSetting, now, DAY, LINE, linesOf, clearanceStatement, currentPlan, loginName }. own: null = the admin, else the owner texts
 // that name this person. Somebody with plans of their own (a line, see worker.js) gets the sites of those plans, and nothing of anybody else's
-// The sites of `who` from today on, with those whose TCR is still open from the days before. New ones get their CR number and a technician here
+// The sites of `who` from today on, with those whose TCR is still open from the days before. New ones get their CR number and a technician here,
+// somebody who has no TCR open: see held.js
 export async function jobsOf(env, x, who, own, today = cairoDay()) {
   const set = await x.setting(env, 'loop:' + who, {}); if (!set.owner && own === null) return { set, jobs: [], taken: [], days: [] };
   const { line } = await x.linesOf(env, { username: who, role: own === null ? 'admin' : 'owner' }); await x.currentPlan(env, line); // a day that has just started settles its owners first
@@ -40,22 +42,24 @@ export async function jobsOf(env, x, who, own, today = cairoDay()) {
   // the plan was corrected, or other sites were chosen: what is not in it any more and has no e-mail yet goes away
   const have = new Set(rows.map((r) => `${r.day}|${r.site_key}`)), drop = rows.filter((r) => { const s = plan.get(`${r.day}|${r.site_key}`); return !r.added && !r.tcr && !r.skip && (!s || leaves(s)); }), fresh = [...plan.values()].filter((s) => s.day >= today && !have.has(`${s.day}|${s.key}`) && !leaves(s));
   const mail = await x.setting(env, 'mail', {}), codeOf = (kind, site, said) => mail.codes?.[caseOf(kind, regionOf(site, said))] || '';
-  const lack = rows.filter((r) => !r.tcr && !r.name), stmts = drop.map((r) => env.DB.prepare('DELETE FROM loop WHERE day=? AND site_key=? AND who=?').bind(r.day, r.site_key, who));
-  if (fresh.length || lack.length) {
-    const names = (await x.setting(env, 'mail_names', null))?.list || [];
-    const { results: used } = await env.DB.prepare("SELECT phone, MAX(created_at) at FROM mails WHERE phone <> '' GROUP BY phone").all();
-    // an e-mail made on the CR e-mails page for this day: the same person stays
-    const { results: made } = await env.DB.prepare('SELECT site_key, supplier, cr, name, phone, day, created_at FROM mails WHERE id IN (SELECT MAX(id) FROM mails GROUP BY site_key, day) AND created_at >= ? ORDER BY id').bind(before(today, 1)).all();
-    const was = new Map(made.map((m) => [`${m.day || cairoDay(Date.parse(m.created_at) + 16 * 36e5)}|${m.site_key}`, m])), ask = [...fresh.map((s) => ({ id: `${s.day}|${s.key}` })), ...lack.map((r) => ({ id: `${r.day}|${r.site_key}` }))];
-    const given = deal(ask, names, { used: Object.fromEntries(used.map((u) => [u.phone, cairoDay(u.at)])), busy: rows.map((r) => r.phone).filter(Boolean) });
-    for (const s of fresh) {
-      const m = was.get(`${s.day}|${s.key}`), p = m ? { name: m.name, phone: m.phone, firm: m.supplier } : given.get(`${s.day}|${s.key}`) || {};
-      stmts.push(env.DB.prepare('INSERT OR IGNORE INTO loop (day, site_key, who, site_id, cr, name, phone, sbc, share, updated_at) VALUES (?,?,?,?,?,?,?,?,?,?)')
-        .bind(s.day, s.key, who, s.site_id, m?.cr || codeOf(s.kind, s.site_id, field(s.data, 'region')), p.name || '', p.phone || '', p.firm || '', shareOf(s.data), x.now()));
-    }
-    for (const r of lack) { const p = given.get(`${r.day}|${r.site_key}`); if (p) stmts.push(env.DB.prepare("UPDATE loop SET name=?, phone=?, sbc=? WHERE day=? AND site_key=? AND who=? AND name=''").bind(p.name, p.phone, p.firm, r.day, r.site_key, who)); }
-  }
+  const stmts = drop.map((r) => env.DB.prepare('DELETE FROM loop WHERE day=? AND site_key=? AND who=?').bind(r.day, r.site_key, who));
+  // an e-mail made on the CR e-mails page for this day: the same CR number and the same person stay
+  const need = () => rows.filter((r) => !r.tcr && !r.name && !r.skip), was = new Map();
+  if (fresh.length || need().length) for (const m of (await env.DB.prepare('SELECT site_key, supplier, cr, name, phone, day, created_at FROM mails WHERE id IN (SELECT MAX(id) FROM mails GROUP BY site_key, day) AND created_at >= ? ORDER BY id').bind(before(today, 1)).all()).results) was.set(`${m.day || cairoDay(Date.parse(m.created_at) + 16 * 36e5)}|${m.site_key}`, m);
+  for (const s of fresh) stmts.push(env.DB.prepare('INSERT OR IGNORE INTO loop (day, site_key, who, site_id, cr, share, updated_at) VALUES (?,?,?,?,?,?,?)')
+    .bind(s.day, s.key, who, s.site_id, was.get(`${s.day}|${s.key}`)?.cr || codeOf(s.kind, s.site_id, field(s.data, 'region')), shareOf(s.data), x.now()));
   if (stmts.length) { await env.DB.batch(stmts); rows = await read(); }
+  // Then the technicians: nobody who has a TCR open, whoever asked for it. When somebody else of the team took one of them just now, it chooses once more
+  for (let n = 0; n < 3 && need().length; n++) {
+    const L = need(), names = (await x.setting(env, 'mail_names', null))?.list || [], { list, known, last } = await heldOf(env, x, today), id = (r) => `${r.day}|${r.site_key}`;
+    const { results: used } = await env.DB.prepare("SELECT phone, MAX(created_at) at FROM mails WHERE phone <> '' GROUP BY phone").all();
+    const same = new Map(), taken = []; // the person of the page's e-mail, unless they have a TCR open on another site
+    for (const r of L) { const m = was.get(id(r)); if (m?.phone && !clashes([...taken, { k: r.site_key, p: m.phone }], list).some((c) => c.item.k === r.site_key)) { same.set(id(r), { name: m.name, phone: m.phone, firm: m.supplier }); taken.push({ k: r.site_key, p: m.phone }); } }
+    const given = deal(L.filter((r) => !same.has(id(r))).map((r) => ({ id: id(r) })), names, { used: Object.fromEntries(used.map((u) => [u.phone, cairoDay(u.at)])), held: phonesOf(list) });
+    const put = L.map((r) => [r, same.get(id(r)) || given.get(id(r))]).filter(([, p]) => p); if (!put.length) break;
+    await env.DB.batch(put.map(([r, p]) => env.DB.prepare(`UPDATE loop SET name=?1, phone=?2, sbc=?3 WHERE day=?4 AND site_key=?5 AND who=?6 AND name='' AND ${GUARD('?2', '?7', '?8')}`).bind(p.name, p.phone, p.firm, r.day, r.site_key, who, known, last)));
+    rows = await read();
+  }
   const { results: cl } = await env.DB.prepare('SELECT * FROM clearance WHERE site_key IN (SELECT value FROM json_each(?))').bind(JSON.stringify(rows.map((r) => r.site_key))).all();
   const clear = new Map(cl.map((c) => [c.site_key, c]));
   // a site is in one person's loop only on a day, so that one TCR is asked for and not two. Those of this plan that are in somebody else's
@@ -160,7 +164,10 @@ export async function loopAdmin(method, req, env, x, me, own, reader = me) { // 
   }
   if (method === 'GET') {
     const { set, jobs, taken, days } = await jobsOf(env, x, me.username, own), shut = await x.firstPassword(reader);
-    return json({ owner: own === null ? set.owner || '' : me.display, linked: !!set.hash, linkedAt: set.linkedAt || '', seen: await x.setting(env, 'loop_seen:' + me.username, null), oldFile: (await x.setting(env, 'loop_file:' + me.username, {})).old || '', excel: await x.setting(env, 'loop_xlsm', null), taken, days, today: cairoDay(), shut,
+    // who is held by a TCR that is not closed: the same people for everybody of the team. A day that is over can be said to be closed here
+    const { list } = await heldOf(env, x), names = (await x.setting(env, 'mail_names', null))?.list || [], can = (h) => reader === me && (own === null || h.who === me.username) && (h.kind === 'mail' || h.day < cairoDay());
+    const held = { free: freeOf(names, phonesOf(list)), list: list.map((h) => ({ id: h.id, day: h.day, site: h.site, who: h.display, name: shut ? '' : h.name, tcr: h.tcr, kind: h.kind, can: can(h) })) };
+    return json({ held, owner: own === null ? set.owner || '' : me.display, linked: !!set.hash, linkedAt: set.linkedAt || '', seen: await x.setting(env, 'loop_seen:' + me.username, null), oldFile: (await x.setting(env, 'loop_file:' + me.username, {})).old || '', excel: await x.setting(env, 'loop_xlsm', null), taken, days, today: cairoDay(), shut,
       jobs: jobs.map(({ who, updated_at, name, phone, ...j }) => (shut ? j : { ...j, name, phone })) });
   }
   const b = await req.json().catch(() => ({})), set = await x.setting(env, k, {});
@@ -174,6 +181,14 @@ export async function loopAdmin(method, req, env, x, me, own, reader = me) { // 
   }
   if (b.unlink && set.hash) { await env.DB.prepare('DELETE FROM settings WHERE k=?').bind('loop_key:' + set.hash).run(); delete set.hash; await x.putSetting(env, k, set); }
   if (b.skip) await env.DB.prepare('UPDATE loop SET skip=?, updated_at=? WHERE day=? AND site_key=? AND who=?').bind(b.skip.on ? 1 : 0, x.now(), String(b.skip.day), String(b.skip.key), me.username).run();
+  if (b.freed) { // the TCR of a day that is over was closed, and Excel did not hear of it: the person can be asked for again
+    const ids = new Set([b.freed].flat().map(String)), L = (await heldOf(env, x)).list.filter((h) => ids.has(h.id)); if (!L.length) return fail('This person is free already', 404);
+    const other = own !== null && L.find((h) => h.who !== me.username); if (other) return fail(`Only ${other.display} can say this`, 403);
+    if (L.some((h) => h.kind === 'loop' && h.day >= cairoDay())) return fail('This TCR is of today: close it in Excel', 400);
+    const said = JSON.stringify(Object.fromEntries(L.map((h) => [h.id, x.now()]))); // two people can say it at the same moment: added to what is there, not in its place
+    await env.DB.prepare(`INSERT INTO settings (k, v) VALUES ('freed', ?1) ON CONFLICT(k) DO UPDATE SET v = json_patch(v, ?1)`).bind(said).run();
+    return json({ ok: true, n: L.length });
+  }
   if (b.again) { // open since a day before and not in today's plan: today gets a TCR of its own for them, like every other site of today
     const today = cairoDay(), want = new Set([].concat(b.again).map(String)), ids = (await jobsOf(env, x, me.username, own)).jobs.filter((j) => j.day < today && !j.skip && want.has(`${j.day}|${j.site_key}`)).map((j) => `${j.day}|${j.site_key}`);
     const r = await env.DB.prepare(`INSERT OR IGNORE INTO loop (day, site_key, who, site_id, cr, share, added, updated_at)

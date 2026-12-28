@@ -12,13 +12,14 @@ const WORKS = { cband: KIND_LABEL.cband, refarm: KIND_LABEL.refarm };
 const firmKey = (t) => plainHead(t).replace(/ /g, '');
 const FILE = 'lte_mail_file'; // kept on this computer: which kind of file its Outlook opens
 const both = (L) => (L.length > 1 ? `${L.slice(0, -1).join(', ')} and ${L[L.length - 1]}` : L.join(''));
+const FREE = 'person who is free';
 const inApp = () => !!window.AndroidBridge; // the Android app cannot keep an e-mail file: it opens the phone's mail app instead
 
 // x = what the admin panel lends: { $, here, nav, sites, known, gate, over, clear, jobKey, supName, region, sidHtml, plural, phone, boss, names, newPassword, openOver, closeOver, day, today, dayName, fullDay, planName }
 // The plan it writes for is the one of the day picked in the panel: x.day() is a day that is being prepared, or '' for the current plan (x.today()).
 export function mailPage(x) {
   const { $ } = x;
-  // what the server keeps: { set, me, names, used: phone -> the last day it was in an e-mail, made: site -> its e-mails, the last one first, each with the day it is for, shut: the names are closed to this login }
+  // what the server keeps: { set, me, names, held: phone -> the sites this person has a TCR open for, [site key, site, who asked], used: phone -> the last day it was in an e-mail, made: site -> its e-mails, the last one first, each with the day it is for, shut: the names are closed to this login }
   let D = null, readAt = 0;
   let at = '', src = 'plan', other = null, pasting = false; // the picked day, and the sites of its plan, or { name, rows } out of a sheet or pasted
   let from = '', given = new Map(), by = {}, open = '', all = false; // the company picked on top for the technicians ('' = any), who each site got, what was changed on a row, the row that is open, sites that need no CR shown too
@@ -39,27 +40,29 @@ export function mailPage(x) {
   }
   const shown = () => rows().filter((r) => all || r.cr === 'wait' || src === 'other');
   const firmOf = (phone) => (phone && D.names.find((n) => phoneOf(n[1]).text === phoneOf(phone).text)?.[2]) || '';
-  // The person: who was typed or picked on the row, else who the sheet says, else who came at random, else who was in its last e-mail. The company in the
+  // The person: who was typed or picked on the row, else who the sheet says, else who came at random, else who was in its last e-mail, else who the e-mail loop has chosen for it. The company in the
   // e-mail (SBC) is the company of that person. Who does the site in the plan has no say in it: the CR is only a permit, for anybody on the list
   function val(r) {
     const e = by[r.id] || {}, kind = e.kind || (r.kind in WORKS ? r.kind : ''), key = `${kind || 'other'}:${r.site}`, day = x.day() || x.today(), was = (D.made.get(key) || []).find((y) => (r.day ? y.day === r.day : y.day >= day)), c = x.clear(key); // the CR is asked for again every day: only an e-mail for this day counts
     const reg = regionOf(r.site, r.said) || e.reg || '', k = caseOf(kind, reg);
     // an e-mail made before the CR was closed was for earlier work
     const made = was && !(c?.cr === 'closed' && c.cr_day && was.day <= c.cr_day) ? was : null;
-    const hand = e.random ? null : e.name !== undefined ? e : r.name ? r : null, who = hand || given.get(r.id) || made || {}, sbc = (e.sbc ?? (who.firm || who.sbc || firmOf(who.phone) || r.sbc || '')).trim();
+    const hand = e.random ? null : e.name !== undefined ? e : r.name ? r : null, who = hand || given.get(r.id) || made || D.chosen?.[`${r.day || day}|${key}`] || {}, sbc = (e.sbc ?? (who.firm || who.sbc || firmOf(who.phone) || r.sbc || '')).trim();
     const cr = ((e.no || '').trim() || r.no || D.set.codes?.[k] || '').trim(), p = phoneOf(who.phone), name = (who.name || '').trim();
+    const taken = p.text.split(' / ').flatMap((n) => D.held?.[n] || []).find(([k2]) => k2 !== key); // a TCR open on another site: nobody can be asked for twice before it is closed
     const ok = r.cr !== 'wait' || (src === 'other' && c?.cr === 'approved' && c.cr_day >= day); // it has its CR of this day already
-    const lack = [!sbc && 'company', !cr && (!kind ? 'type of work' : kind === 'cband' && !reg ? 'region' : 'CR number'), !name && 'name', !p.text && 'phone'].filter(Boolean);
-    return { r, key, kind, k, reg, made, lack, badPhone: p.text && !p.ok, auto: !hand, shut: D.shut && !hand && !name, ok, on: e.on ?? (!made && !ok),
+    const lack = [!sbc && 'company', !cr && (!kind ? 'type of work' : kind === 'cband' && !reg ? 'region' : 'CR number'), !name && 'name', !p.text && 'phone', taken && FREE].filter(Boolean);
+    return { r, key, kind, k, reg, made, taken, lack, badPhone: p.text && !p.ok, auto: !hand, shut: D.shut && !hand && !name, ok, on: e.on ?? (!made && !ok),
       site: r.site, cr, name, phone: p.text, sbc, region: (reg !== 'other' && REGION[reg]) || r.said || '', work: KIND_LABEL[kind] || '' };
   }
   // somebody at random for these sites: of the company picked on the row, else of the one on top, else of any company
   function give(V) {
-    const busy = shown().map(val).filter((v) => v.phone).map((v) => v.phone);
-    for (const [id, p] of deal(V.map(({ r }) => ({ id: r.id, from: by[r.id]?.from ?? from })), D.names, { used: D.used, busy })) given.set(id, p);
+    const ids = new Set(V.map(({ r }) => r.id)), now = shown().map(val).filter((v) => v.phone), its = (L) => L.map((v) => v.phone); // the people of the other rows stay theirs; the ones of these rows only when there are no others
+    const got = deal(V.map(({ r }) => ({ id: r.id, from: by[r.id]?.from ?? from })), D.names, { used: D.used, busy: its(now.filter((v) => ids.has(v.r.id))), held: [...Object.keys(D.held || {}), ...its(now.filter((v) => !ids.has(v.r.id)))] });
+    for (const { r } of V) if (got.has(r.id)) given.set(r.id, got.get(r.id)); else given.delete(r.id);
   }
   // for every site that has nobody yet; again = other people, except in the e-mails that were made
-  const fill = (again) => give(shown().map(val).filter((v) => v.auto && (again ? v.on || !v.made : !v.name)));
+  const fill = (again) => give(shown().map(val).filter((v) => v.auto && (again ? v.on || !v.made : !v.name || (v.taken && !v.made))));
   const picked = () => shown().map(val).filter((v) => v.on); // the ticked ones
   // an e-mail that was made before stays out of the next download, so nobody is asked twice. The page says which ones, and one press takes them too
   const before = (V) => V.filter((v) => !v.on && v.made && !v.ok && !v.lack.length);
@@ -93,8 +96,9 @@ export function mailPage(x) {
 
   // ---------- drawing ----------
   const lackOf = (v) => (v.shut ? v.lack.filter((w) => !['company', 'name', 'phone'].includes(w)) : v.lack); // names that are closed are not missing
+  const heldSay = (v) => `${esc(v.name || 'This person')} has a TCR open on ${esc(v.taken[1])}${v.taken[2] ? ` (${esc(v.taken[2])})` : ''}: choose somebody else`;
   const sumHtml = (v) => [v.cr ? `<span>CR <b class="num">${esc(v.cr)}</b></span>` : '', v.name ? `<span dir="auto">${esc(v.name)}</span>` : '', v.phone ? `<span class="num${v.badPhone ? ' flag' : ''}">${esc(v.phone)}${v.badPhone ? ' ⚠ check the number' : ''}</span>` : ''].filter(Boolean).join('<i>·</i>')
-    + (lackOf(v).length ? `<span class="flag">⚠ ${both(lackOf(v))} missing</span>` : '') + (v.shut ? '<small>🔒 name and phone: after the new password</small>' : '');
+    + (lackOf(v).some((w) => w !== FREE) ? `<span class="flag">⚠ ${both(lackOf(v).filter((w) => w !== FREE))} missing${v.auto && !v.name && !v.shut && D.names.length ? ': nobody is free, everybody has a TCR open' : ''}</span>` : '') + (v.taken ? `<span class="flag">⚠ ${heldSay(v)}</span>` : '') + (v.shut ? '<small>🔒 name and phone: after the new password</small>' : '');
   const lineHtml = (v) => [`${v.work || 'Type?'}${v.kind === 'cband' ? ` · ${REGION[v.reg] || 'region?'}` : v.region ? ` · ${v.region}` : ''}`, src === 'plan' && v.r.sbc && `plan: ${v.r.sbc}`, v.r.note && `sheet: ${v.r.note}`, v.ok && ({ closed: 'CR closed', over: 'work finished' }[v.r.cr] || 'CR approved')].filter(Boolean).map(esc).join(' · ')
     + (v.made ? ` <span class="made">✓ e-mail made ${esc(when(v.made.at))}${v.made.who ? ` by ${esc(v.made.who)}` : ''}</span>` : '');
   // the company of the technician, which is the SBC of the e-mail. Another one brings somebody of it
@@ -183,8 +187,8 @@ export function mailPage(x) {
   const match = (q) => { const W = wordsOf(q).map((w) => w.replace(/^0(?=1\d)/, '')); return ([n, p, c]) => { const t = `${plainHead(n)} ${p} ${plainHead(c)}`; return W.every((w) => t.includes(w)); }; };
   function names(input, whole) {
     const of = input.closest('.mwho').dataset.of, q = whole ? '' : input.value, ours = (n) => sameFirm(n[2], of), fit = match(q);
-    const mine = D.names.filter((n) => ours(n) && fit(n)), rest = q.trim() ? D.names.filter((n) => !ours(n) && fit(n)) : [], A = [...mine, ...rest], L = A.slice(0, 80), el = input.nextElementSibling;
-    el.innerHTML = L.map((n) => `<button type="button" dir="auto" data-pick="${D.names.indexOf(n)}"><b>${esc(n[0])}</b><span class="num" dir="ltr">${esc(n[1])}${phoneOf(n[1]).ok ? '' : ' ⚠'}${ours(n) ? '' : ` · ${esc(n[2])}`}</span></button>`).join('') + (A.length > 80 ? `<div class="muted">${A.length - 80} more: type some letters</div>` : '')
+    const key = val(rowBy(rowOf(input))).key, busyAt = (n) => phoneOf(n[1]).text.split(' / ').flatMap((p) => D.held?.[p] || []).find(([k]) => k !== key), mine = D.names.filter((n) => ours(n) && fit(n)).sort((a, b) => !!busyAt(a) - !!busyAt(b)), rest = q.trim() ? D.names.filter((n) => !ours(n) && fit(n)) : [], A = [...mine, ...rest], L = A.slice(0, 80), el = input.nextElementSibling;
+    el.innerHTML = L.map((n) => `<button type="button" dir="auto" data-pick="${D.names.indexOf(n)}" ${busyAt(n) ? 'class="off"' : ''}><b>${esc(n[0])}</b><span class="num" dir="ltr">${esc(n[1])}${phoneOf(n[1]).ok ? '' : ' ⚠'}${ours(n) ? '' : ` · ${esc(n[2])}`}${busyAt(n) ? ` · open on ${esc(busyAt(n)[1])}` : ''}</span></button>`).join('') + (A.length > 80 ? `<div class="muted">${A.length - 80} more: type some letters</div>` : '')
       || `<div class="muted">${D.shut ? 'The names open with a new password, on top of the page. Or type the name here.' : !D.names.length ? 'There is no names list yet: type the name.' : q.trim() ? 'Not in the list: the name goes as you typed it.' : `${esc(of || 'This company')} is not in the names list. Type some letters to search everybody, or write the name.`}</div>`;
     el.hidden = false; el.scrollTop = 0;
   }
@@ -241,7 +245,7 @@ export function mailPage(x) {
   function complete(v) {
     if (!addresses(D.set.to).list.length) { toast(x.boss() ? 'Write who the e-mails go to first' : 'The admin has not written who the e-mails go to yet', true); if (x.boss()) reveal('mset'); return false; }
     if (!v.lack.length) return true; if (v.shut) { askPw(); return false; }
-    toast(`${v.site}: ${both(v.lack)} missing`, true); if (open !== v.r.id) toggle(v.r.id);
+    toast(v.taken ? `${v.site}: ${v.name || 'this person'} has a TCR open on ${v.taken[1]}. Choose somebody else` : `${v.site}: ${both(v.lack)} missing`, true); if (open !== v.r.id) toggle(v.r.id);
     rowEl(v.r.id)?.scrollIntoView({ block: 'center', behavior: 'smooth' }); return false;
   }
   async function click(e) {
@@ -291,17 +295,21 @@ export function mailPage(x) {
   const fileName = (v, twice) => `Open TCR - ${v.site}${twice ? ` ${v.work || v.sbc}` : ''}`.replace(/[\\/:*?"<>|\s]+/g, ' ').trim();
   async function download(L) {
     if (!L.length || !complete(L[0])) return; if (lateBad()) { toast(lateBad(), true); $('mat').scrollIntoView({ block: 'center', behavior: 'smooth' }); $('mat').focus({ preventScroll: true }); return; }
-    const at = due(), goes = at ? `${L.length > 1 ? '. They leave' : '. It leaves'} ${dueSay(at)}` : '', used = new Map(), kind = asEml() ? '.eml' : '.msg', files = L.map((v) => { let n = fileName(v, L.some((w) => w !== v && w.site === v.site)); const k = (used.get(n) || 0) + 1; used.set(n, k); if (k > 1) n += ` (${k})`; return [n + kind, (kind === '.eml' ? mailFile : msgFile)(v, D.set, D.me, { due: at })]; });
+    const at = due(), goes = at ? `${L.length > 1 ? '. They leave' : '. It leaves'} ${dueSay(at)}` : ''; if (!(await noted(L))) return; const used = new Map(), kind = asEml() ? '.eml' : '.msg', files = L.map((v) => { let n = fileName(v, L.some((w) => w !== v && w.site === v.site)); const k = (used.get(n) || 0) + 1; used.set(n, k); if (k > 1) n += ` (${k})`; return [n + kind, (kind === '.eml' ? mailFile : msgFile)(v, D.set, D.me, { due: at })]; });
     if (files.length === 1) keep(files[0][0], files[0][1], kind === '.eml' ? 'message/rfc822' : 'application/vnd.ms-outlook');
     else { const z = new window.JSZip(); for (const [n, t] of files) z.file(n, t); const d = toCome() ? dayOf() : cairoDay(); keep(`CR e-mails ${d.slice(8)}-${d.slice(5, 7)}.zip`, await z.generateAsync({ type: 'blob', compression: 'DEFLATE' }), 'application/zip'); }
-    toast((files.length === 1 ? 'Open the file: Outlook shows the e-mail, press Send' : `${files.length} e-mails in one ZIP ✓ Open each one and press Send`) + goes); await noted(L); if ($('mails')) draw();
+    toast((files.length === 1 ? 'Open the file: Outlook shows the e-mail, press Send' : `${files.length} e-mails in one ZIP ✓ Open each one and press Send`) + goes); if ($('mails')) draw();
   }
-  // a record of what was made, so nobody asks for the same site twice
+  // a record of what was made, so nobody asks for the same site twice, or for a person who has a TCR open. False: it is not to be made
   async function noted(L) {
     try {
       const items = L.map((v) => ({ key: v.key, site: v.site, sbc: v.sbc, cr: v.cr, name: v.name, phone: v.phone, day: v.r.day || x.day() })), r = await api('/api/admin/mails', { method: 'POST', body: { items } });
-      for (const [i, v] of L.entries()) { const m = { ...items[i], at: r.at, who: r.who, day: items[i].day || cairoDay(Date.parse(r.at) + 16 * 36e5) }; D.made.set(v.key, [m, ...(D.made.get(v.key) || [])]); D.used[v.phone] = cairoDay(r.at); if (by[v.r.id]) delete by[v.r.id].on; }
-    } catch (e) { toast(`The e-mail is made, but it could not be noted here: ${e.message}`, true); }
+      for (const [i, v] of L.entries()) { const m = { ...items[i], at: r.at, who: r.who, day: items[i].day || cairoDay(Date.parse(r.at) + 16 * 36e5) }; D.made.set(v.key, [m, ...(D.made.get(v.key) || [])]); D.used[v.phone] = cairoDay(r.at); for (const n of v.phone.split(' / ')) ((D.held ||= {})[n] ||= []).push([v.key, v.site, r.who]); if (by[v.r.id]) delete by[v.r.id].on; }
+    } catch (e) {
+      if (e.status === 409) { await read().catch(() => {}); if ($('mails')) draw(); toast(e.message, true); return false; } // somebody of the team took this person a moment ago: other names are in now, and nothing was made
+      toast(`The e-mail is made, but it could not be noted here: ${e.message}`, true);
+    }
+    return true;
   }
   // the e-mail with its table on the clipboard; a new e-mail opens with the addresses and the subject, and Ctrl+V puts it in
   async function copy(v) {
@@ -326,7 +334,7 @@ export function mailPage(x) {
     const done = async () => { await noted([v]); if ($('mails')) draw(); };
     if ($('mgo')) $('mgo').onclick = () => { done(); };
     if ($('mdl')) $('mdl').onclick = () => download([v]).catch((e) => toast(e.message, true));
-    if ($('mcp')) $('mcp').onclick = async () => { try { await copy(v); toast('Copied ✓ Press Ctrl+V in the new e-mail'); location.href = mailLink(v, D.set, D.me, { text: false, sep: ';' }); done(); } catch (e) { toast(e.message, true); } };
+    if ($('mcp')) $('mcp').onclick = async () => { try { if (!(await noted([v]))) return; await copy(v); toast('Copied ✓ Press Ctrl+V in the new e-mail'); location.href = mailLink(v, D.set, D.me, { text: false, sep: ';' }); if ($('mails')) draw(); } catch (e) { toast(e.message, true); } };
   }
 
   // ---------- what is the same in every e-mail, my signature, the names list ----------
@@ -388,7 +396,7 @@ export const MAIL_CSS = `
 .check.mhead { display: flex; align-items: center; gap: 12px; margin: 0; padding: 2px 0 10px; font-size: 14.5px; cursor: pointer; } .mhead input { width: 20px; height: 20px; margin: 0; }
 .mwho { display: grid; grid-template-columns: minmax(0, 1.7fr) minmax(0, 1fr) minmax(0, 1fr); gap: 8px; max-width: 760px; min-width: 0; margin-top: 5px; } .mwho .input { padding: 9px 12px; } .mpick { position: relative; min-width: 0; } .mpick .input { scroll-margin-top: 16px; }
 .mlist { position: absolute; z-index: 20; top: calc(100% + 5px); left: 0; right: 0; min-width: 260px; max-height: 292px; overflow-y: auto; overscroll-behavior: contain; padding: 6px; border-radius: 13px; background: var(--card); border: 1px solid var(--edge-a); box-shadow: var(--shadow); font-size: 13px; text-align: start; } .mlist .muted { padding: 8px 10px; line-height: 1.5; }
-.mlist button { display: grid; gap: 1px; justify-items: start; width: 100%; min-height: 46px; align-content: center; padding: 6px 10px; border: 0; border-radius: 9px; background: none; cursor: pointer; text-align: start; } .mlist button span { color: var(--ink2); font-size: 12.5px; } .mlist button:hover, .mlist button.at { background: var(--surface); }
+.mlist button { display: grid; gap: 1px; justify-items: start; width: 100%; min-height: 46px; align-content: center; padding: 6px 10px; border: 0; border-radius: 9px; background: none; cursor: pointer; text-align: start; } .mlist button span { color: var(--ink2); font-size: 12.5px; } .mlist button:hover, .mlist button.at { background: var(--surface); } .mlist button.off b { font-weight: 400; color: var(--ink2); } .mlist button.off span { color: var(--warn); }
 .mrow { display: grid; grid-template-columns: 30px minmax(0, 1fr) auto; gap: 4px 8px; align-items: center; padding: 9px 0; border-top: 1px solid var(--grid); } .mtick { display: grid; min-height: 44px; align-items: center; cursor: pointer; } .mtick input { width: 20px; height: 20px; margin: 0; }
 .mmain { display: grid; grid-template-columns: minmax(170px, .75fr) minmax(0, 1.25fr) auto; gap: 2px 14px; align-items: center; min-height: 44px; min-width: 0; } .mmain .sid { font-size: 15.5px; align-self: end; } .msub { grid-row: 2; align-self: start; font-size: 12.5px; color: var(--ink2); }
 .msum { grid-column: 2; grid-row: 1 / 3; font-size: 13.5px; display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 8px; } .msum i { color: var(--ink2); font-style: normal; } .mfirm { grid-column: 3; grid-row: 1 / 3; width: 128px; min-height: 40px; padding: 7px 10px; font-size: 13.5px; text-overflow: ellipsis; } .mrow.lack .msum .flag { font-size: 13px; }

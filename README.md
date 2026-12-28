@@ -164,6 +164,8 @@ first upload an owner sees their sites in the office's plans. The owner whose si
 office's line. The admin looks into another panel with "Plans of" (`?of=<login>`); that person's loop can only be looked at. A company that works for both sees its
 sites of both in one list. CR and access are kept once per site, and a site is in one person's loop on a day, so one TCR goes out for it. Test: `npm run test:two`.
 
+Nobody has two TCRs open. A technician is held (`src/held.js`) from the moment they are chosen until the TCR on their name is closed, whoever of the team asked for it: no loop and no e-mail of the CR e-mails page takes them for another site, and the server refuses it. When nobody is free the site waits without a name. "Technicians held" on the loop page lists them; one whose TCR was closed without Excel hearing of it is freed there. Test: `npm run test:held`.
+
 New names in a plan get an account on upload (default password 1234). The limit is on the server: an owner's login is never sent another owner's site.
 
 The owner belongs to the site, not to the company, and stays with it over the days (table `site_owner`). In order: the owner the admin chose for the

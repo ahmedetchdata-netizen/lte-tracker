@@ -3,6 +3,7 @@ import STATIC from './static.js';
 import { keepPhoto, servePhoto, takeWaiting, withLinks } from './photos.js';
 import { cairoDay, fromDay, gateOf, guessDay, guessStatus, headRank, isDay, isHidden, ownerIn, people, SHEET } from '../public/js/shared.js';
 import { loopAdmin, ROWS, sync, wait } from './loop.js';
+import { clashes, GUARD, heldOf, numbers } from './held.js';
 import { addresses, CASES, phoneOf, showAddresses } from '../public/js/mail.js';
 const DEFAULT_PASSWORD = '1234';
 const SESSION_DAYS = 30;
@@ -606,7 +607,11 @@ async function handle(req, env) {
       AND (?1 IS NULL OR m.created_by = ?2 OR m.site_key IN (SELECT value FROM json_each(?1))) ORDER BY m.id DESC LIMIT 3000`).bind(await myKeys(), as.username).all(); for (const m of made) m.day ||= cairoDay(Date.parse(m.at) + 16 * 36e5);
     // whose turn was long ago comes first when the page picks names: the last day each phone was in an e-mail, whoever made it
     const { results: used } = shut ? { results: [] } : await env.DB.prepare("SELECT phone, MAX(created_at) at FROM mails WHERE phone <> '' GROUP BY phone").all();
-    return json({ set: await setting(env, 'mail', {}), used: Object.fromEntries(used.map((u) => [u.phone, cairoDay(u.at)])), names: shut ? [] : names?.list || [], namesAt: names?.at || '', count: names?.list.length || 0, shut, me: mine || { name: me.role === 'admin' ? '' : me.display, phone: '', cc: '' }, made: shut ? made.map((m) => ({ ...m, name: '', phone: '' })) : made });
+    // who has a TCR open, whoever of the team asked for it: they cannot be in an e-mail for another site. phone -> [site key, site, who asked]
+    const held = {}; if (!shut) for (const h of (await heldOf(env, LEND)).list.reverse()) for (const n of numbers(h.phone)) (held[n] ||= []).push([h.key, h.site, h.display]);
+    // the person that the e-mail loop has chosen already for a site: the page takes the same one, so one site does not hold two people
+    const chosen = shut ? [] : (await env.DB.prepare("SELECT day || '|' || site_key id, name, phone, sbc FROM loop WHERE who = ? AND day >= ? AND phone <> '' AND skip = 0").bind(as.username, cairoDay()).all()).results;
+    return json({ held, chosen: Object.fromEntries(chosen.map((c) => [c.id, { name: c.name, phone: c.phone, sbc: c.sbc }])), set: await setting(env, 'mail', {}), used: Object.fromEntries(used.map((u) => [u.phone, cairoDay(u.at)])), names: shut ? [] : names?.list || [], namesAt: names?.at || '', count: names?.list.length || 0, shut, me: mine || { name: me.role === 'admin' ? '' : me.display, phone: '', cc: '' }, made: shut ? made.map((m) => ({ ...m, name: '', phone: '' })) : made });
   }
   if (path === '/api/admin/mail' && method === 'POST') {
     const b = await req.json().catch(() => ({})), bad = [];
@@ -640,9 +645,13 @@ async function handle(req, env) {
     const { items } = await req.json().catch(() => ({}));
     const list = (Array.isArray(items) ? items : []).slice(0, 1000).map((x) => ({ k: cleanText(x?.key, 120), s: cleanText(x?.site, 60), u: cleanText(x?.sbc, 80), c: cleanText(x?.cr, 20), n: cleanText(x?.name, 80), p: cleanText(x?.phone, 40), d: isDay(x?.day) ? x.day : '' })).filter((x) => /^\w+:\S/.test(x.k) && x.s && x.c);
     if (!list.length) return fail('Nothing to note');
+    const { list: held, known, last } = await heldOf(env, LEND), taken = (L) => { const c = L.map(({ item, held: h }) => `${item.n || item.p}: ${h.site}${h.display ? ` (${h.display})` : ''}`); return json({ error: `Has a TCR open on another site, not closed yet. ${c.slice(0, 5).join(', ')}${c.length > 5 ? ` and ${c.length - 5} more` : ''}`, held: L.map((c2) => c2.item.p) }, 409); };
+    const clash = clashes(list, held); if (clash.length) return taken(clash);
     const at = now(), r = await env.DB.prepare(`INSERT INTO mails (site_key, site_id, supplier, cr, name, phone, day, created_at, created_by)
       SELECT value->>'k', value->>'s', value->>'u', value->>'c', value->>'n', value->>'p', value->>'d', ?2, ?3 FROM json_each(?1)
-      WHERE ?4 IS NULL OR NOT EXISTS (SELECT 1 FROM site_owner o WHERE o.site_key = value->>'k' AND o.owner NOT IN (SELECT value FROM json_each(?4))) OR value->>'k' IN (SELECT value FROM json_each(?5))`).bind(JSON.stringify(list), at, me.username, own, await myKeys()).run();
+      WHERE (?4 IS NULL OR NOT EXISTS (SELECT 1 FROM site_owner o WHERE o.site_key = value->>'k' AND o.owner NOT IN (SELECT value FROM json_each(?4))) OR value->>'k' IN (SELECT value FROM json_each(?5)))
+      AND NOT EXISTS (SELECT 1 FROM json_each(?1) j WHERE j.value->>'p' <> '' AND NOT (${GUARD("j.value->>'p'", '?6', '?7')}))`).bind(JSON.stringify(list), at, me.username, own, await myKeys(), known, last).run();
+    if (!r.meta.changes) { const late = clashes(list, (await heldOf(env, LEND)).list); if (late.length) return taken(late); } // taken in this very moment
     return json({ ok: true, n: r.meta.changes, at, who: me.display });
   }
 

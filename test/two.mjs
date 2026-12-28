@@ -8,7 +8,7 @@ const H=['Site Name','Region','Type','RAN action','owner','SBC'], R=(site,o='Han
 const up=async(k,rows,day,x={},of='')=>{const r=await raw('/api/admin/plan'+(of&&'?of='+of),{filename:'p.xlsx',fileB64:'AAAA',tabs:parse(makePlan({'C-Band':[H,...rows]})).tabs,day,...x},k); return {s:r.status,...await r.json()};};
 const ids=(L)=>L.map(s=>s.site_id||s.siteId).sort().join(), view=async(k,q='')=>call(k,'/api/admin/overview'+q), key=(n)=>'cband:LCAIE2000'+n;
 let A=(await login('admin')).token; await raw('/api/password',{oldPassword:'1234',newPassword:'boss77'},A); A=(await login('admin','boss77')).token;
-await raw('/api/admin/mail',{set:{to:'NOC <noc@example.com>',cc:'a@example.com',codes:{cairo:'900001',delta:'900002'}},names:[['Sami Ali','0100 000 0001','Afro'],['Mona Adel','1000000002','RED'],['Ali Omar','1000000003','RED']]},A);
+await raw('/api/admin/mail',{set:{to:'NOC <noc@example.com>',cc:'a@example.com',codes:{cairo:'900001',delta:'900002'}},names:[['Sami Ali','0100 000 0001','Afro'],['Mona Adel','1000000002','RED'],['Ali Omar','1000000003','RED'],...Array.from({length:40},(_,i)=>[`Tech ${i}`,String(1000000100+i),'Afro'])]},A);
 await up(A,[R('LCAIE20001'),R('LCAIE20002','Hany Adel','RED'),R('LCAIE20003','Nour Samy')],D(0)); await raw('/api/admin/loop',{owner:'Hany Adel'},A);
 const before=JSON.stringify([(await view(A)).sites,(await call(A,'/api/admin/loop')).jobs]);
 // the second person

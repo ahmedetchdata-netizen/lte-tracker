@@ -36,7 +36,7 @@ export const countsOf = (jobs, groups = GROUPS) => groups.map(([k, l, c, is]) =>
 // The two big buttons of the panel say which day the page shows: x.day() is the day that is being prepared, or '' for today. The days are never in one
 // list: what is still open from a day before is only named on top, with a button that asks for it again today. In the list it is when its close was refused.
 export function loopPage(x) {
-  const { $ } = x; let D = null, show = 'all', q = '', key = '', adding = false, busy = false;
+  const { $ } = x; let D = null, show = 'all', q = '', key = '', adding = false, busy = false, people = false;
   let turn = 0; const read = async () => { const t = turn, d = await api('/api/admin/loop'); if (t === turn) D = d; };
   const post = async (body) => { const r = await api('/api/admin/loop', { method: 'POST', body }); await read(); return r; };
   const late = () => (D.seen ? (Date.now() - Date.parse(D.seen.at)) / 60000 : Infinity); // minutes since Excel was here
@@ -81,6 +81,11 @@ export function loopPage(x) {
     return `<div class="muted" style="padding:26px;text-align:center">${!D.owner ? 'Choose above whose sites go in the loop. Nothing is sent before that.' : D.jobs.some(inDay) || q ? 'No site here.' : D.days.includes(x.day() || last()) ? `None of ${D.owner === '*' ? 'the' : 'your'} sites is in this plan.` : 'No plan for this day yet. It fills by itself when the plan is uploaded.'}${
       next ? `<div style="margin-top:14px"><button class="btn" data-next="${next}">Open ${x.dayName(next).replace('Tomorrow', 'tomorrow')} (${x.plural(D.jobs.filter((j) => j.day === next).length, 'site')})</button></div>` : ''}</div>`;
   }
+  // the technicians with a TCR that is not closed: nobody of the team can ask for them on another site
+  function heldHtml() {
+    const H = D.held; if (!H?.list.length) return ''; const who = new Set(H.list.map((h) => h.who)).size > 1, days = [...new Set(H.list.map((h) => h.day))];
+    return `<div class="card lph2"><button class="lphb" data-people aria-expanded="${people}"><b>${x.plural(H.list.length, 'technician')} held</b> <span class="muted">Their TCR is not closed yet, so nobody of the team can use them on another site.</span> <b class="${H.free < 30 ? 'flag' : ''}">${H.free} free</b><i>${people ? '▴' : '▾'}</i></button>${!people ? '' : days.map((d) => { const L = H.list.filter((h) => h.day === d && h.can); return `<div class="lphd"><div class="sec">${dayWord(d)}</div>${L.length > 1 ? `<button class="btn ghost" data-freeday="${d}">All ${L.length} are closed</button>` : ''}</div>${H.list.filter((h) => h.day === d).map((h) => `<div class="lphr"><b dir="auto">${esc(h.name || 'A technician')}</b><span>${x.sidHtml(h.site)} <small class="muted">${h.kind === 'mail' ? 'CR e-mails page' : { open: 'TCR open', later: 'Scheduled', asked: 'Asked, no answer', problem: 'Not opened by the NOC' }[h.tcr] || 'Not sent yet'}${who ? ` · ${esc(h.who)}` : ''}</small></span>${h.can ? `<button class="btn ghost" data-free="${esc(h.id)}">It is closed</button>` : ''}</div>`).join('')}`; }).join('')}</div>`;
+  }
   function draw() {
     if (!x.here()) return;
     const d = x.day(), J = D.jobs.filter(inDay); if (!groups().some(([k]) => k === show)) show = 'all'; // the other day has other numbers
@@ -89,6 +94,7 @@ export function loopPage(x) {
       ${J.length ? `<div class="lpg${d ? ' prep' : ''}">${countsOf(J, groups()).map((g) => `<button class="lpq ${g.k === show ? 'on' : ''}${g.n ? '' : ' zero'}" data-g="${g.k}" style="--c:${g.c}"><b class="num">${g.n}</b><span>${g.l}</span></button>`).join('')}</div>` : ''}
       ${D.taken.filter(inDay).length ? `<div class="flag" style="margin-bottom:12px">⚠ Not here, because somebody else's loop has ${D.taken.filter(inDay).length === 1 ? 'it' : 'them'} already: ${D.taken.filter(inDay).map((s) => `${esc(s.site_id)} (${esc(s.who)})`).join(', ')}. One TCR goes out for a site, not two.</div>` : ''}
       ${old().length ? `<div class="lpk" style="margin:0 0 12px"><b>${x.plural(old().length, 'TCR')} of the days before not closed yet</b> <span class="muted">${old().map((j) => esc(j.site_id)).join(', ')}. Not in today's plan, so no e-mail goes for ${old().length === 1 ? 'it' : 'them'} today. Close on the CRs sheet of Excel${x.look() ? '' : ', or, if somebody goes there today, ask for a new TCR'}.</span>${x.look() ? '' : '<div><button class="btn" data-again>Ask again today</button></div>'}</div>` : ''}
+      ${heldHtml()}
       <div class="toolbar"><input class="input" id="lpFind" placeholder="Find a site" value="${esc(q)}" autocapitalize="characters"><button class="chip ${show === 'all' ? 'on' : ''}" data-g="all">All ${J.length}</button>${x.look() ? '' : '<button class="btn ghost" data-adding>+ Add sites</button>'}</div>
       ${adding ? `<div class="card lpa"><b>Sites that are not in the plan</b><textarea class="input" id="lpNew" rows="3" placeholder="LCAIW12345, LDELE12345 …"></textarea><div><select class="input" id="lpKind"><option value="cband">C-Band</option><option value="refarm">Refarming</option></select><select class="input" id="lpDay">${[...new Set([D.today, ...D.days])].map((d) => `<option value="${d}" ${d === (x.day() || last()) ? 'selected' : ''}>${esc(dayWord(d))}</option>`).join('')}</select><button class="btn primary" data-add>Add them</button></div></div>` : ''}
       <div id="lpList" class="lpl">${listHtml()}</div>`;
@@ -114,6 +120,15 @@ export function loopPage(x) {
     });
     on('[data-copy]', async () => { $('lpKey').select(); try { await navigator.clipboard.writeText(key); } catch { document.execCommand('copy'); } toast('Copied'); });
     on('[data-pw]', async () => { await x.newPassword('1234', $('lpPw').value); await read(); toast('Saved'); draw(); });
+    on('[data-people]', () => { people = !people; draw(); });
+    v.querySelectorAll('[data-free]').forEach((b) => b.onclick = () => act(async () => {
+      const h = D.held.list.find((y) => y.id === b.dataset.free); if (!h || !confirm(`Did the NOC close the TCR of ${h.name || 'this technician'} on ${h.site}?\n\nThey can be asked for on another site after this.`)) return;
+      await post({ freed: h.id }); draw();
+    }));
+    v.querySelectorAll('[data-freeday]').forEach((b) => b.onclick = () => act(async () => {
+      const L = D.held.list.filter((h) => h.can && h.day === b.dataset.freeday); if (!L.length || !confirm(`Did the NOC close these ${L.length} TCRs?\n\n${L.map((h) => `${h.site} · ${h.name}`).join('\n')}\n\nTheir technicians can be asked for on other sites after this.`)) return;
+      await post({ freed: L.map((h) => h.id) }); draw();
+    }));
     on('[data-again]', async () => {
       const L = old(); if (!confirm(`Ask for a new TCR today for ${x.plural(L.length, 'site')}?\n\n${L.map((j) => j.site_id).join('\n')}`)) return;
       const r = await post({ again: L.map((j) => `${j.day}|${j.site_key}`) }); toast(`${x.plural(r.n, 'site')} added to today`); draw();
@@ -127,7 +142,7 @@ export function loopPage(x) {
   return {
     async view() { key = ''; if (!D) $('view').innerHTML = '<div class="card"><div class="muted">Loading…</div></div>'; else draw(); try { await read(); draw(); } catch (e) { if (!D) $('view').innerHTML = `<div class="card"><div class="muted">${esc(e.message)}</div></div>`; } },
     show(k) { show = k; q = ''; },
-    reset() { turn++; D = null; key = ''; show = 'all'; q = ''; adding = false; }, // somebody else's loop from now on
+    reset() { turn++; D = null; key = ''; show = 'all'; q = ''; adding = people = false; }, // somebody else's loop from now on
   };
 }
 
@@ -136,6 +151,8 @@ export const LOOP_CSS = `
 .lpx > div:nth-child(2) { flex: 1 1 240px; min-width: 0; display: grid; gap: 2px; } .lpx b { font-size: 15.5px; } .lpx span { font-size: 12.5px; color: var(--ink2); } .lpx .flag { color: var(--warn); }
 .lpb { display: flex; gap: 9px; align-items: center; flex-wrap: wrap; } .lpb label { display: flex; align-items: center; gap: 8px; font-size: 13px; font-weight: 600; } .lpb .input { width: auto; min-width: 150px; min-height: 42px; padding: 8px 12px; }
 .lpk { margin-top: 14px; padding-top: 13px; border-top: 1px dashed var(--grid); font-size: 13px; } .lpk > div { display: flex; gap: 8px; margin-top: 9px; } .lpk .input { flex: 1; min-width: 0; }
+.lph2 { padding: 0; margin-bottom: 14px; } .lphb { display: flex; align-items: center; gap: 4px 10px; flex-wrap: wrap; width: 100%; min-height: 48px; padding: 12px 18px; border: 0; background: none; color: inherit; font: inherit; font-size: 13.5px; text-align: start; cursor: pointer; } .lphb .muted { flex: 1 1 260px; font-size: 12.5px; } .lphb i { font-style: normal; } .lphb .flag { color: var(--warn); }
+.lphd, .lphr { display: flex; align-items: center; gap: 10px; padding: 0 18px; } .lphd .sec { flex: 1; } .lphr { min-height: 50px; padding-block: 6px; border-top: 1px solid var(--grid); font-size: 13.5px; } .lphr > b { flex: 1 1 0; min-width: 0; overflow-wrap: anywhere; } .lphr > span { flex: 1 1 0; min-width: 0; display: grid; gap: 2px; } .lph2 .btn { flex: none; min-height: 38px; padding: 6px 12px; font-size: 12.5px; }
 .lpd { margin-top: 14px; font-size: 13.5px; line-height: 1.6; }
 .lpg { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 9px; margin: 14px 0; }
 .lpq { text-align: left; display: grid; gap: 3px; align-content: start; padding: 11px 13px; border-radius: 14px; border: 1px solid var(--edge-a); border-left: 4px solid var(--c); background: linear-gradient(180deg, var(--card), var(--card2)); cursor: pointer; }

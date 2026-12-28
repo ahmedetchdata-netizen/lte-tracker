@@ -40,7 +40,7 @@ export async function api(path, opts = {}) {
   catch { throw new Error('No internet - try again · مفيش نت، جرب تاني'); }
   const data = await res.json().catch(() => ({ error: `Server error (${res.status})` }));
   if (res.status === 401 && !path.includes('/login') && !path.includes('/password')) { localStorage.removeItem('lte_token'); location.href = '/login.html'; }
-  if (!res.ok) throw new Error(data.error || `Error ${res.status}`);
+  if (!res.ok) throw Object.assign(new Error(data.error || `Error ${res.status}`), { status: res.status });
   return data;
 }
 export function toast(msg, err = false) {

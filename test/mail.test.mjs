@@ -2,7 +2,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import * as XLSX from 'xlsx';
-import { addresses, CASES, caseOf, dayText, deal, isNameHead, isPhoneHead, mailFile, mailHtml, mailLink, mailParts, mailText, nextMorning, phoneOf, readNames, regionOf, sameFirm, showAddresses, subjectOf, timeText } from '../public/js/mail.js';
+import { addresses, CASES, caseOf, dayText, deal, freeOf, isNameHead, isPhoneHead, mailFile, mailHtml, mailLink, mailParts, mailText, nextMorning, phoneOf, readNames, regionOf, sameFirm, showAddresses, subjectOf, timeText } from '../public/js/mail.js';
 import { compound, msgFile } from '../public/js/outlook.js';
 import { readList } from '../public/js/parser.js';
 
@@ -34,7 +34,10 @@ test('a technician for every e-mail, at random and nobody twice', () => {
   const used = { 1000000100: '2026-12-20', 1000000101: '2026-12-18', 1000000102: '2026-12-21', 1000000103: '2026-12-19' };
   for (let i = 0; i < 20; i++) { const d = of(deal(S(4), L, { used })).map((p) => p.name); assert.deepEqual(d.slice(0, 2).sort(), ['Afro 5', 'Afro 6']); assert.deepEqual(d.slice(2), ['Afro 2', 'Afro 4']); }
   assert.deepEqual(of(deal(S(1), L, { busy: L.slice(0, 5).map((n) => n[1]) })).map((p) => p.name), ['Afro 6']);
-  const many = {}; for (const p of deal(S(14), L).values()) many[p.name] = (many[p.name] || 0) + 1; assert.deepEqual(Object.values(many).sort(), [2, 2, 2, 2, 3, 3]); // more sites than people: in turns
+  // somebody who has a TCR open is never picked, and nobody is picked twice: a site without a technician is right, one with a held technician is a violation
+  const some = deal(S(14), L); assert.equal(some.size, 6); assert.equal(new Set(of(some).map((p) => p.phone)).size, 6); assert.deepEqual([...some.keys()], S(6).map((s) => s.id));
+  const held = L.slice(0, 5).map((n) => n[1]); assert.deepEqual(of(deal(S(3), L, { held })).map((p) => p.name), ['Afro 6']); assert.equal(deal(S(2, 'Nile'), L, { held: ['1000000501'] }).size, 0);
+  assert.equal(freeOf(L, []), 10); assert.equal(freeOf(L, held), 5); assert.equal(freeOf(L, [...held, '1000000300']), 5); // the office's people are not counted
   // a company for each site; no company, or one that is not in the list: anybody of the contractors, and not the office's people
   assert.deepEqual(of(deal([...S(2), ...S(1, 'red')], L)).map((p) => p.firm), ['Afro', 'Afro', 'RED']); assert.ok(!sameFirm('Afro', 'Afrotel'));
   for (const from of ['', undefined, 'New Co']) { const all = new Set(); for (let i = 0; i < 80; i++) for (const p of deal(S(3, from).map((s) => ({ ...s, from })), L).values()) all.add(p.firm); assert.deepEqual([...all].sort(), ['Afro', 'Nile', 'RED']); }
