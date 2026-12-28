@@ -86,6 +86,12 @@ export function loopPage(x) {
     const H = D.held; if (!H?.list.length) return ''; const who = new Set(H.list.map((h) => h.who)).size > 1, days = [...new Set(H.list.map((h) => h.day))];
     return `<div class="card lph2"><button class="lphb" data-people aria-expanded="${people}"><b>${x.plural(H.list.length, 'technician')} held</b> <span class="muted">Their TCR is not closed yet, so nobody of the team can use them on another site.</span> <b class="${H.free < 30 ? 'flag' : ''}">${H.free} free</b><i>${people ? '▴' : '▾'}</i></button>${!people ? '' : days.map((d) => { const L = H.list.filter((h) => h.day === d && h.can); return `<div class="lphd"><div class="sec">${dayWord(d)}</div>${L.length > 1 ? `<button class="btn ghost" data-freeday="${d}">All ${L.length} are closed</button>` : ''}</div>${H.list.filter((h) => h.day === d).map((h) => `<div class="lphr"><b dir="auto">${esc(h.name || 'A technician')}</b><span>${x.sidHtml(h.site)} <small class="muted">${h.kind === 'mail' ? 'CR e-mails page' : { open: 'TCR open', later: 'Scheduled', asked: 'Asked, no answer', problem: 'Not opened by the NOC' }[h.tcr] || 'Not sent yet'}${who ? ` · ${esc(h.who)}` : ''}</small></span>${h.can ? `<button class="btn ghost" data-free="${esc(h.id)}">It is closed</button>` : ''}</div>`).join('')}`; }).join('')}</div>`;
   }
+  // sites that are in this day without being in its plan: added by hand, or left over from a plan that was changed or deleted while their e-mail waits in Outlook
+  function extraHtml(J) {
+    const A = J.filter((j) => j.added), G = J.filter((j) => j.gone && j.tcr === 'later'), day = x.day() || last(), names = (L) => L.map((j) => esc(j.site_id)).join(', ');
+    return (A.length ? `<div class="lpk" style="margin:0 0 12px"><b>${x.plural(A.length, 'site')} added by hand, not in the plan</b> <span class="muted">${names(A)}</span><div><button class="btn" data-out>Take ${A.length === 1 ? 'it' : 'them'} out</button></div></div>` : '')
+      + (G.length ? `<div class="lpk" style="margin:0 0 12px"><b class="flag">⚠ ${x.plural(G.length, 'e-mail')} to delete from the Outbox of Outlook</b> <span class="muted">${names(G)}. ${G.length === 1 ? 'This site is' : 'These sites are'} not in the plan, but the TCR e-mail waits there and leaves at 8:00 AM.${D.days.includes(day) ? '' : ' Upload the right plan first: a site that is in it keeps its e-mail.'}</span>${D.days.includes(day) ? '<div><button class="btn" data-emptied>I deleted them</button></div>' : ''}</div>` : '');
+  }
   function draw() {
     if (!x.here()) return;
     const d = x.day(), J = D.jobs.filter(inDay); if (!groups().some(([k]) => k === show)) show = 'all'; // the other day has other numbers
@@ -93,6 +99,7 @@ export function loopPage(x) {
       ${d && J.length ? `<div class="lpd">The TCR e-mails of ${x.dayName(d) === 'Tomorrow' ? 'tomorrow' : esc(x.fullDay(d))} leave at <b>8:00 AM on ${esc(x.fullDay(d))}</b>. Today's sites are not touched from here.${D.seen?.mode === 'review' ? ' In "Review first" they wait for you on the Send sheet of Excel.' : ''}</div>` : ''}
       ${J.length ? `<div class="lpg${d ? ' prep' : ''}">${countsOf(J, groups()).map((g) => `<button class="lpq ${g.k === show ? 'on' : ''}${g.n ? '' : ' zero'}" data-g="${g.k}" style="--c:${g.c}"><b class="num">${g.n}</b><span>${g.l}</span></button>`).join('')}</div>` : ''}
       ${D.taken.filter(inDay).length ? `<div class="flag" style="margin-bottom:12px">⚠ Not here, because somebody else's loop has ${D.taken.filter(inDay).length === 1 ? 'it' : 'them'} already: ${D.taken.filter(inDay).map((s) => `${esc(s.site_id)} (${esc(s.who)})`).join(', ')}. One TCR goes out for a site, not two.</div>` : ''}
+      ${x.look() ? '' : extraHtml(J)}
       ${old().length ? `<div class="lpk" style="margin:0 0 12px"><b>${x.plural(old().length, 'TCR')} of the days before not closed yet</b> <span class="muted">${old().map((j) => esc(j.site_id)).join(', ')}. Not in today's plan, so no e-mail goes for ${old().length === 1 ? 'it' : 'them'} today. Close on the CRs sheet of Excel${x.look() ? '' : ', or, if somebody goes there today, ask for a new TCR'}.</span>${x.look() ? '' : '<div><button class="btn" data-again>Ask again today</button></div>'}</div>` : ''}
       ${heldHtml()}
       <div class="toolbar"><input class="input" id="lpFind" placeholder="Find a site" value="${esc(q)}" autocapitalize="characters"><button class="chip ${show === 'all' ? 'on' : ''}" data-g="all">All ${J.length}</button>${x.look() ? '' : '<button class="btn ghost" data-adding>+ Add sites</button>'}</div>
@@ -130,8 +137,16 @@ export function loopPage(x) {
       await post({ freed: L.map((h) => h.id) }); draw();
     }));
     on('[data-again]', async () => {
-      const L = old(); if (!confirm(`Ask for a new TCR today for ${x.plural(L.length, 'site')}?\n\n${L.map((j) => j.site_id).join('\n')}`)) return;
+      const L = old(); if (!confirm(`Add ${x.plural(L.length, 'older site')} to today?\n\n${L.map((j) => j.site_id).join('\n')}\n\nEach one gets a new TCR e-mail today, beside the ${x.plural(D.jobs.filter((j) => j.day === D.today && !j.gone).length, 'site')} of today. Only for sites somebody goes to today.`)) return;
       const r = await post({ again: L.map((j) => `${j.day}|${j.site_key}`) }); toast(`${x.plural(r.n, 'site')} added to today`); draw();
+    });
+    on('[data-out]', async () => {
+      const day = x.day() || last(), L = D.jobs.filter((j) => j.added && j.day === day); if (!confirm(`Take ${x.plural(L.length, 'site')} out of this day?\n\n${L.map((j) => j.site_id).join('\n')}`)) return;
+      const r = await post({ out: day }); toast(r.later ? `Out of the day. Now delete ${x.plural(r.later, 'e-mail')} from the Outbox of Outlook` : `${x.plural(r.n, 'site')} taken out`); draw();
+    });
+    on('[data-emptied]', async () => {
+      const day = x.day() || last(), L = D.jobs.filter((j) => j.gone && j.tcr === 'later' && j.day === day); if (!confirm(`Did you delete the TCR e-mails of these sites from the Outbox of Outlook?\n\n${L.map((j) => j.site_id).join('\n')}`)) return;
+      const r = await post({ emptied: day }); toast(`${x.plural(r.n, 'site')} out of the loop`); draw();
     });
     on('[data-adding]', () => { adding = !adding; draw(); });
     on('[data-add]', async () => { const r = await post({ add: { sites: latinDigits($('lpNew').value), kind: $('lpKind').value, day: $('lpDay').value } }); adding = false; toast(`${x.plural(r.n, 'site')} added${r.n < r.of ? ` · ${r.of - r.n} already there` : ''}`); if (r.day === x.day() || (!x.day() && r.day <= last())) draw(); else openDay(r.day); });

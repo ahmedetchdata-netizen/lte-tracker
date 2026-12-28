@@ -9,6 +9,7 @@
     "test:loop": "node test/loop.mjs",
     "test:two": "node test/two.mjs",
     "test:held": "node test/held.mjs",
+    "test:remove": "node test/remove.mjs",
     "build": "node scripts/embed.mjs",
     "deploy": "node scripts/embed.mjs && wrangler deploy -c wrangler.files.toml && wrangler deploy",
     "dev": "node scripts/embed.mjs && wrangler dev"

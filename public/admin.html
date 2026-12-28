@@ -184,7 +184,7 @@
   .tsee { overflow-x: auto; margin: 6px 0; } .tsee table { border-collapse: collapse; font-size: 12.5px; white-space: nowrap; } .tsee th, .tsee td { text-align: start; padding: 5px 14px 5px 0; border-bottom: 1px solid var(--grid); max-width: 320px; overflow: hidden; text-overflow: ellipsis; } .tsee th { color: var(--ink2); font-weight: 600; }
   .plan-list { display: grid; }
   .plan-list > div { display: flex; align-items: center; gap: 12px; padding: 9px 0; border-bottom: 1px solid var(--grid); }
-  .plan-list > div:last-child { border: 0; } .plan-list .nm { flex: 1; min-width: 0; }
+  .pl-b { display: flex; gap: 8px; flex-wrap: wrap; justify-content: flex-end; } .pl-off b { color: var(--ink2); font-weight: 600; } .plan-list > div:last-child { border: 0; } .plan-list .nm { flex: 1; min-width: 0; }
 
   /* ---------- phone ---------- */
   @media (max-width: 860px) {
@@ -401,7 +401,7 @@ async function load(quiet) {
   } catch (e) { if (!quiet) toast(e.message, true); }
 }
 function readHist(h, now) { // now = the day of the current plan
-  hist = { days: h.days.filter((d) => d.day === now || (d.day < now && h.sites[d.day])), scope: h.scope, sites: {} };
+  hist = { removed: h.removed || [], days: h.days.filter((d) => d.day === now || (d.day < now && h.sites[d.day])), scope: h.scope, sites: {} };
   ahead = h.days.filter((d) => d.day > now);
   for (const d of h.days) {
     hist.sites[d.day] = JSON.parse(h.sites[d.day] || '[]').map(([site_key, tab_key, kind, site_id, supplier, region, owner, action, status, text, created_at, author, id]) =>
@@ -1154,15 +1154,34 @@ function uploadView() {
   if (mustPw()) { $('view').innerHTML = `<div class="card" style="max-width:520px"><b>First choose your own password</b><div class="muted" style="margin:8px 0 14px">Your plans and your e-mail loop open with it, so it cannot stay 1234.</div><button class="btn primary" id="upPw">Change my password</button></div>`; $('upPw').onclick = () => { go('set'); $('op').focus(); }; return; }
   $('view').innerHTML = `<div class="drop" id="drop">${svg('upload', 34)}<h3 style="margin:12px 0 6px">Drop a plan here: today's, or tomorrow's to prepare it</h3>
     <div class="muted">or click to choose the file · any tabs, any columns, in any order: you see what was read before it is uploaded</div></div>${looking.of ? `<div class="flag" style="margin-top:12px">What you upload here becomes the plan of ${esc(whose())}, not yours.</div>` : ''}<div id="preview" style="margin-top:16px"></div>
-    ${hist?.days.length && (boss || ownPlans()) ? `<div class="card" style="margin-top:16px"><div class="card-head"><span class="card-title">All plans</span><span class="card-sub">the sheet of each day with its feedback</span></div>
-      <div class="plan-list">${[...hist.days, ...ahead].reverse().map((p) => `<div><div class="nm"><b>${weekday(p.day)} ${dayLabel(p.day)}</b>${isAhead(p.day) ? ' <span class="flag">in preparation</span>' : p.day === live.plan.day ? ' <span class="flag" style="color:var(--good)">the current plan</span>' : ''}<div class="muted" style="font-size:12.5px">${esc(p.filename)} · ${plural((hist.sites[p.day] || []).length, 'site')}</div></div><button class="btn ghost" data-exp="${p.id}">⇩ Export</button></div>`).join('')}</div></div>` : ''}`;
+    ${(hist?.days.length || hist?.removed.length) && (boss || ownPlans()) ? `<div class="card" style="margin-top:16px"><div class="card-head"><span class="card-title">All plans</span><span class="card-sub">the sheet of each day with its feedback</span></div>
+      <div class="plan-list">${[...hist.days, ...ahead].reverse().map((p) => `<div><div class="nm"><b>${weekday(p.day)} ${dayLabel(p.day)}</b>${isAhead(p.day) ? ' <span class="flag">in preparation</span>' : p.day === live.plan?.day ? ' <span class="flag" style="color:var(--good)">the current plan</span>' : ''}<div class="muted" style="font-size:12.5px">${esc(p.filename)} · ${plural((hist.sites[p.day] || []).length, 'site')}</div></div><div class="pl-b"><button class="btn ghost" data-exp="${p.id}">⇩ Export</button><button class="btn ghost" data-del="${p.day}" aria-label="Delete the plan of ${dayLabel(p.day)}">✕ Delete</button></div></div>`).join('')}${
+        hist.removed.filter((r) => ![...hist.days, ...ahead].some((d) => d.day === r.day)).reverse().map((r) => `<div class="pl-off"><div class="nm"><b>${weekday(r.day)} ${dayLabel(r.day)}</b> <span class="flag">deleted</span><div class="muted" style="font-size:12.5px">${esc(r.filename)} · ${plural(r.n, 'site')} · deleted ${when(r.at)}</div></div><div class="pl-b"><button class="btn ghost" data-back="${r.day}">↺ Put it back</button></div></div>`).join('')}</div></div>` : ''}`;
   const d = $('drop');
   d.onclick = () => $('file').click();
   d.ondragover = (e) => { e.preventDefault(); d.classList.add('over'); };
   d.ondragleave = () => d.classList.remove('over');
   d.ondrop = (e) => { e.preventDefault(); d.classList.remove('over'); if (e.dataTransfer.files[0]) readPlan(e.dataTransfer.files[0]); };
+  $('view').querySelectorAll('[data-del]').forEach((b) => b.onclick = () => dropPlan(b, b.dataset.del));
+  $('view').querySelectorAll('[data-back]').forEach((b) => b.onclick = async () => {
+    b.disabled = true; try { await api('/api/admin/plan/remove', { method: 'POST', body: { day: b.dataset.back, restore: 1, line: looking.of || ME.to } }); toast(`The plan of ${dayLabel(b.dataset.back)} is back`); await load(); uploadView(); } catch (e) { toast(e.message, true); b.disabled = false; }
+  });
   $('view').querySelectorAll('[data-exp]').forEach((b) => b.onclick = () => exportPlan(Number(b.dataset.exp)));
   if (pending?.parsed) showPreview();
+}
+// a wrong plan goes away for everybody. First it says what hangs on it: above all the e-mails that Outlook has already
+async function dropPlan(btn, d) {
+  const ask = (more) => api('/api/admin/plan/remove', { method: 'POST', body: { day: d, line: looking.of || ME.to, ...more } }), few = (L) => `${L.slice(0, 6).join(', ')}${L.length > 6 ? ` and ${L.length - 6} more` : ''}`;
+  btn.disabled = true;
+  try {
+    const p = await ask({}), say = [`Delete the plan of ${fullDay(d)}?`, `${p.file} · ${plural(p.sites, 'site')}${p.added.length ? ` · with ${plural(p.added.length, 'site')} you added to the e-mail loop: ${few(p.added)}` : ''}`,
+      p.current && (p.before ? `Until you upload another one, the companies see the plan of ${dayLabel(p.before)}.` : 'Until you upload another one, the companies see no plan of today.'),
+      p.later.length && `⚠ ${plural(p.later.length, 'TCR e-mail')} of this day ${p.later.length === 1 ? 'is' : 'are'} in the Outbox of Outlook already. This page cannot take them out. A site that is in the new plan keeps its e-mail; delete the others from the Outbox yourself.`,
+      p.open.length && `⚠ ${plural(p.open.length, 'TCR')} of this day ${p.open.length === 1 ? 'was' : 'were'} asked for or opened: ${few(p.open)}. Deleting the plan does not close ${p.open.length === 1 ? 'it' : 'them'}.`,
+      p.reports && `The reports of ${plural(p.reports, 'site')} come back when the site is in the new plan of this day.`, 'You can put it back until another plan is uploaded for this day.'];
+    if (!confirm(say.filter(Boolean).join('\n\n'))) return;
+    await ask({ sure: p.id }); if (day === d) { day = null; history.replaceState({ v: view, day }, ''); } toast(`The plan of ${dayLabel(d)} is deleted. Upload the right one here`); await load(); uploadView(); scrollTo(0, 0);
+  } catch (e) { toast(e.message, true); } finally { btn.disabled = false; }
 }
 $('file').onchange = () => { if ($('file').files[0]) { go('upload'); readPlan($('file').files[0]); } $('file').value = ''; };
 $('goUpload').onclick = () => { go('upload'); if (!mustPw()) $('file').click(); };

@@ -166,6 +166,8 @@ sites of both in one list. CR and access are kept once per site, and a site is i
 
 Nobody has two TCRs open. A technician is held (`src/held.js`) from the moment they are chosen until the TCR on their name is closed, whoever of the team asked for it: no loop and no e-mail of the CR e-mails page takes them for another site, and the server refuses it. When nobody is free the site waits without a name. "Technicians held" on the loop page lists them; one whose TCR was closed without Excel hearing of it is freed there. Test: `npm run test:held`.
 
+A plan is deleted on the Upload page (`src/remove.js`): the day goes with every sheet uploaded for it, and the plan of the day before is the current one until another is uploaded. The plans move to `removed_plans` and can be put back until the day gets another plan, which takes over the reports and requests of that day. A TCR e-mail that waits in the Outbox cannot be taken out from here: the loop page names the sites. Test: `npm run test:remove`.
+
 New names in a plan get an account on upload (default password 1234). The limit is on the server: an owner's login is never sent another owner's site.
 
 The owner belongs to the site, not to the company, and stays with it over the days (table `site_owner`). In order: the owner the admin chose for the

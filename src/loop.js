@@ -131,7 +131,7 @@ async function keyed(req, env, x) { // whose Excel file this is
 export async function wait(req, env, x) {
   const user = await keyed(req, env, x); if (!user) return plain('KEY\n', 401);
   const m = /^LTE1\t(\d{1,2})\n/.exec(await req.text()); if (!m) return plain('WHAT\n', 400);
-  const state = async () => JSON.stringify(await env.DB.prepare(`SELECT (SELECT MAX(id) FROM plans) p, (SELECT MAX(id) FROM feedback) f, (SELECT v FROM settings WHERE k = ?1) o,
+  const state = async () => JSON.stringify(await env.DB.prepare(`SELECT (SELECT COUNT(*) || '/' || MAX(id) FROM plans) p, (SELECT MAX(id) FROM feedback) f, (SELECT v FROM settings WHERE k = ?1) o,
     (SELECT MAX(updated_at) FROM clearance WHERE updated_by <> 'Outlook') c, (SELECT SUM(skip) || '/' || SUM(added) FROM loop WHERE who = ?2) l`).bind('loop:' + user.username, user.username).first());
   const was = await state(), STEP = 5;
   for (let s = Math.min(+m[1], 90); s > 0; s -= STEP) {
@@ -181,6 +181,16 @@ export async function loopAdmin(method, req, env, x, me, own, reader = me) { // 
   }
   if (b.unlink && set.hash) { await env.DB.prepare('DELETE FROM settings WHERE k=?').bind('loop_key:' + set.hash).run(); delete set.hash; await x.putSetting(env, k, set); }
   if (b.skip) await env.DB.prepare('UPDATE loop SET skip=?, updated_at=? WHERE day=? AND site_key=? AND who=?').bind(b.skip.on ? 1 : 0, x.now(), String(b.skip.day), String(b.skip.key), me.username).run();
+  if (b.out && String(b.out) >= cairoDay()) { // the sites written in by hand leave the day again. One whose e-mail is in the Outbox stays, as a site that is not planned any more
+    const r = await env.DB.batch([env.DB.prepare("DELETE FROM loop WHERE who=?1 AND day=?2 AND added=1 AND tcr=''").bind(me.username, String(b.out)), env.DB.prepare('UPDATE loop SET added=0, updated_at=?3 WHERE who=?1 AND day=?2 AND added=1').bind(me.username, String(b.out), x.now())]);
+    return json({ ok: true, n: r[0].meta.changes + r[1].meta.changes, later: r[1].meta.changes });
+  }
+  if (b.emptied) { // their e-mails were deleted from the Outbox: nothing was asked for, so they leave the loop and their technicians are free
+    const { jobs, days } = await jobsOf(env, x, me.username, own), L = jobs.filter((j) => j.day === String(b.emptied) && j.gone && j.tcr === 'later' && days.includes(j.day)); if (!L.length) return fail('There is none left', 404);
+    const ids = JSON.stringify(L.map((j) => j.site_key)), said = JSON.stringify(Object.fromEntries(L.map((j) => [`m|${j.day}|${j.site_key}|${j.phone}`, x.now()])));
+    await env.DB.batch([env.DB.prepare("DELETE FROM loop WHERE who=? AND day=? AND added=0 AND tcr='later' AND site_key IN (SELECT value FROM json_each(?))").bind(me.username, String(b.emptied), ids), env.DB.prepare(`INSERT INTO settings (k, v) VALUES ('freed', ?1) ON CONFLICT(k) DO UPDATE SET v = json_patch(v, ?1)`).bind(said)]);
+    return json({ ok: true, n: L.length });
+  }
   if (b.freed) { // the TCR of a day that is over was closed, and Excel did not hear of it: the person can be asked for again
     const ids = new Set([b.freed].flat().map(String)), L = (await heldOf(env, x)).list.filter((h) => ids.has(h.id)); if (!L.length) return fail('This person is free already', 404);
     const other = own !== null && L.find((h) => h.who !== me.username); if (other) return fail(`Only ${other.display} can say this`, 403);

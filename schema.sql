@@ -21,6 +21,16 @@ CREATE TABLE IF NOT EXISTS plan_files (
   b64 TEXT NOT NULL,
   PRIMARY KEY (plan_id, part)
 );
+-- plans that were deleted (src/remove.js): kept as they were, so a wrong press can be undone. Their sites, files and reports stay under the plan's id
+CREATE TABLE IF NOT EXISTS removed_plans (
+  id INTEGER PRIMARY KEY,
+  filename TEXT NOT NULL,
+  uploaded_at TEXT NOT NULL,
+  uploaded_by TEXT NOT NULL,
+  summary TEXT NOT NULL,              -- as in plans; $.over = another plan was uploaded for this day since then
+  removed_at TEXT NOT NULL,
+  removed_by TEXT NOT NULL
+);
 CREATE TABLE IF NOT EXISTS sites (
   plan_id INTEGER NOT NULL,
   site_key TEXT NOT NULL,             -- tab key + ':' + site code

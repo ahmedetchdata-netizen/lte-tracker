@@ -3,6 +3,7 @@ import STATIC from './static.js';
 import { keepPhoto, servePhoto, takeWaiting, withLinks } from './photos.js';
 import { cairoDay, fromDay, gateOf, guessDay, guessStatus, headRank, isDay, isHidden, ownerIn, people, SHEET } from '../public/js/shared.js';
 import { loopAdmin, ROWS, sync, wait } from './loop.js';
+import { removedOf, removePlan, takeOver } from './remove.js';
 import { clashes, GUARD, heldOf, numbers } from './held.js';
 import { addresses, CASES, phoneOf, showAddresses } from '../public/js/mail.js';
 const DEFAULT_PASSWORD = '1234';
@@ -165,12 +166,11 @@ async function planOf(env, day, line = '') {
   if (p) { p.summary = JSON.parse(p.summary); p.base = p.summary.baseId || p.id; p.day = p.summary.day; p.line = line; }
   return p;
 }
+const ownerRows = async (env, id) => realOwners((await env.DB.prepare('SELECT kind, site_id, supplier, data FROM sites WHERE plan_id=?').bind(id).all()).results.map((r) => ({ j: `${r.kind}:${r.site_id}`, u: r.supplier, o: ownerIn(JSON.parse(r.data)) }))); // who the sheet of a plan names for its sites
 async function currentPlan(env, line = '') {
   const p = await planOf(env, null, line);
   if (p?.summary.wait) { // its day has started: what it says about the owners of sites that were in the plan before it too counts from now on
-    const { results } = await env.DB.prepare('SELECT kind, site_id, supplier, data FROM sites WHERE plan_id=?').bind(p.id).all();
-    const rows = realOwners(results.map((r) => ({ j: `${r.kind}:${r.site_id}`, u: r.supplier, o: ownerIn(JSON.parse(r.data)) })));
-    await env.DB.batch([...ownerStatements(env, rows, p.day, await setting(env, 'managers', {})), env.DB.prepare("UPDATE plans SET summary = json_remove(summary, '$.wait') WHERE id=?").bind(p.id)]);
+    await env.DB.batch([...ownerStatements(env, await ownerRows(env, p.id), p.day, await setting(env, 'managers', {})), env.DB.prepare("UPDATE plans SET summary = json_remove(summary, '$.wait') WHERE id=?").bind(p.id)]);
     delete p.summary.wait;
   }
   return p;
@@ -244,10 +244,11 @@ async function linesOf(env, me) {
   if (me.role !== 'owner') return { line: '', to: '' };
   const { results } = await env.DB.prepare(`SELECT v->>'owner' o FROM settings WHERE k IN (SELECT 'loop:' || username FROM users WHERE role='admin')`).all();
   if (results.some((r) => loginName(r.o) === me.username)) return { line: '', to: '' };
-  const has = await env.DB.prepare(`SELECT 1 FROM plans WHERE ${LINE}=? LIMIT 1`).bind(me.username).first();
+  // also while their only plan is deleted: they do not fall back to the office's plans, and neither does their e-mail loop
+  const has = await env.DB.prepare(`SELECT 1 FROM plans WHERE ${LINE}=?1 UNION ALL SELECT 1 FROM removed_plans WHERE ${LINE}=?1 LIMIT 1`).bind(me.username).first();
   return { line: has ? me.username : '', to: me.username };
 }
-const LEND = { setting, putSetting, now, DAY, LINE, linesOf, clearanceStatement, ownOf, firstPassword, randHex, json, fail, currentPlan, loginName }; // what src/loop.js uses of this file
+const LEND = { setting, putSetting, now, DAY, LINE, linesOf, clearanceStatement, ownOf, firstPassword, randHex, json, fail, currentPlan, loginName, planOf, ownerRows, ownerStatements }; // what src/loop.js and src/remove.js use of this file
 
 async function handle(req, env) {
   const url = new URL(req.url);
@@ -283,7 +284,7 @@ async function handle(req, env) {
   if (path === '/api/me') {
     return json({ username: me.username, display: me.display, role: me.role, defaultPassword: await firstPassword(me), upload: me.role !== 'supplier', ...(me.role === 'supplier' ? {} : await linesOf(env, me)),
       // the admin can look into the panel of everybody who has plans of their own
-      ...(me.role === 'admin' ? { lines: (await env.DB.prepare(`SELECT username, display FROM users WHERE role='owner' AND username IN (SELECT ${LINE} FROM plans) ORDER BY display`).all()).results } : {}) });
+      ...(me.role === 'admin' ? { lines: (await env.DB.prepare(`SELECT username, display FROM users WHERE role='owner' AND username IN (SELECT ${LINE} FROM plans UNION SELECT ${LINE} FROM removed_plans) ORDER BY display`).all()).results } : {}) });
   }
 
   if (path === '/api/password' && method === 'POST') {
@@ -429,9 +430,16 @@ async function handle(req, env) {
 
   // ---------------- admin, and owners for their own sites ----------------
   if (!path.startsWith('/api/admin/')) return fail('Not found', 404);
-  const OWNER_MAY = ['overview', 'history', 'requests', 'clearance', 'request', 'scope', 'mail', 'mails', 'loop', 'plan', 'export'];
+  const OWNER_MAY = ['overview', 'history', 'requests', 'clearance', 'request', 'scope', 'mail', 'mails', 'loop', 'plan', 'plan/remove', 'export'];
   if (me.role !== 'admin' && !(me.role === 'owner' && OWNER_MAY.includes(path.slice(11)))) return fail('Admins only', 403);
 
+  // a wrong plan goes, with every sheet of its day; or comes back
+  if (path === '/api/admin/plan/remove' && method === 'POST') {
+    const b = await req.json().catch(() => ({}));
+    if (me.role !== 'admin' && await firstPassword(me)) return fail('Choose your own password first (Settings)', 403);
+    if (to !== line || b.line !== to) return fail('This page is out of date. Refresh it, then try again', 409); // an owner without plans of their own looks at the office's
+    return removePlan(env, LEND, me, line, b);
+  }
   if (path === '/api/admin/plan' && method === 'POST') {
     const body = await req.json().catch(() => null);
     if (!body || !Array.isArray(body.tabs) || !body.fileB64) return fail('Upload is missing the file or its tabs');
@@ -483,6 +491,7 @@ async function handle(req, env) {
       created = accounts.fresh;
       // Progress already written in the sheet, when the admin asks to count it: the feedback of sites nobody reported here
       const base = same ? same.base : planId;
+      if (!same) stmts.push(...await takeOver(env, LEND, to, day, planId));
       stmts.push(env.DB.prepare('DELETE FROM feedback WHERE plan_id=? AND author=?').bind(base, SHEET)); // read again from the new sheet
       if (body.sheetFeedback && !ahead) { // nothing was done yet on a day to come
         const said = all.filter((r) => cleanText(r.p, 1000)).map((r) => ({ k: r.k, s: r.s, u: r.u, st: guessStatus(r.p), t: cleanText(r.p, 1000) }));
@@ -547,7 +556,7 @@ async function handle(req, env) {
       GROUP BY d.key`).bind(JSON.stringify(days.map(({ id, day, base, heads }) => ({ id, day, base, region: namesOf('region', heads), action: namesOf('action', heads) }))), here, line && as.display).all() : { results: [] };
     const { results: scope } = await env.DB.prepare(`SELECT c.site_key, c.kind, c.site_id, c.supplier, c.region, COALESCE(o.owner, '') owner, c.action, c.status, c.text, c.updated_at
       FROM scope c LEFT JOIN site_owner o ON o.site_key = c.site_key WHERE ?1 IS NULL OR o.owner IN (SELECT value FROM json_each(?1))`).bind(own).all();
-    return json({ scope, days: days.reverse().map(({ heads, ...d }) => d), sites: Object.fromEntries(results.map((r) => [r.day, r.sites])) });
+    return json({ removed: line === to ? await removedOf(env, LEND, line) : [], scope, days: days.reverse().map(({ heads, ...d }) => d), sites: Object.fromEntries(results.map((r) => [r.day, r.sites])) });
   }
 
   // requests from suppliers: every open one, and the latest answered ones; what was set on each site; and the newest report (fid),
