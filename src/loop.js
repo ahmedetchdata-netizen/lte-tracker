@@ -98,7 +98,7 @@ export async function takeStates(env, x, who, states) {
     // the panel knows one CR and one access for each site: a late answer about the day before does not take the place of what is known of a later day
     const k = clear.get(r.site_key); if (k?.cr_day > r.day) delete c.cr; if (k?.access_day > r.day) delete c.access;
     if (Object.keys(c).length) stmts.push(x.clearanceStatement(env, [{ k: r.site_key, ...c }], r.day, 'Outlook'));
-    if (!r.tcr && ['later', 'asked'].includes(next.tcr)) stmts.push(env.DB.prepare('INSERT INTO mails (site_key, site_id, supplier, cr, name, phone, day, created_at, created_by) VALUES (?,?,?,?,?,?,?,?,?)').bind(r.site_key, r.site_id, r.sbc, r.cr, r.name, r.phone, r.day, at, who));
+    if (!r.tcr && ['later', 'asked'].includes(next.tcr)) stmts.push(env.DB.prepare('INSERT INTO mails (site_key, site_id, supplier, cr, name, phone, day, created_at, created_by) SELECT ?1,?2,?3,?4,?5,?6,?7,?8,?9 WHERE NOT EXISTS (SELECT 1 FROM mails WHERE site_key=?1 AND phone=?6 AND day=?7 AND created_by=?9)').bind(r.site_key, r.site_id, r.sbc, r.cr, r.name, r.phone, r.day, at, who));
   }
   for (let i = 0; i < stmts.length; i += 100) await env.DB.batch(stmts.slice(i, i + 100));
 }
