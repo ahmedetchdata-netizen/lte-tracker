@@ -1,0 +1,51 @@
+# Builds the PDF editor in pdf-editor/ on Windows, installs it there and tests the installed program.
+name: Qalam
+
+on:
+  push:
+    paths: ["pdf-editor/**", ".github/workflows/qalam.yml"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  windows:
+    runs-on: windows-latest
+    timeout-minutes: 40
+    defaults:
+      run:
+        working-directory: pdf-editor
+        shell: bash
+    env:
+      PYTHONUTF8: "1"
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install -r requirements.txt pytest pyinstaller==6.22.3 pefile
+      - name: Tesseract and NSIS
+        run: choco install -y --no-progress tesseract nsis
+      - name: Build
+        run: python packaging/build.py --tesseract "C:/Program Files/Tesseract-OCR"
+      - name: Unit and interface tests
+        run: PATH="$PWD/build/tesseract:$PATH" python -m pytest -q tests
+      - name: Install and self-test
+        shell: pwsh
+        env:
+          QT_QPA_PLATFORM: windows
+        run: |
+          Start-Process -Wait dist/Qalam-Setup.exe /S
+          $exe = "$env:LOCALAPPDATA/Programs/Qalam/Qalam.exe"
+          Start-Process -Wait $exe "--self-test", "$PWD/dist/self-test.json"
+          Get-Content -Encoding utf8 dist/self-test.json
+          if (-not (Get-Content -Raw dist/self-test.json | ConvertFrom-Json).ok) { exit 1 }
+          Start-Process -Wait "$env:LOCALAPPDATA/Programs/Qalam/Uninstall.exe" /S
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: Qalam-Setup
+          path: |
+            pdf-editor/dist/Qalam-Setup.exe
+            pdf-editor/dist/self-test.json*
