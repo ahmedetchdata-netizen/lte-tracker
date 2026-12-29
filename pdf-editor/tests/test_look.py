@@ -156,8 +156,7 @@ def printed(folder, soft, ink, grain):
 @pytest.mark.parametrize("soft,ink,grain", [(0.4, 20, 2), (1.6, 95, 5), (2.4, 60, 9)])
 def test_scan_keeps_its_ink(app, tmp_path, soft, ink, grain):
     d = printed(tmp_path, soft, ink, grain)
-    words = [w for w in ("received", "4870", "notice") if any(w in ln.text.split() for ln in d.lines(0))]
-    assert len(words) > (1 if grain > 6 else 2)       # reading is tested elsewhere
+    words = "received", "4870", "notice"
     for word in words:
         ln, p, q = find(d, word)
         r = pagetext.area(ln, p, q) + (-3, -2, 3, 2)

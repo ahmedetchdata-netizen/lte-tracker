@@ -7,6 +7,7 @@ line of its own; that sheet is read in one go.
 from __future__ import annotations
 
 import re
+from collections import Counter
 from concurrent.futures import ThreadPoolExecutor
 
 import numpy as np
@@ -185,6 +186,8 @@ def _read_cells(crops, flat, lang, dpi, cancel, folder) -> list:
             rows = pick(crop, *pair)
             if _sure(rows) > _sure(got[i]) + (15 if _sure(got[i]) > 50 else 3):
                 got[i], todo[i] = rows, crop
+    codes: dict = {}
+    kept = []
     for c, rows in zip(todo, got):
         if not rows:
             continue
@@ -193,6 +196,11 @@ def _read_cells(crops, flat, lang, dpi, cancel, folder) -> list:
         rows = [r for r in rows if r]
         if len(rows) == 1:
             _settle(rows[0], c, flat, dpi)
+            codes.setdefault((id(c[0]), c[1].col), []).append((rows[0], c))
+        kept.append((c, rows))
+    for column in codes.values():
+        _same_make(column, flat, dpi)
+    for c, rows in kept:
         for ws in rows:
             for w in ws:
                 w.x, w.y = w.x + c[3], w.y + c[4]
@@ -264,22 +272,51 @@ def _line(kind, words, crop):
     return ln
 
 
-def _settle(ws, crop, flat, dpi):
-    """Let the shapes of the digits decide in codes and numbers."""
-    text = "".join(w.text for w in ws)
-    if re.search(r"[^\x21-\x7e€]", text) or not re.search(r"\d", text) or len(ws) > 2:
-        return
+def _views(crop, flat, dpi) -> list:
+    """The ink of a cell, prepared in different ways."""
     views = [1 - crop[2] / 255]
     for blur, ink in ((0, (0.8, 0.2)), (2, (0.8, 0.15)), (1, (0.7, 0.3))):
         got = _clean(flat, crop[1].rect, dpi, blur, ink)
         if got:
             views.append(1 - got[0] / 255)
+    return views
+
+
+def _become(ws, text: str):
+    """One word with this text in place of these."""
+    first, last = ws[0], max(ws, key=lambda w: w.x + w.w)
+    right, bottom = last.x + last.w, max(w.y + w.h for w in ws)
+    first.text, first.conf, first.w = text, max(min(w.conf for w in ws), 80.0), right - first.x
+    first.y = min(w.y for w in ws)
+    first.h = bottom - first.y
+    del ws[1:]
+
+
+def _same_make(column, flat, dpi):
+    """Codes in a column are of one make, such as five letters and five digits. One that came out as
+    something else was misread: its digits are looked at again."""
+    texts = ["".join(w.text for w in ws) for ws, _ in column]
+    makes = Counter((len(m[1]), len(m[2])) for m in (re.fullmatch(r"([A-Z]{2,})(\d{3,})", t) for t in texts) if m)
+    if not makes:
+        return
+    (letters, numbers), n = makes.most_common(1)[0]
+    if n < 2 or n < 0.4 * len(column):
+        return
+    for t, (ws, crop) in zip(texts, column):
+        if len(t) != letters + numbers or not t[:letters].isalpha() or not t.isascii() or t[letters:].isdigit() or min(w.conf for w in ws) > 75:
+            continue
+        end = digits.tail(_views(crop, flat, dpi), numbers)
+        if end:
+            _become(ws, t[:letters].upper() + end)
+
+
+def _settle(ws, crop, flat, dpi):
+    """Let the shapes of the digits decide in codes and numbers."""
+    text = "".join(w.text for w in ws)
+    if re.search(r"[^\x21-\x7e€]", text) or not re.search(r"\d", text) or len(ws) > 2:
+        return
+    views = _views(crop, flat, dpi)
     conf = min(w.conf for w in ws)
     new = digits.check(text, views, conf)
     if new != text or len(ws) > 1 and digits.check(text, views, 0) == new and re.fullmatch(r"[A-Z_-]+\d+", new):
-        first, last = ws[0], max(ws, key=lambda w: w.x + w.w)
-        right, bottom = last.x + last.w, max(w.y + w.h for w in ws)
-        first.text, first.conf, first.w = new, max(conf, 80.0), right - first.x
-        first.y = min(w.y for w in ws)
-        first.h = bottom - first.y
-        del ws[1:]
+        _become(ws, new)

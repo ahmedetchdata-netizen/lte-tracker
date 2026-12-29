@@ -59,6 +59,15 @@ def _letters(ink: np.ndarray) -> list:
     return [p for p, h in zip(parts, high) if h > 0.6 * max(high)] if parts else []
 
 
+def tail(views: list, n: int) -> str | None:
+    """The last n characters of a code that is known to end with n digits, or None if they do not look it."""
+    votes = [[likeness(p) for p in parts[-n:]] for parts in map(_letters, views) if len(parts) > n]
+    if not votes:
+        return None
+    mean = np.mean(votes, axis=0)
+    return "".join(str(int(m.argmax())) for m in mean) if mean.max(axis=1).min() > 0.6 else None
+
+
 def check(text: str, views: list, sure: float) -> str:
     """Correct the digits at the end of a code or number. `views` are pictures (ink 0 to 1) of
     the same cell, prepared in different ways; `sure` is Tesseract's confidence, 0 to 100."""

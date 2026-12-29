@@ -442,6 +442,24 @@ def test_rows_of_a_scan(app, tmp_path, table):
     assert [r[0] for r in d.table_text(d.lines(0), t)] == ["Code", "QX1N58936", "", "QX1N20153", "QX1W63084"]
 
 
+def test_codes_of_one_make(app):
+    """A code whose digits were taken for letters is put right by the others in its column."""
+    from qalam import ocrtable, tables
+    from qalam.ocr import Word
+    codes = "QXAWB40721", "QXANB58936", "QXALB10150"
+    d = Document.blank(1)
+    for i, t in enumerate(codes):
+        d.add_text(0, (60, 60 + 40 * i, 300, 95 + 40 * i), t, TextStyle("Arimo", 14))
+    g = scan.luminance(scan.to_array(d.pdf[0].get_pixmap(dpi=250, alpha=False).tobytes("png")).astype(np.float32))
+    k, column = 250 / 72, []
+    for i, t in enumerate(("QXAWB40721", "QXANB58936", "QXALBIOISO")):
+        cell = tables.Cell(pymupdf.Rect(50, 58 + 40 * i, 300, 96 + 40 * i) * k, i, 0)
+        got = ocrtable._clean(g, cell.rect, 250)
+        column.append(([Word(t, 0, 0, 90, 20, 25.0)], (None, cell, *got)))
+    ocrtable._same_make(column, g, 250)
+    assert [ws[0].text for ws, _ in column] == list(codes)
+
+
 def test_live_cell(win, tmp_path, table):
     """A scan that was only just read: edit a word and a cell at once."""
     f = tmp_path / "scan.png"

@@ -447,7 +447,18 @@ def _quiet(g):
     With hardly any ink to go by, Tesseract takes the grain of the paper for ink and works on
     thousands of specks for minutes."""
     import numpy as np
+
+    from .scan import blur
     paper = float(np.median(g))
+    grain = 1.4826 * float(np.median(np.abs(g - paper)))
+    if grain > 2.5:     # smoothed and faded out: a hard cut would leave specks and ragged letters
+        d = blur((paper - g).astype(np.float32), 1.2)
+        grain, deep = 1.4826 * float(np.median(np.abs(d - np.median(d)))), float(np.percentile(d[::2, ::2], 99.98))
+        if deep < max(20, 6 * grain):
+            return None
+        if (d > deep / 2).mean() > 0.01:
+            return g
+        return 255 - 255 * np.clip((d - 4 * grain) / (0.85 * deep - 4 * grain), 0, 1)
     deep = paper - float(np.percentile(g[::2, ::2], 0.02))
     if deep < 30:
         return None
