@@ -1,12 +1,11 @@
 import numpy as np
 import pymupdf
-from PySide6.QtGui import QGuiApplication, QImage
+from PySide6.QtGui import QImage
 
 from qalam import ocr, pagetext, scan, smart
 from qalam.document import Document
 from qalam.textengine import TextStyle
 
-app = QGuiApplication.instance() or QGuiApplication([])
 TEXT = "السيد المدير العام للشركة تحية طيبة وبعد\nتم توقيع العقد رقم 4587 بتاريخ 15/03/2024\nPayment is due within 30 days\nبرجاء إرسال الملف قبل نهاية الأسبوع"
 
 

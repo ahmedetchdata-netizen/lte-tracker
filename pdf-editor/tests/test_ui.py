@@ -23,7 +23,7 @@ BODY = ("اجتمع مجلس الإدارة يوم الأحد الموافق 15/
 
 @pytest.fixture(scope="session")
 def app():
-    a = QApplication.instance() or QApplication([])
+    a = QApplication.instance()
     a.setStyle("Fusion")
     ui.setup_app(a)
     return a
