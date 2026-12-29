@@ -10,10 +10,13 @@ import tempfile
 from dataclasses import replace
 from pathlib import Path
 
+import numpy as np
 import pymupdf
 
-from . import pagetext
-from .textengine import Overlay, TextStyle, fonts, is_rtl, layout
+from . import pagetext, samefont
+from .cells import CellEdits
+from .finish import pen
+from .textengine import Exact, Overlay, TextStyle, bearings, fonts, is_rtl, layout
 
 pymupdf.TOOLS.mupdf_display_errors(False)
 pymupdf.TOOLS.mupdf_display_warnings(False)
@@ -54,7 +57,7 @@ def parse_pages(spec: str, count: int) -> list:
     return out
 
 
-class Document:
+class Document(CellEdits):
     def __init__(self, pdf: pymupdf.Document, path: str | None = None):
         self.pdf, self.path = pdf, path
         self.dirty = False
@@ -237,30 +240,201 @@ class Document:
     def lines(self, n: int) -> list:
         return pagetext.extract_lines(self.pdf[n])
 
-    def style_of(self, ln) -> TextStyle:
+    def scan_look(self, n: int, ln):
+        """How a recognised line looks in its scan: (family, bold, size, how far its baseline is off, colour, finish), or None."""
+        known = self.__dict__.setdefault("_scan_looks", {})
+        key = self._sight(n, ln)
+        if key not in known:
+            known[key] = None
+            lifted = self._seen(n, ln)
+            if lifted:
+                from . import finish, fontmatch
+                k = 72 / 250
+
+                def letters(x):
+                    return min(12, sum(c.isalnum() for c in x.text))
+
+                def compare(x, among=None):
+                    return fontmatch.compare(self._seen(n, x)[2], x.text, x.rtl, among)
+                peers = [x for x in self._peers(n, ln) if self._seen(n, x)]
+                lead = ln if letters(ln) > 3 or not peers else max(peers, key=letters)
+                first = compare(lead)       # against every font there is; the others only against the likeliest of them
+                likely = sorted(first, key=lambda f: first[f].score, reverse=True)[:9]
+                mine = first if lead is ln else compare(ln, likely)
+                votes = [(first if x is lead else compare(x, likely), min(8, letters(x)) * max(0.1, self._seen(n, x)[1].clear))
+                         for x in peers]
+                look = fontmatch.choose(mine, votes, letters(ln))
+                clip, ink, _ = lifted
+                if look and 0.5 * ln.size < look.size * k < 2.2 * ln.size:
+                    style = TextStyle(look.family, look.size * k, bold=look.bold)
+                    known[key] = (look.family, look.bold, look.size * k, clip.y0 + look.baseline * k - ln.baseline, ink.colour,
+                                  finish.fit(ink, ln.text, style, ln.rtl))
+        return known[key]
+
+    def _sight(self, n: int, ln) -> tuple:
+        return self.pdf[n].xref, ln.text, *(round(v) for v in ln.rect)
+
+    def _seen(self, n: int, ln):
+        """(clip, lifted ink, a level picture of it) of a recognised line, or None."""
+        known = self.__dict__.setdefault("_sights", {})
+        key = self._sight(n, ln)
+        if key not in known:
+            from . import fontmatch
+            while len(known) > 30:
+                known.pop(next(iter(known)))
+            got = self._ink(self.pdf[n], ln, ln.tilt or self._slope(self.pdf[n]))
+            known[key] = None
+            if got:
+                clip, core, lifted, slope = got
+                deep = np.clip(lifted.depth, 0, 1)
+                deep = np.clip(deep - deep[lifted.clean].mean(), 0, 1) * lifted.zone      # without what grain adds up to
+                known[key] = clip, lifted, fontmatch.level(deep, slope,
+                                                           (core[0] + core[2]) / 2, (core[1] + core[3]) / 2)
+        return known[key]
+
+    def _peers(self, n: int, ln, most=4) -> list:
+        """Recognised lines nearby that are likely set in the same font. The same text again, or another code of the same make, tells nothing new."""
+        me = self._sight(n, ln)
+
+        def unlike(found):
+            once: dict = {}
+            for x in found:
+                once.setdefault(re.sub(r"[A-Z]", "A", re.sub(r"\d", "0", x.text)), x)
+            return list(once.values())[:most]
+        def alike(x):
+            return self._sight(n, x) != me and x.hidden and x.rtl == ln.rtl and 0.72 < x.level.height / max(1, ln.level.height) < 1.4 \
+                and sum(c.isalnum() for c in x.text) > 3
+        lines = [x for x in self.lines(n) if alike(x)]
+        home = self.cell_of(n, ln)
+        if home:        # the head of a table is often bold, its body is not
+            t, c = home
+            own = [(x, t.cell_at(pymupdf.Point((x.rect.x0 + x.rect.x1) / 2, x.baseline - 0.3 * x.size))) for x in lines]
+            own = [(x, y) for x, y in own if y and (y.row == 0) == (c.row == 0)]
+            return unlike([x for x, y in sorted(own, key=lambda p: (p[1].col != c.col, abs(p[1].row - c.row), abs(p[1].col - c.col)))])
+        return unlike(sorted((x for x in lines if abs(x.row - ln.row) < 8 * ln.size), key=lambda x: abs(x.row - ln.row)))
+
+    def _drop(self, n: int, ln) -> float:
+        look = ln.hidden and any(c.isalnum() for c in ln.text) and self.scan_look(n, ln)
+        return max(-0.4 * ln.size, min(0.4 * ln.size, look[3])) if look else 0.0
+
+    def style_of(self, ln, n: int | None = None) -> TextStyle:
+        """`n` is the page: with it, the look of recognised text is taken from the picture."""
         family = fonts().match(ln.font, ln.serif, ln.mono, bool(pagetext.R.search(ln.text)))
+        if ln.hidden and n is not None and ln.text.strip():
+            if not any(c.isalnum() for c in ln.text):       # a dash in a table says nothing about size
+                home = self.cell_of(n, ln)
+                if home:
+                    return replace(self.cell_look(n, *home)[0], align="auto")
+            look = self.scan_look(n, ln)
+            if look:
+                return TextStyle(look[0], round(look[2] * 4) / 4, look[4], look[1], align="auto", exact=Exact(finish=look[5]))
         if ln.hidden and ln.text.strip():      # recognised text: the size that fills the same width
             family = "Noto Naskh Arabic" if ln.rtl else "Tinos"
             wide = layout(ln.text, TextStyle(family, 10)).width
             size = min(max(10 * ln.level.width / max(wide, 1), ln.size * 0.75), ln.size * 1.7)
             return TextStyle(family, round(size * 2) / 2, (0, 0, 0), align="auto")
-        return TextStyle(family, round(ln.size, 2), ln.color, ln.bold, ln.italic, align="auto")
+        style = TextStyle(family, round(ln.size, 2), ln.color, ln.bold, ln.italic, align="auto")
+        return self._exact(n, ln, style) if n is not None and not ln.tilt and ln.text.strip() else style
+
+    def _exact(self, n: int, ln, style: TextStyle) -> TextStyle:
+        """The same look with everything the file says about it, its own letters first of all."""
+        page = self.pdf[n]
+        spans = samefont.spans_of(page, ln)
+        if not spans:
+            return style
+        size, stretch, spacing, slant, stroke, opacity = samefont.measure(ln, spans)
+        name = max(spans, key=lambda x: len(x[1]))[0]["font"]
+        style = replace(style, size=size, opacity=opacity)
+        face = samefont.borrow(self.pdf, page, name, self.__dict__.setdefault("_borrowed", {}))
+        ex = Exact(face, stretch, spacing, slant, stroke)
+        if face:
+            face.learn(page, self.lines(n))
+            if not face.proven and (face.failed > 2 or not self._proves(page, ln, replace(style, exact=ex))):
+                ex = replace(ex, face=None)
+        if not fonts().named(ln.font, bool(pagetext.R.search(ln.text))):
+            style, ex = self._alike(page, ln, style, ex)
+        return replace(style, exact=ex)
+
+    def _proves(self, page, ln, style) -> bool:
+        """Write words of the page again with their own letters: is the picture the same?"""
+        face, blank = style.exact.face, pymupdf.open()
+        q = blank.new_page(width=page.rect.width, height=page.rect.height)
+        o, box = Overlay(q), None
+        for a, b in pagetext.words(ln)[:4]:
+            lay = layout(ln.text[a:b], style, None, ln.rtl)
+            if face.writes(ln.text[a:b]) and lay.lines:
+                r = pagetext.area(ln, a, b)
+                o.line(lay.lines[0], replace(style, color=(0, 0, 0), opacity=1), r.x0, ln.baseline)
+                box = r if box is None else box | r
+        if box is None:
+            face.failed += 1
+            return False
+        o.commit()
+
+        def seen(p):
+            px = p.get_pixmap(dpi=200, clip=box, colorspace=pymupdf.csGRAY, alpha=False)
+            return np.frombuffer(px.samples, np.uint8).reshape(px.height, px.stride)[:, :px.width].astype(np.float32)
+        a, b = seen(page), seen(q)
+        h, w = min(a.shape[0], b.shape[0]), min(a.shape[1], b.shape[1])
+        face.proven = samefont.likeness(a[:h, :w], b[:h, :w]) > 0.85
+        face.failed += not face.proven
+        return face.proven
+
+    def _alike(self, page, ln, style, ex) -> tuple:
+        """A font nobody here has: take the one whose letters look most like it."""
+        known = self.__dict__.setdefault("_alikes", {})
+        key = ln.font, ln.bold, ln.italic, bool(pagetext.R.search(ln.text))
+        if key not in known:
+            from . import fontmatch
+            got = self._ink(page, ln, 0.0) if len(ln.text) > 3 else None
+            look = got and fontmatch.best(np.clip(got[2].depth, 0, 1) * got[2].zone, ln.text, ln.rtl)
+            if not look or not 0.5 < look.size * 72 / 250 / style.size < 2:
+                return style, ex        # too little to go by; the next line may tell more
+            known[key] = look.family, look.bold, look.size * 72 / 250 / style.size
+        family, bold, ratio = known[key]
+        return replace(style, family=family, bold=bold, italic=False), replace(ex, alike=ratio, slant=ex.slant or 0.2 * ln.italic)
 
     def _erase_text(self, page, lines: list):
-        """Remove exactly these lines, leaving neighbours, pictures and rules alone."""
+        """Remove exactly these words, leaving neighbours, pictures and rules alone."""
+        rows = pagetext.extract_lines(page)
+        self._steady(page)
         for ln in lines:
             if ln.tilt:
                 for r in ln.spots:
                     c = (r.tl + r.br) / 2
                     page.add_redact_annot(pymupdf.Rect(c, c) + (-0.3, -0.3, 0.3, 0.3), fill=False, cross_out=False)
                 continue
-            # A thin band through the middle of the letters: tight lines above and
-            # below overlap the full box and would be taken along.
-            mid = ln.baseline - 0.28 * ln.size
-            r = pymupdf.Rect(ln.rect.x0 + 0.2, mid - 0.06 * ln.size, ln.rect.x1 - 0.2, mid + 0.06 * ln.size)
-            page.add_redact_annot(r, fill=False, cross_out=False)
+            # Everything a rectangle touches goes, and in tight text the boxes of the lines above
+            # and below reach into this one. So: a thin band at a height that is free of them.
+            top, bottom = ln.rect.y0, ln.rect.y1
+            for x in rows:
+                if x.rect.x0 < ln.rect.x1 and x.rect.x1 > ln.rect.x0 and not pagetext.same_row(x, ln):
+                    if x.row < ln.row:
+                        top = max(top, x.rect.y1)
+                    else:
+                        bottom = min(bottom, x.rect.y0)
+            y = (top + bottom) / 2 if bottom > top else ln.baseline - 0.28 * ln.size
+            half = min(0.06 * ln.size, max(0.02, (bottom - top) / 5))
+            page.add_redact_annot(pymupdf.Rect(ln.rect.x0 + 0.2, y - half, ln.rect.x1 - 0.2, y + half), fill=False, cross_out=False)
         page.apply_redactions(images=pymupdf.PDF_REDACT_IMAGE_NONE, graphics=pymupdf.PDF_REDACT_LINE_ART_NONE,
                               text=pymupdf.PDF_REDACT_TEXT_REMOVE)
+
+    # strings, comments and inline pictures may hold any bytes, "BT" among them: they are matched to be skipped
+    _TEXT_START = re.compile(rb"\((?:[^()\\]|\\.|\((?:[^()\\]|\\.|\((?:[^()\\]|\\.)*\))*\))*\)|%[^\r\n]*|<[0-9A-Fa-f\s]*>"
+                             rb"|(?<![^\s\]>)])BI\s.*?\sID\s.*?\sEI(?=\s|$)"
+                             rb"|(?<![^\s\]>)])(BT)(?=[\s/\[(<])(?!\s+0 0 Td)", re.S)
+
+    def _steady(self, page):
+        """Give every piece of text on the page an explicit start.
+
+        When a whole piece is erased, MuPDF 1.28 adds its width to the next one, unless that one says
+        where it starts. `0 0 Td` says so and changes nothing else.
+        """
+        for xref in dict.fromkeys(page.get_contents() + [x[0] for x in page.get_xobjects()]):
+            data = page.parent.xref_stream(xref) or b""
+            new = self._TEXT_START.sub(lambda m: m[0] + b" 0 0 Td " if m[1] else m[0], data)
+            if new != data:
+                page.parent.update_stream(xref, new)
 
     def background(self, page, rect) -> tuple:
         """Dominant light colour around the edge of a region."""
@@ -274,8 +448,12 @@ class Document:
         c = edge[int(len(edge) * 0.6)]
         return tuple(v / 255 for v in c)
 
-    def replace_lines(self, n: int, lines: list, text: str, style: TextStyle, shift=(0, 0), width=None):
+    def replace_lines(self, n: int, lines: list, text: str, style: TextStyle):
         """Rewrite existing text in place. `lines` is one line or one paragraph."""
+        if len(lines) == 1:
+            self.replace_words(n, lines[0], 0, len(lines[0].text), text, style)
+            return
+        drop = self._drop(n, lines[0])
         with self.edit("text"):
             page = self._page(n)
             box = lines[0].level
@@ -283,83 +461,238 @@ class Document:
                 box |= ln.level
             tilt, ink = self._lift(page, [ln for ln in lines if ln.hidden])
             self._erase_text(page, lines)
-            if ink and max(style.color) < 0.1:      # match the ink of the scan
+            if ink and max(style.color) < 0.1 and not self.scan_look(n, lines[0]):      # match the ink of the scan
                 style = replace(style, color=ink[0][2])
             if text.strip():
-                self._place(page, lines, box, text, style, shift, width, lines[0].tilt or tilt)
+                self._place(page, lines, box, text, style, lines[0].tilt or tilt, drop)
+
+    # -- word by word: what is not chosen keeps its exact place
+
+    def replace_words(self, n: int, ln, a: int, b: int, text: str, style: TextStyle | None = None, hold=True,
+                      edge: float | None = None, must=True) -> bool:
+        """Rewrite characters a..b of a line and nothing else.
+
+        The new words start where the old ones started. The other words do not move, except when the
+        new ones have no room: then the rest of the same phrase makes way, never its neighbours.
+        hold=False lets the rest of the phrase follow, closing or opening the gap.
+        `edge` is a side the text may not cross. With must=False nothing happens, and the
+        result is False, when the words would have to be squeezed.
+        """
+        part = pagetext.cut(ln, a, b)
+        text = " ".join(text.split("\n")).strip()
+        style = style or self.word_style(ln, a, b, n)
+        if style.exact and style.exact.face and not style.exact.face.writes(text):
+            samefont.learn_more(style.exact.face, self.pdf, n, text, self.__dict__.setdefault("_borrowed", {}))
+        if not text:
+            self.delete_words(n, [(ln, a, b)])
+            return True
+        lay = layout(text, style, None, is_rtl(text))
+        wide = lay.lines[0].width
+        if edge is None:
+            home = self.cell_of(n, ln)
+            if home:        # a cell is a room with walls, printed or scanned
+                edge = home[1].rect.x0 + 2 if ln.rtl else home[1].rect.x1 - 2
+        tail, push, scale = self._make_room(n, ln, a, b, wide, style.size, hold, edge)
+        middle = self._centred(n, ln) if (a, b) == (0, len(ln.text)) else None
+        if middle:      # alone in the middle of a cell: it stays in the middle
+            push, scale = 0, min(1.0, middle[1] / wide)
+        if scale < 0.9 and not must:
+            return False
+        drop, reach = self._drop(n, ln), None
+        if part.hidden:
+            got = self._ink(self.pdf[n], part, part.tilt or self._slope(self.pdf[n]))
+            if got:
+                left, right = got[2].reach(got[3])
+                mid = (got[0].x0 + got[0].x1) / 2
+                reach = mid + left * 72 / 250, mid + right * 72 / 250
+        with self.edit("text"):
+            page = self._page(n)
+            tilt, ink = self._lift(page, [part] if part.hidden else [])
+            self._erase_text(page, [part])      # before others move to where it was
+            if tail and abs(push) > 0.05:
+                self.move_words(n, [(ln, *w) for w in tail], (push, 0))
+                page = self._page(n)
+            if ink and max(style.color) < 0.1 and not self.scan_look(n, ln):
+                style = replace(style, color=ink[0][2])
+            if scale < 0.8:         # far too long: smaller letters look better than crushed ones
+                style = replace(style, size=style.size * scale / 0.8)
+                lay, scale = layout(text, style, None, is_rtl(text)), 0.8
+            r, o, y = part.level, pen(page, style), part.baseline + drop
+            if reach and not middle:        # start where the ink started: boxes of recognised words are rough
+                left, right = bearings(lay.lines[0], style)
+                r.x0, r.x1 = max(r.x0 - 3, min(r.x0 + 3, reach[0] - left * scale)), max(r.x1 - 3, min(r.x1 + 3, reach[1] + right * scale))
+            x = r.x1 - lay.lines[0].width * scale if ln.rtl else r.x0
+            if middle:
+                x = middle[0] - lay.lines[0].width * scale / 2
+            o.line(lay.lines[0], style, x, y, hscale=scale,
+                   matrix=o.slope(part.tilt or tilt, x, y, (r.x0 + r.x1) / 2, (r.y0 + r.y1) / 2))
+            o.commit()
+        return True
+
+    def _centred(self, n, ln) -> tuple | None:
+        """(middle, room) if this line stands by itself in the middle of a cell."""
+        home = self.cell_of(n, ln)
+        if home and len(self.lines_in(self.lines(n), home[1].rect)) == 1:
+            c, r = home[1].rect, ln.level
+            left, right = r.x0 - c.x0, c.x1 - r.x1
+            if abs(left - right) < max(2.0, 0.07 * c.width) and min(left, right) > 3:
+                return (r.x0 + r.x1) / 2, c.width - 4
+        return None
+
+    def _make_room(self, n, ln, a, b, wide, size, hold, edge) -> tuple:
+        """-> (words that move, how far to the right, width scale of the new words)"""
+        box = pagetext.cut(ln, a, b).level
+        way = -1 if ln.rtl else 1               # the direction the text grows in
+        start = box.x1 if ln.rtl else box.x0
+
+        def far(r):                             # distances from the start, near and far side
+            d = sorted(((r.x0 - start) * way, (r.x1 - start) * way))
+            return d[0], d[1]
+        after = []
+        for w in pagetext.words(ln):
+            if w[1] <= a or w[0] >= b:
+                d = far(pagetext.area(ln, *w))
+                if d[0] + d[1] > 0:
+                    after.append((d, w))
+        first = min((d[0] for d, _ in after), default=None)
+        last = max((d[1] for d, _ in after), default=box.width)
+        space = 0.25 * size
+        if first is None and wide <= box.width or first is not None and hold and wide <= first - min(space, max(first - box.width, 0.2 * size)):
+            return [], 0.0, 1.0
+        limit = self._free_until(n, ln, start, way, max(last, box.width), edge)
+        if first is None:
+            return [], 0.0, min(1.0, limit / wide)
+        room = first - space
+        if hold and wide * 0.93 <= room:        # a hair narrower, and nobody has to move
+            return [], 0.0, room / wide
+        gap = space if hold else max(first - box.width, 0.2 * size)
+        push = wide + gap - first
+        push = min(push, max(0.0, limit - last))
+        return [w for _, w in after], push * way, max(0.05, min(1.0, (first + push - gap) / wide))
+
+    def _free_until(self, n, ln, start, way, last, edge) -> float:
+        """How far from the start a phrase may reach: up to its neighbour, a rule, or the paper's edge."""
+        page = self.pdf[n]
+        limit = (page.rect.width - 5 - start) if way > 0 else start - 5
+        if edge is not None:
+            limit = min(limit, (edge - start) * way)
+        band = pymupdf.Rect(ln.level)
+        band.y0, band.y1 = ln.baseline - 0.6 * ln.size, ln.baseline
+        for x in self.lines(n):
+            r = x.level
+            if min(r.y1, band.y1) - max(r.y0, band.y0) > 0.3 * ln.size:
+                near = min((r.x0 - start) * way, (r.x1 - start) * way)
+                if near > last - 1:
+                    limit = min(limit, near - 0.5 * ln.size)
+        for d in page.get_cdrawings():
+            r = pymupdf.Rect(d["rect"])
+            if r.y0 < band.y1 and r.y1 > band.y0:
+                for side in (r.x0, r.x1):
+                    if (side - start) * way > last - 0.5:
+                        limit = min(limit, (side - start) * way - 1.5)
+        return max(limit, last)
+
+    def word_style(self, ln, a: int, b: int, n: int | None = None) -> TextStyle:
+        """The look of these words. A recognised word is too short to measure, so its line is asked."""
+        return self.style_of(ln if ln.hidden else pagetext.cut(ln, a, b), n)
+
+    def delete_words(self, n: int, spans: list):
+        """Take words off the page: [(line, start, end)]. Nothing else moves."""
+        with self.edit("delete text"):
+            page = self._page(n)
+            parts = [pagetext.cut(*s) for s in spans]
+            self._lift(page, [p for p in parts if p.hidden])
+            self._erase_text(page, parts)
 
     def _lift(self, page, lines: list) -> tuple:
         """Cover scanned words with clean paper: (tilt of the page, [(clip, ink png, colour)])."""
-        from .scan import lift_ink, luminance, skew_angle, to_array
         if not lines:
             return 0.0, []
-        data = page.get_pixmap(dpi=100, alpha=False).tobytes("png")
-        tilt = skew_angle(luminance(to_array(data).astype("float32")))
-        out, dpi = [], 250
+        tilt, out = self._slope(page), []
         for ln in lines:
-            r, slope = ln.level, ln.tilt or tilt
-            rise = abs(math.tan(math.radians(slope))) * r.width / 2
-            pad = r.height * 0.8 + rise
-            clip = (r + (-r.height, -pad, r.height, pad)) & page.rect
-            px = page.get_pixmap(dpi=dpi, clip=clip, alpha=False)
-            k = dpi / 72
-            core = ((r.x0 - clip.x0) * k, (r.y0 - clip.y0) * k, (r.x1 - clip.x0) * k, (r.y1 - clip.y0) * k)
-            got = lift_ink(px.tobytes("png"), core, slope)
+            got = self._ink(page, ln, ln.tilt or tilt)
             if got:
-                cover, ink, colour = got
-                page.insert_image(clip, stream=cover, keep_proportion=False)
-                out.append((clip, ink, colour))
+                clip, _, lifted, _ = got
+                page.insert_image(clip, stream=lifted.cover, keep_proportion=False)
+                out.append((clip, lifted.ink, lifted.colour))
         return tilt, out
 
+    def _slope(self, page) -> float:
+        """How far the lines of a scanned page lean, in degrees."""
+        from .scan import skew_angle
+        known, key = self.__dict__.setdefault("_slopes", {}), self._pictures(page)
+        if key not in known:
+            known[key] = skew_angle(self._gray(page, 100)[0])
+        return known[key]
+
     @staticmethod
-    def _place(page, lines, box, text, style, shift, width, tilt=0.0):
+    def _ink(page, ln, slope: float):
+        """(clip, the line's box in it, what lift_ink says, slope) for scanned words, at 250 dpi."""
+        from .scan import lift_ink
+        r, k = ln.level, 250 / 72
+        pad = r.height * 0.8 + abs(math.tan(math.radians(slope))) * r.width / 2
+        side = max(r.height, 40)        # far enough to tell the rules of a table from letters
+        clip = (r + (-side, -pad, side, pad)) & page.rect
+        core = ((r.x0 - clip.x0) * k, (r.y0 - clip.y0) * k, (r.x1 - clip.x0) * k, (r.y1 - clip.y0) * k)
+        px = page.get_pixmap(dpi=250, clip=clip, alpha=False, colorspace=pymupdf.csRGB)
+        got = lift_ink(np.frombuffer(px.samples, np.uint8).reshape(px.height, px.stride)[:, :px.width * 3].reshape(px.height, px.width, 3),
+                       core, slope)
+        return (clip, core, got, slope) if got else None
+
+    @staticmethod
+    def _place(page, lines, box, text, style, tilt=0.0, drop=0.0):
+        """Set a paragraph of several lines again in the same box."""
         first = lines[0]
-        multi = len(lines) > 1
-        if multi:
-            pitch = (lines[-1].baseline - first.baseline) / (len(lines) - 1)
-            style = replace(style, line_height=max(0.8, pitch / first.size))
-        rtl = is_rtl(text)
-        lay = layout(text, style, (width or box.width + 0.5) if multi or width else None, None if multi else rtl)
-        x0, x1 = box.x0 + shift[0], box.x1 + shift[0]
-        y = first.baseline + shift[1]
-        centred = multi and all(abs((ln.rect.x0 + ln.rect.x1) / 2 - (box.x0 + box.x1) / 2) < 2 for ln in lines) \
+        pitch = (lines[-1].baseline - first.baseline) / (len(lines) - 1)
+        style = replace(style, line_height=max(0.8, pitch / first.size))
+        lay = layout(text, style, box.width + 0.5, None)
+        centred = all(abs((ln.rect.x0 + ln.rect.x1) / 2 - (box.x0 + box.x1) / 2) < 2 for ln in lines) \
             and max(ln.rect.width for ln in lines) - min(ln.rect.width for ln in lines) > 6
-        o = Overlay(page)
+        al = style.align
+        if al == "auto":
+            al = "center" if centred else "right" if first.rtl else "left"
+        o = pen(page, style)
         for i, ln in enumerate(lay.lines):
-            al = style.align
-            if al == "auto":
-                al = "center" if centred else "right" if first.rtl else "left"
-            x = {"left": x0, "right": x1 - ln.width, "center": (x0 + x1 - ln.width) / 2}[al]
-            if not multi and not width:   # keep a longer line on the page
-                x = max(4, min(x, page.rect.width - ln.width - 4)) if ln.width < page.rect.width - 8 else 4
-            yy = y + i * lay.pitch
-            o.line(ln, style, x, yy, matrix=o.slope(tilt, x, yy, (box.x0 + box.x1) / 2 + shift[0], (box.y0 + box.y1) / 2 + shift[1]))
+            x = {"left": box.x0, "right": box.x1 - ln.width, "center": (box.x0 + box.x1 - ln.width) / 2}[al]
+            y = first.baseline + drop + i * lay.pitch
+            o.line(ln, style, x, y, matrix=o.slope(tilt, x, y, (box.x0 + box.x1) / 2, (box.y0 + box.y1) / 2))
         o.commit()
 
     def move_lines(self, n: int, lines: list, shift):
-        """Move text exactly as it looks, original fonts included."""
+        self.move_words(n, [(ln, 0, len(ln.text)) for ln in lines], shift)
+
+    def move_words(self, n: int, spans: list, shift):
+        """Move words exactly as they look, original fonts included."""
         with self.edit("move"):
             page = self._page(n)
-            if any(ln.hidden for ln in lines):
-                self._move_scanned(page, lines, shift)
+            parts = [pagetext.cut(*s) for s in spans]
+            if any(p.hidden for p in parts):
+                self._move_scanned(page, parts, shift)
                 return
-            keep = {(round(ln.rect.x0, 1), round(ln.baseline, 1)) for ln in lines}
-            box = pymupdf.Rect(lines[0].rect)
-            for ln in lines:
-                box |= ln.rect
+            box = pymupdf.Rect(parts[0].rect)
+            for p in parts:
+                box |= p.rect
             box += (-2, -2, 2, 2)
             src = pymupdf.open("pdf", self.pdf.tobytes())
             src.select([n])
             q = src[0]
             for x in [a.xref for a in q.annots() or ()]:
                 q.delete_annot(q.load_annot(x))
-            others = [ln for ln in pagetext.extract_lines(q) if (round(ln.rect.x0, 1), round(ln.baseline, 1)) not in keep]
+            # by place: once a word is gone, the rest of its line may read as two phrases
+
+            def mine(ln, w):
+                r = pagetext.area(ln, *w)
+                return any(p.rect.x0 - 0.5 <= (r.x0 + r.x1) / 2 <= p.rect.x1 + 0.5 and abs(p.baseline - ln.baseline) < 1 for p in parts)
+            others = []
+            for ln in pagetext.extract_lines(q):
+                rest = [w for w in pagetext.words(ln) if not mine(ln, w)]
+                others += [ln] if len(rest) == len(pagetext.words(ln)) else [pagetext.cut(ln, *w) for w in rest]
             if others:
                 self._erase_text(q, others)
             q.add_redact_annot(q.rect, fill=False, cross_out=False)     # leave nothing but the text
             q.apply_redactions(images=pymupdf.PDF_REDACT_IMAGE_REMOVE, text=pymupdf.PDF_REDACT_TEXT_NONE,
                                graphics=pymupdf.PDF_REDACT_LINE_ART_REMOVE_IF_TOUCHED)
-            self._erase_text(page, lines)
+            self._erase_text(page, parts)
             clip = box & q.rect
             page.show_pdf_page(clip + (shift[0], shift[1], shift[0], shift[1]), src, 0, clip=clip)
 
@@ -412,20 +745,18 @@ class Document:
         count = 0
         with self.edit("replace"):
             for n in (range(len(self)) if pages is None else pages):
-                hits: dict = {}
+                hits: dict = {}      # `find` rebuilds the lines on every call, so group by position
                 for ln, a, b, _ in pagetext.find(self.pdf[n], needle, exact):
                     if ln.editable:
-                        hits.setdefault(id(ln), (ln, []))[1].append((a, b))
-                # `find` rebuilds the line objects per call, so group by position
-                merged: dict = {}
+                        hits.setdefault((round(ln.rect.x0, 1), round(ln.baseline, 1)), (ln, []))[1].append((a, b))
                 for ln, spans in hits.values():
-                    merged.setdefault((round(ln.rect.x0, 1), round(ln.baseline, 1)), (ln, []))[1].extend(spans)
-                for ln, spans in merged.values():
-                    t = ln.text
-                    for a, b in sorted(spans, reverse=True):
-                        t = t[:a] + new + t[b:]
+                    for a, b in sorted(spans, reverse=True):      # from the end, so that the others stay where they were
+                        a0, b0 = pagetext.word_at(ln, a)[0], pagetext.word_at(ln, b - 1)[1]
+                        self.replace_words(n, ln, a0, b0, ln.text[a0:a] + new + ln.text[b:b0])
                         count += 1
-                    self.replace_lines(n, [ln], t, self.style_of(ln))
+                        if len(spans) > 1:
+                            ln = min((x for x in self.lines(n) if pagetext.same_row(x, ln)), default=ln,
+                                     key=lambda x: abs(x.rect.x1 - ln.rect.x1) if ln.rtl else abs(x.rect.x0 - ln.rect.x0))
         return count
 
     # ------------------------------------------------------------ images
@@ -1039,7 +1370,8 @@ class Document:
 
     def compress(self, dpi=150, quality=75, gray=False):
         """-> (bytes before, bytes after)"""
-        before = len(self.pdf.tobytes(garbage=3, deflate=True))
+        with pymupdf.open("pdf", self.pdf.tobytes()) as copy:      # cleaning renumbers the objects of an open file
+            before = len(copy.tobytes(garbage=3, deflate=True))
         with self.edit("compress"):
             self.pdf.rewrite_images(dpi_threshold=dpi + 20, dpi_target=dpi, quality=quality, set_to_gray=gray)
             with contextlib.suppress(Exception):

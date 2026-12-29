@@ -12,6 +12,7 @@ import json
 import os
 import re
 import threading
+import zlib
 from dataclasses import dataclass, replace
 from pathlib import Path
 
@@ -19,6 +20,7 @@ import pymupdf
 import uharfbuzz as hb
 from bidi import algorithm as bidi
 from fontTools.fontBuilder import FontBuilder
+from fontTools.pens.boundsPen import BoundsPen
 from fontTools.pens.cu2quPen import Cu2QuPen
 from fontTools.pens.recordingPen import DecomposingRecordingPen
 from fontTools.pens.transformPen import TransformPen
@@ -85,7 +87,8 @@ class FontBook:
             family = name.getDebugName(16) or name.getDebugName(1)
             style = (name.getDebugName(17) or name.getDebugName(2) or "").lower()
             if family and "cmap" in tt and ("glyf" in tt or "CFF " in tt):
-                yield family, "bold" in style, "italic" in style or "oblique" in style, i, style
+                heavy = 650 <= tt["OS/2"].usWeightClass < 850 if "OS/2" in tt else False      # not every bold file says so in its name
+                yield family, "bold" in style or heavy, "italic" in style or "oblique" in style, i, style
             tt.close()
 
     def _add(self, path: str, entries=None):
@@ -139,6 +142,15 @@ class FontBook:
 
     def match(self, pdf_name: str, serif=False, mono=False, arabic=False) -> str:
         """Closest available family for a font name found inside a PDF."""
+        found = self.named(pdf_name, arabic)
+        if found:
+            return found
+        if arabic:
+            return "Noto Naskh Arabic" if serif else "Noto Sans Arabic"
+        return "Cousine" if mono else "Tinos" if serif or "times" in pdf_name.lower() else "Arimo"
+
+    def named(self, pdf_name: str, arabic=False) -> str | None:
+        """The family that goes by this name, if it is here."""
         def flat(s):
             return re.sub(r"[^a-z0-9]", "", s.lower())
         raw = pdf_name.split("+")[-1]
@@ -157,9 +169,7 @@ class FontBook:
         for f in sorted(near, key=len):
             if self._ok(f, arabic):
                 return f
-        if arabic:
-            return "Noto Naskh Arabic" if serif else "Noto Sans Arabic"
-        return "Cousine" if mono else "Tinos" if serif or "times" in base else "Arimo"
+        return None
 
     def _ok(self, family: str, arabic: bool) -> bool:
         try:
@@ -182,6 +192,18 @@ def fonts() -> FontBook:
 
 # ---------------------------------------------------------------- layout
 
+@dataclass(frozen=True, eq=False)
+class Exact:
+    """What it takes for new words to pass for old ones, beyond font, size and colour."""
+    face: object = None         # the font of the file itself (samefont.Borrowed)
+    stretch: float = 1.0        # width of the letters
+    spacing: float = 0.0        # between letters, in sizes
+    slant: float = 0.0          # letters pushed over, where a font has no italic
+    stroke: float = 0.0         # an outline that makes them bolder, in sizes
+    alike: float = 1.0          # how much larger a look-alike font must be set to look as large
+    finish: object = None       # how ink sits in a scan or a photo (finish.Finish)
+
+
 @dataclass(frozen=True)
 class TextStyle:
     family: str = "Noto Sans Arabic"
@@ -194,6 +216,7 @@ class TextStyle:
     align: str = "auto"      # auto | left | center | right
     line_height: float = 1.35
     opacity: float = 1.0
+    exact: Exact | None = None
 
 
 @dataclass
@@ -204,6 +227,7 @@ class Cluster:
     text: str
     fake_bold: bool = False
     fake_italic: bool = False
+    scale: float = 1.0
 
 
 @dataclass
@@ -261,9 +285,16 @@ def _shape(text: str, style: TextStyle, rtl: bool) -> TextLine:
     if not text:
         return TextLine([], 0.0, rtl, "")
     levels = _levels(text, rtl)
+    ex = style.exact or Exact()
+    own = [None] * len(text)        # whole words the font of the file can write
+    if ex.face:
+        for m in re.finditer(r"\S+", text):
+            writer = ex.face.writer(m[0])
+            if writer:
+                own[m.start():m.end()] = [(writer, False, False)] * (m.end() - m.start())
     runs, prev = [], None   # [level, picked font, start, end]
     for i, ch in enumerate(text):
-        f = prev if re.match(r"[\u064b-\u0652\u0670]", ch) and prev else _pick(ch, style, prev)
+        f = own[i] or prev if re.match(r"[\u064b-\u0652\u0670]", ch) and prev else own[i] or _pick(ch, style, prev if prev and not hasattr(prev[0], "spell") else None)
         if runs and runs[-1][0] == levels[i] and runs[-1][1] == f:
             runs[-1][3] = i + 1
         else:
@@ -283,11 +314,17 @@ def _shape(text: str, style: TextStyle, rtl: bool) -> TextLine:
                 i += 1
     out, width = [], 0.0
     for level, (face, fb, fi), a, b in runs:
+        if hasattr(face, "spell"):
+            spelt = [Cluster(face, glyphs, adv, text[i:j]) for i, j, glyphs, adv in face.spell(text, a, b) or ()]
+            out += spelt[::-1] if level % 2 else spelt
+            width += sum(c.advance / face.upem + ex.spacing for c in spelt) * style.size * ex.stretch
+            continue
         buf = hb.Buffer()
         buf.add_codepoints([ord(c) for c in text], a, b - a)
         buf.guess_segment_properties()
         buf.direction = "rtl" if level % 2 else "ltr"
-        hb.shape(face.hb, buf)
+        # joined "fi" and "ti" stand out: Word and Excel leave them apart
+        hb.shape(face.hb, buf, None if level % 2 else {"liga": False, "clig": False})
         groups = []
         for info, pos in zip(buf.glyph_infos, buf.glyph_positions):
             if not groups or groups[-1][0] != info.cluster:
@@ -298,8 +335,9 @@ def _shape(text: str, style: TextStyle, rtl: bool) -> TextLine:
         starts = sorted(g[0] for g in groups) + [b]
         nxt = dict(zip(starts, starts[1:]))
         for start, glyphs, adv in groups:
-            out.append(Cluster(face, tuple(glyphs), adv, text[start:nxt[start]], fb, fi))
-            width += adv / face.upem * style.size
+            adv *= ex.alike
+            out.append(Cluster(face, tuple(glyphs), adv, text[start:nxt[start]], fb, fi, ex.alike))
+            width += (adv / face.upem + ex.spacing) * style.size * ex.stretch
     return TextLine(out, width, rtl, text)
 
 
@@ -346,7 +384,7 @@ class _Subset:
         self.items: list = []    # (cluster, width/1000)
 
     def cid(self, c: Cluster):
-        key = (id(c.face), c.glyphs, c.text, c.fake_bold, c.fake_italic)
+        key = (id(c.face), c.glyphs, c.text, c.fake_bold, c.fake_italic, c.scale)
         if key not in self.ids:
             self.ids[key] = len(self.items) + 1
             self.items.append((c, round(c.advance * 1000 / c.face.upem)))
@@ -356,7 +394,7 @@ class _Subset:
     def _outline(self, c: Cluster):
         pen = TTGlyphPen(None)
         if not self.hidden:
-            k = 1000 / c.face.upem
+            k = 1000 / c.face.upem * c.scale
             quad = Cu2QuPen(pen, 0.6, reverse_direction=False)
             for shift in ((0, 14) if c.fake_bold else (0,)):
                 for gid, dx, dy in c.glyphs:
@@ -396,7 +434,8 @@ class _Subset:
             return x
         data = self.font_file()
         ff = new(f"<</Length1 {len(data)}>>", data)
-        tag = "".join(chr(65 + (id(self) >> (4 * i)) % 26) for i in range(6))
+        mark = zlib.crc32(data)         # two different sets of letters never share a name
+        tag = "".join(chr(65 + mark // 26 ** i % 26) for i in range(6))
         name = tag + "+" + re.sub(r"[^A-Za-z0-9-]", "", self.name)
         fd = new(f"<</Type/FontDescriptor/FontName/{name}/Flags 4/FontBBox[-500 -500 2000 1300]/ItalicAngle 0"
                  f"/Ascent 1000/Descent -300/CapHeight 700/StemV 80/FontFile2 {ff} 0 R>>")
@@ -441,7 +480,8 @@ class Overlay:
         if not ln.clusters:
             return
         size = style.size
-        label = style.family + ("-Bold" if style.bold else "") + ("-Italic" if style.italic else "")
+        label = next((c.face.name.split("+")[-1] for c in ln.clusters if hasattr(c.face, "spell")),
+                     style.family + ("-Bold" if style.bold else "") + ("-Italic" if style.italic else ""))
         sub = self.subsets.setdefault(label, _Subset(label, self.hidden))
         arr, hexes = [], ""
         for c in ln.clusters:
@@ -455,16 +495,22 @@ class Overlay:
             arr.append(f"<{hexes}>")
         a, b, c_, d, e, f = matrix or (1, 0, 0, 1, x, self.h - y)
         r, g, bl = style.color
+        ex = style.exact or Exact()
+        c_, d = c_ + ex.slant * a, d + ex.slant * b
         self.ops.append(f"q {a:.5f} {b:.5f} {c_:.5f} {d:.5f} {e:.3f} {f:.3f} cm")
         if style.opacity < 1:
             self.ops.append(f"/{self._alpha(style.opacity)} gs")
         self.ops.append(f"{r:.4f} {g:.4f} {bl:.4f} rg")
         key = "F%d" % list(self.subsets).index(label)
-        self.ops.append(f"BT /{key} {size:.3f} Tf {3 if self.hidden else 0} Tr {hscale * 100:.2f} Tz [{''.join(arr)}] TJ ET")
+        mode = 3 if self.hidden else 0
+        if ex.stroke and not self.hidden:
+            mode = 2
+            self.ops.append(f"{r:.4f} {g:.4f} {bl:.4f} RG {ex.stroke * size:.3f} w")
+        self.ops.append(f"BT /{key} {size:.3f} Tf {mode} Tr {hscale * ex.stretch * 100:.2f} Tz {ex.spacing * size:.3f} Tc [{''.join(arr)}] TJ ET")
         if not self.hidden:
             for on, dy in ((style.underline, -0.12), (style.strike, 0.28)):
                 if on:
-                    self.ops.append(f"0 {dy * size:.3f} {ln.width:.3f} {max(0.5, size * 0.055):.3f} re f")
+                    self.ops.append(f"0 {dy * size:.3f} {ln.width * hscale:.3f} {max(0.5, size * 0.055):.3f} re f")
         self.ops.append("Q")
 
     def block(self, lay: Layout, x: float, y: float):
@@ -496,5 +542,25 @@ class Overlay:
         self.page.show_pdf_page(r, src, 0, overlay=overlay)
 
 
+def bearings(ln: TextLine, style: TextStyle) -> tuple:
+    """How far the ink of a line stays inside its width on the left and on the right, in points."""
+    def box(c):
+        pen = BoundsPen(c.face.glyphs)
+        for gid, dx, _ in c.glyphs:
+            c.face.glyphs[c.face.order[gid]].draw(TransformPen(pen, (1, 0, 0, 1, dx, 0)))
+        return pen.bounds
+    if not ln.clusters:
+        return 0.0, 0.0
+    first, last = ln.clusters[0], ln.clusters[-1]
+    a, b = box(first), box(last)
+    k = style.size * (style.exact.stretch if style.exact else 1.0)
+    return (a[0] * first.scale / first.face.upem * k if a else 0.0,
+            (last.advance - b[2] * last.scale) / last.face.upem * k if b else 0.0)
+
+
 def restyle(style: TextStyle, **changes) -> TextStyle:
+    """Change a style. Another font, or another weight, is no longer the font of the file."""
+    if style.exact and any(k in changes and changes[k] != getattr(style, k) for k in ("family", "bold", "italic")):
+        fin = style.exact.finish
+        changes["exact"] = Exact(finish=fin.plain()) if fin else None
     return replace(style, **changes)

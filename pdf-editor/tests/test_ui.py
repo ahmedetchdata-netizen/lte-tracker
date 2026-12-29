@@ -127,10 +127,13 @@ def test_edit_in_place_and_escape(win, tmp_path):
     c = opened(win, sample(tmp_path))
     ln = c.lines(0)[2]
     click(c, pt(c, 0, ln.rect.x0 + 40, ln.baseline - 4), True)
-    assert c.editor and c.editor.toPlainText() == ln.text
+    assert c.editor and c.editor.toPlainText() in ln.text.split()       # the word, not the line
+    c.cancel_editor()
+    c.edit_lines(0, [ln])
+    assert c.editor.toPlainText() == ln.text
     QTest.keyClick(c.editor, Qt.Key.Key_Escape)
     assert not c.editor and not c.doc.dirty
-    click(c, pt(c, 0, ln.rect.x0 + 40, ln.baseline - 4), True)
+    c.edit_lines(0, [ln])
     c.editor.setPlainText("The meeting moved to 5 January 2025")
     click(c, pt(c, 0, 300, 700))
     assert not c.editor
@@ -202,7 +205,7 @@ def test_live_text_on_a_scan(win, tmp_path):
     texts = [x.text for x in c.lines(0)]
     assert BODY.split("\n")[2] in texts
     ln = next(x for x in c.lines(0) if x.text == BODY.split("\n")[2])
-    click(c, pt(c, 0, ln.rect.x0 + 30, ln.baseline - 4), True)
+    c.edit_lines(0, [ln])
     c.editor.setPlainText("The next meeting is on 25 May 2025")
     c.commit_editor()
     assert "The next meeting is on 25 May 2025" in [x.text for x in c.lines(0)]

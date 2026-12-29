@@ -19,6 +19,7 @@ from PySide6.QtWidgets import (QAbstractItemView, QApplication, QFileDialog, QFr
 
 from . import pagetext, smart, ui
 from .canvas import Canvas
+from .cells import Crooked, NoRoom
 from .dialogs import MergeDialog, Palette, PrivacyDialog, SignatureDialog, TextDialog, plain, primary, stamp_png
 from .document import IMAGE_TYPES, Document, PasswordNeeded, Restricted, parse_pages
 from .live import Recognizer
@@ -762,10 +763,14 @@ class Window(QMainWindow):
             row.addSpacing(5)
             row.addWidget(f)
             row.addSpacing(5)
-        row.addWidget(t("mouse-pointer-2", L("المؤشر الذكي", "Pointer"), L("اسحب على الكلام تحدده، دوس على صورة تمسكها، دبل كليك تعدّل", "Drag to select text, click a picture to hold it, double-click to edit"), tool="smart"))
+        row.addWidget(t("mouse-pointer-2", L("المؤشر الذكي", "Pointer"), L("دوس على كلمة تحددها، دبل كليك تعدّلها، اسحب على كذا كلمة، ودوس على صورة تمسكها",
+                                                                                      "Click a word to select it, double-click to edit it, drag over several, click a picture to hold it"), tool="smart"))
         sep()
         row.addWidget(t("type", L("نص", "Text"), L("اكتب في أي مكان", "Write anywhere"), tool="text"))
         row.addWidget(t("image", L("صورة", "Picture"), L("حط صورة، أو الصقها بـ Ctrl+V", "Add a picture, or paste with Ctrl+V"), self.add_picture))
+        row.addWidget(t("grid-2x2-plus", L("جدول", "Table"), "", menu=[
+            ("grid-2x2-plus", L("ارسم جدول جديد…", "Draw a new table…"), lambda: u("new_table")),
+            ("table", L("انسخ جدول لـ Excel", "Copy a table to Excel"), lambda: u("table"))]))
         row.addWidget(t("signature", L("توقيع", "Sign"), L("ارسم توقيعك أو خده من صورة", "Draw a signature or take it from a photo"), self.sign))
         row.addWidget(t("stamp", L("ختم", "Stamp"), "", menu=[
             ("stamp", L("معتمد", "APPROVED"), lambda: self.stamp(L("معتمد", "APPROVED"), "#2f7d46")),
@@ -791,7 +796,6 @@ class Window(QMainWindow):
         row.addWidget(t("scan-text", "OCR", "", menu=[
             ("scan-text", L("اقرأ الملف كله وخليه قابل للبحث…", "Read the whole document, make it searchable…"), self.ocr_document),
             ("scan", L("اقرأ منطقة وانسخها", "Read an area"), lambda: u("snip")),
-            ("table", L("انسخ جدول لـ Excel", "Copy a table to Excel"), lambda: u("table")),
             ("wand-sparkles", L("نضّف الاسكان: ميل وضل وورق أصفر", "Clean the scan: tilt, shadows, yellow paper"), self.clean_scan)]))
         row.addWidget(t("files", L("الصفحات", "Pages"), "", menu=[
             ("file-plus", L("صفحة فاضية", "Blank page"), lambda: self.go(lambda v: v.canvas.run(v.doc.insert_blank, v.canvas.current + 1))),
@@ -957,6 +961,16 @@ class Window(QMainWindow):
                     self.toast.say(L("تقدر تعدّل دلوقتي", "You can edit it now"))
                 else:
                     self.toast.say(L("كلمة السر مش صح", "Wrong password"))
+            return
+        if isinstance(e, NoRoom):
+            tell(self, L("مفيش مكان لصف زيادة", "No room for another row"),
+                 L("الصفحة مفيهاش مساحة فاضية تحت الجدول. امسح حاجة من تحته، أو كبّر الصفحة من «الصفحات» ← «غيّر مقاس الورق».",
+                   "There is no empty space left under the table. Remove something below it, or enlarge the page with Pages → Change paper size."))
+            return
+        if isinstance(e, Crooked):
+            tell(self, L("الجدول ده مايل في الصورة", "This table leans in its picture"),
+                 L("تقدر تعدّل أي خانة فيه عادي. بس عشان تضيف أو تحذف صف لازم الصورة تتعدل الأول: من OCR اختار «نضّف الاسكان».",
+                   "Any cell can be edited as it is. To add or delete rows, straighten the picture first: OCR → Clean the scan."))
             return
         log("".join(traceback.format_exception(e)))
         tell(self, L("محصلش اللي طلبته", "That did not work"),
@@ -1205,6 +1219,7 @@ class Window(QMainWindow):
                  "whiteout": L("ارسم مربع على اللي عايز تغطيه. Esc للخروج", "Drag over what to cover. Esc to finish"),
                  "highlight": L("اسحب على الكلام. Esc للخروج", "Drag over text. Esc to finish"), "pen": L("ارسم. Esc للخروج", "Draw. Esc to finish"),
                  "snip": L("ارسم مربع حوالين الكلام", "Drag a box around the text"), "table": L("ارسم مربع حوالين الجدول", "Drag a box around the table"),
+                 "new_table": L("ارسم مكان الجدول على الصفحة", "Drag where the table goes"),
                  "crop": L("ارسم الجزء اللي هيفضل من الصفحة", "Drag over the part to keep"), "link": L("ارسم مكان الرابط", "Drag where the link goes")}
         if self.view and name in hints:
             self.toast.say(hints[name])
@@ -1748,6 +1763,7 @@ class Window(QMainWindow):
             add("scan-text", "اقرأ النص OCR", "Recognise text (OCR)", self.ocr_document, "اسكان سكان scan قراءة")
             add("scan", "اقرأ منطقة وانسخها", "Read an area", lambda: u("snip"), "ocr")
             add("table", "انسخ جدول لـ Excel", "Copy table to Excel", lambda: u("table"), "اكسل")
+            add("grid-2x2-plus", "جدول جديد", "New table", lambda: u("new_table"), "صفوف اعمدة خانات جداول")
             add("wand-sparkles", "نضّف الاسكان", "Clean the scan", self.clean_scan, "تنظيف ميل ضل scan")
             add("search", "ابحث واستبدل", "Find and replace", self.find, "بحث استبدال", "Ctrl+F")
             add("shield-check", "اخفي بيانات حساسة", "Hide private data", self.privacy, "رقم قومي تليفون خصوصية redact")
@@ -1819,10 +1835,14 @@ class Window(QMainWindow):
 
     def help(self):
         tell(self, L("في نص دقيقة", "In half a minute"), L(
-            "• اسحب على الكلام: يتحدد، ويطلع لك شريط فيه نسخ وتظليل وإخفاء.\n• دبل كليك على سطر: تعدّله في مكانه. دبل كليك في مكان فاضي: تكتب.\n"
+            "• دوس على كلمة: تتحدد لوحدها، ومن الشريط توسّعها للسطر أو الفقرة أو الخانة. اسحب على كذا كلمة عشان تنسخ أو تظلل.\n"
+            "• دبل كليك على كلمة: تعدّلها، والباقي كله يفضل مكانه. Tab يوديك للكلمة اللي بعدها. دبل كليك في مكان فاضي: تكتب.\n"
+            "• في الجداول: دوس في خانة تعدّلها، Tab للخانة اللي بعدها، ومن الشريط تضيف صف أو تحذفه أو تنسخ الجدول لـ Excel.\n"
             "• دوس على صورة: تمسكها، تحركها، تكبرها، تقصها، أو تشيل خلفيتها.\n• Ctrl+V: يلصق صورة أو كلام على الصفحة.\n• Ctrl+K: اكتب عايز تعمل إيه.\n"
             "• زرار «الأصل»: اضغط باستمرار تشوف الملف قبل تعديلك.\n• تبويب الساعة على الجنب: آلة زمن ترجعك لأي خطوة.",
-            "• Drag over text to select it; a small bar offers copy, highlight, redact.\n• Double-click a line to rewrite it, or empty space to write.\n"
+            "• Click a word to select just that word; the small bar widens it to the line, the paragraph or the cell. Drag over several to copy or highlight.\n"
+            "• Double-click a word to rewrite it: everything else stays in place. Tab goes on to the next word. Double-click empty space to write.\n"
+            "• In tables, click in a cell to edit it, Tab for the next one; the bar adds and deletes rows and copies the table for Excel.\n"
             "• Click a picture to move, resize, crop it or cut out its background.\n• Ctrl+V pastes pictures or text onto the page.\n• Ctrl+K: type what you want to do.\n"
             "• Hold “Original” to see the file before your edits.\n• The clock tab on the side takes you back to any step."))
 

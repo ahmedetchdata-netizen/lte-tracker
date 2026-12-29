@@ -80,10 +80,7 @@ def page(text, font, bad, seed):
     Path(f).write_bytes(png)
     d._append_images([f])
     os.unlink(f)
-    data, angle, size = scan.for_ocr(scan.to_array(d.pdf[0].get_pixmap(dpi=250, alpha=False).tobytes("png")))
-    f = tempfile.mktemp(suffix=".png")
-    Path(f).write_bytes(data)
-    return truth, f
+    return truth, scan.to_array(d.pdf[0].get_pixmap(dpi=250, alpha=False).tobytes("png"))
 
 
 def main():
@@ -94,10 +91,9 @@ def main():
     pages = [page(TEXTS[k], f, bad, i) for i, (k, f, bad) in enumerate(jobs)]
     t = time.time()
     with ThreadPoolExecutor(max(1, (os.cpu_count() or 2) // 2)) as ex:
-        got = list(ex.map(lambda p: ocr.recognize(p[1]).text, pages))
+        got = list(ex.map(lambda p: ocr.read_page(p[1]).text, pages))
     score, lost = {}, []
-    for (k, f, bad), (truth, name), g in zip(jobs, pages, got):
-        os.unlink(name)
+    for (k, f, bad), (truth, _), g in zip(jobs, pages, got):
         a, b = norm(truth), norm(g)
         e = distance(a, b)
         s = score.setdefault((k, bad), [0, 0])

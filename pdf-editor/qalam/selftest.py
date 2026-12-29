@@ -67,8 +67,33 @@ def run(target: str) -> int:
         assert QPrinter.PrinterMode.HighResolution
         reader.stop()
 
+    def picture():
+        """Change a word that is only a picture: its look is measured, and the new word printed over it."""
+        import numpy as np
+        import pymupdf
+
+        from .document import Document
+        from .ocr import read_page, recognize
+        shot = pymupdf.open(str(folder / "محرر.pdf"))[0].get_pixmap(dpi=200, alpha=False)
+        flat = pymupdf.open()
+        page = flat.new_page(width=595, height=842)
+        page.insert_image(page.rect, stream=shot.tobytes("png"))
+        flat.save(str(folder / "اسكان.pdf"))
+        d = Document.open(str(folder / "اسكان.pdf"))
+        d.apply_ocr(0, read_page(np.frombuffer(shot.samples, np.uint8).reshape(shot.height, shot.stride)[:, :shot.width * 3]
+                                 .reshape(shot.height, shot.width, 3)))
+        ln = next(x for x in d.lines(0) if x.text.startswith("Payment"))
+        assert d.style_of(ln, 0).exact.finish
+        assert d.replace_words(0, ln, 0, 7, "Invoice")
+        assert any(x.text == "Invoice is due within 30 days" for x in d.lines(0)), [x.text for x in d.lines(0)]
+        f = folder / "بعد.png"
+        f.write_bytes(d.pdf[0].get_pixmap(dpi=200).tobytes("png"))
+        got = recognize(str(f)).text
+        assert "Invoice is due within 30 days" in got and "Payment" not in got, got
+
     step("write", write)
     step("window", window)
     step("ocr", read)
+    step("picture", picture)
     Path(target).write_text(json.dumps({"ok": ok, "steps": steps}, ensure_ascii=False, indent=1), "utf-8")
     return 0 if ok else 1

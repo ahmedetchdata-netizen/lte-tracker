@@ -49,6 +49,8 @@ class Line:
     block: int = 0
     par: int = 0
     box: tuple = (0, 0, 0, 0)
+    beside: bool = False        # the next cell of the same table row as the line before it
+    cell: bool = False          # read out of a table
 
     @property
     def text(self):
@@ -66,11 +68,15 @@ class OcrResult:
     width: int
     height: int
     angle: float = 0.0      # slope of the lines on the page, in degrees
+    tables: list = field(default_factory=list)      # ruled tables, in the same coordinates
 
     @property
     def text(self):
         out, prev = [], None
         for ln in self.lines:
+            if ln.beside and out:
+                out[-1] += "\t" + ln.text
+                continue
             key = (ln.block, ln.par)
             if prev is not None and key != prev:
                 out.append("")
@@ -294,38 +300,179 @@ def _check_numbers(lines: list, image, dpi: int, cancel) -> None:
                 w.text, w.conf = text, min(x.conf for x in got)
 
 
-def recognize(image_path: str, lang: str = "ara+eng", psm: int = 3, dpi: int = 250,
-              cancel: threading.Event | None = None) -> OcrResult:
-    """Read one image. 250 dpi scored best in tests/ocr_benchmark.py."""
+def _snug(lines: list, image, dpi: int) -> list:
+    """Fit every word box to its ink, and split a line where a table rule crosses it.
+
+    Tesseract's boxes lose the start of a word or take a piece of the next one. For reading that
+    does not matter; for picking up one word off the paper it does.
+    """
+    import numpy as np
+
+    from .scan import _paper, gray, rules
+    if not lines:
+        return lines
+    a = gray(image)
+    ink = a < _paper(a) * 0.72
+    tall = []
+    for x0, x1, y0, y1 in rules(a, dpi)[1]:
+        tall.append(((x0 + x1) / 2, y0, y1))
+        if y1 - y0 > 0.45 * dpi:        # surely a rule and not a letter: its ink belongs to no word
+            ink[int(y0):int(y1) + 1, max(0, int(min(x0, x1)) - 4):int(max(x0, x1)) + 5] = False
+    out = []
+    for ln in lines:
+        ws = sorted(ln.words, key=lambda w: w.x + w.w / 2)
+        high = sorted(w.h for w in ws)[len(ws) // 2]
+        y0, y1 = max(0, int(min(w.y for w in ws))), int(max(w.y + w.h for w in ws))
+        mid = (y0 + y1) / 2
+        walls = [x for x, s, e in tall if s <= mid <= e and e - s > 1.8 * high]
+        cols = ink[y0:y1].any(axis=0)
+        n = len(cols)
+        cuts = []       # where one word ends and the next begins: the widest white strip near the gap that was reported
+        for p, q in zip(ws, ws[1:]):
+            lo, hi = sorted((p.x + p.w, q.x))
+            lo, hi = int(max(lo - 0.25 * high, p.x + p.w * 0.5)), int(min(hi + 0.25 * high, q.x + q.w * 0.5))
+            strip = np.concatenate([[1], cols[lo:hi + 1].astype(np.int8), [1]]) if hi > lo else np.ones(1)
+            d = np.diff(strip)
+            runs = list(zip(np.flatnonzero(d == -1), np.flatnonzero(d == 1)))
+            wall = next((x for x in walls if lo - 2 <= x <= hi + 2), None)
+            if wall is not None:
+                cuts.append((wall, wall))
+            elif runs:
+                a0, b0 = max(runs, key=lambda r: r[1] - r[0])
+                cuts.append((lo + a0, lo + b0))
+            else:
+                cuts.append((p.x + p.w, q.x))
+        reach = 0.6 * high
+        for i, w in enumerate(ws):
+            left = cuts[i - 1][1] if i else max([x + 2 for x in walls if x < w.x + w.w / 2] + [w.x - reach])
+            right = cuts[i][0] if i < len(cuts) else min([x - 2 for x in walls if x > w.x + w.w / 2] + [w.x + w.w + reach])
+            left, right = int(max(0, left)), int(min(n, right))
+            on = np.flatnonzero(cols[left:right])
+            if not len(on):
+                continue
+            x0, x1 = left + int(on[0]), left + int(on[-1]) + 1
+            if i == 0 or i == len(ws) - 1:      # past the ends of the line: only what touches the word
+                x0, x1 = _touching(cols, w, x0, x1, 0.22 * high, i == 0, i == len(ws) - 1)
+            if x1 - x0 >= 0.4 * w.w:
+                w.x, w.w = float(x0), float(x1 - x0)
+        groups: list = [[]]
+        for i, w in enumerate(ws):
+            if i and any(ws[i - 1].x + ws[i - 1].w - 3 <= x <= w.x + 3 for x in walls):
+                groups.append([])
+            groups[-1].append(w)
+        if ln.rtl:
+            groups.reverse()
+        order = {id(w): i for i, w in enumerate(ln.words)}
+        for k, part in enumerate(groups):
+            x0, x1 = min(w.x for w in part), max(w.x + w.w for w in part)
+            out.append(Line(sorted(part, key=lambda w: order[id(w)]), ln.block, ln.par,
+                            (x0, ln.box[1], x1 - x0, ln.box[3]), k > 0))
+    return out
+
+
+def _touching(cols, w, x0, x1, gap, first, last) -> tuple:
+    """Grow the outer side of an outer word over ink that is close enough to belong to it."""
+    if first:
+        at = int(max(x0, min(w.x + w.w * 0.3, x1 - 1)))
+        far = at
+        while at > x0 and far - at <= gap:
+            at -= 1
+            if cols[at]:
+                far = at
+        x0 = far if cols[far] else x0
+    if last:
+        at = int(min(x1 - 1, max(w.x + w.w * 0.7, x0)))
+        far = at
+        while at < x1 - 1 and at - far <= gap:
+            at += 1
+            if cols[at]:
+                far = at
+        x1 = far + 1 if cols[far] else x1
+    return x0, x1
+
+
+def _read(image, lang: str, psm: int, dpi: int, cancel, folder: str, name: str) -> list:
+    """Lines of one picture."""
     from PySide6.QtCore import Qt
-    from PySide6.QtGui import QImage
-    image = QImage(str(image_path))
-    if image.isNull():
-        raise OcrError("cannot read image")
+    path = os.path.join(folder, name + ".png")
+    image.save(path, "PNG", 90)     # 90: barely compressed, much faster
     if lang == "ara+eng":
         # The second pass sees a smaller copy, so it stumbles over different words.
-        k = 0.8
-        fd, small = tempfile.mkstemp(suffix=".png")
-        os.close(fd)
-        try:
-            image.scaledToWidth(max(1, round(image.width() * k)),
-                                Qt.TransformationMode.SmoothTransformation).save(small)
-            with ThreadPoolExecutor(2) as ex:
-                f1 = ex.submit(_run, str(image_path), "ara+eng", psm, dpi, cancel)
-                f2 = ex.submit(_run, small, "ara", 11 if psm == 3 else psm, round(dpi * k), cancel)
-                second = _parse(f2.result())
-                first = _parse(f1.result())
-        finally:
-            os.unlink(small)
+        k, small = 0.8, os.path.join(folder, name + "-small.png")
+        image.scaledToWidth(max(1, round(image.width() * k)), Qt.TransformationMode.SmoothTransformation).save(small, "PNG", 90)
+        with ThreadPoolExecutor(2) as ex:
+            f1 = ex.submit(_run, path, "ara+eng", psm, dpi, cancel)
+            f2 = ex.submit(_run, small, "ara", 11 if psm == 3 else psm, round(dpi * k), cancel)
+            second = _parse(f2.result())
+            first = _parse(f1.result())
         for ln in second:
             ln.box = tuple(v / k for v in ln.box)
             for w in ln.words:
                 w.x, w.y, w.w, w.h = w.x / k, w.y / k, w.w / k, w.h / k
         lines = _merge(first, second)
     else:
-        lines = _parse(_run(str(image_path), lang, psm, dpi, cancel))
+        lines = _parse(_run(path, lang, psm, dpi, cancel))
     if lang != "eng":
         _check_numbers(lines, image, dpi, cancel)
     for ln in lines:
         _tidy(ln)
-    return OcrResult(lines, image.width(), image.height())
+    return lines
+
+
+def recognize(image_path: str, lang: str = "ara+eng", psm: int = 3, dpi: int = 250,
+              cancel: threading.Event | None = None) -> OcrResult:
+    """Read one image that is already level. 250 dpi scored best in tests/ocr_benchmark.py."""
+    from PySide6.QtGui import QImage
+
+    from .scan import gray
+    image = QImage(str(image_path))
+    if image.isNull():
+        raise OcrError("cannot read image")
+    g = gray(image)
+    return _recognize(g, g, lang, psm, dpi, cancel)
+
+
+def read_page(pixels, lang: str = "ara+eng", dpi: int = 250, cancel: threading.Event | None = None) -> OcrResult:
+    """Read the pixels of a page, however it was scanned or photographed."""
+    from .scan import level, turn_back
+    even, plain, ang, size = level(pixels)
+    result = _recognize(even, plain, lang, 3, dpi, cancel)
+    turn_back(result, ang, size)
+    return result
+
+
+def _quiet(g):
+    """An (almost) empty page without its grain, None if there is nothing on it.
+
+    With hardly any ink to go by, Tesseract takes the grain of the paper for ink and works on
+    thousands of specks for minutes."""
+    import numpy as np
+    paper = float(np.median(g))
+    deep = paper - float(np.percentile(g[::2, ::2], 0.02))
+    if deep < 30:
+        return None
+    if (g < paper - deep / 2).mean() > 0.01:
+        return g
+    return np.where(g > paper - max(16, 0.2 * deep), 255, g)
+
+
+def _recognize(even, plain, lang, psm, dpi, cancel) -> OcrResult:
+    """`even` has its light evened out, which reads best; in `plain` coloured cells keep one colour."""
+    from PySide6.QtGui import QImage
+
+    from .ocrtable import read_tables
+    from .scan import to_png
+    h, w = even.shape
+    with tempfile.TemporaryDirectory(prefix="qalam-") as folder:
+        tables, cells, rest = read_tables(even, plain, lang, dpi, cancel, folder)
+        rest = _quiet(rest)
+        lines = []
+        if rest is not None:
+            image = QImage.fromData(to_png(rest))
+            lines = _snug(_read(image, lang, psm, dpi, cancel, folder, "page"), image, dpi)
+    lines = [ln for ln in lines if not re.fullmatch(r"[|/\\—_~«»'\"`.,\s]+", ln.text)]     # bits of rules and frames
+    for ln in cells:        # where it stands among the other lines
+        y = ln.box[1] + ln.box[3] / 2
+        at = next((i for i, o in enumerate(lines) if not o.cell and o.box[1] + o.box[3] / 2 > y), len(lines))
+        lines.insert(at, ln)
+    return OcrResult(lines, w, h, tables=tables)

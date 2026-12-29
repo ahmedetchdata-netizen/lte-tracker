@@ -1,7 +1,7 @@
 """The page area: shows the document and is where all direct editing happens.
 
-There is one everyday pointer and no "edit mode". Drag over words to select them,
-click a picture to hold it, double-click a line to rewrite it.
+There is one everyday pointer and no "edit mode". Click a word to take it, double-click to
+rewrite it, drag over several, click a picture to hold it.
 """
 from __future__ import annotations
 
@@ -9,7 +9,7 @@ import re
 from collections import OrderedDict
 
 import pymupdf
-from PySide6.QtCore import QMimeData, QPointF, QRectF, Qt, QTimer, Signal
+from PySide6.QtCore import QPointF, QRectF, Qt, QTimer, Signal
 from PySide6.QtGui import (QColor, QCursor, QFont, QGuiApplication, QImage, QKeySequence, QPainter, QPainterPath, QPen,
                            QPixmap, QTextBlockFormat, QTextCursor)
 from PySide6.QtWidgets import (QAbstractScrollArea, QComboBox, QDoubleSpinBox, QLineEdit,
@@ -17,12 +17,13 @@ from PySide6.QtWidgets import (QAbstractScrollArea, QComboBox, QDoubleSpinBox, Q
 
 from . import pagetext, smart, ui
 from .document import Document, Restricted
-from .textengine import TextStyle, fonts
+from .picking import Picking
+from .textengine import TextStyle, fonts, restyle
 from .ui import C, FloatingBar, L
 
 GAP = 18
 PENS = {"yellow": (1, 0.87, 0.2), "green": (0.55, 0.9, 0.45), "pink": (1, 0.6, 0.75), "blue": (0.5, 0.8, 1)}
-RECT_TOOLS = {"rect", "ellipse", "whiteout", "redact", "link", "crop", "snip", "table", "text", "crop_image",
+RECT_TOOLS = {"rect", "ellipse", "whiteout", "redact", "link", "crop", "snip", "table", "new_table", "text", "crop_image",
               "field_text", "field_checkbox", "field_combo"}
 LINE_TOOLS = {"line", "arrow"}
 MARK_TOOLS = {"highlight", "underline", "strikeout"}
@@ -31,6 +32,8 @@ STICKY = MARK_TOOLS | {"pen", "eraser", "redact", "whiteout"}
 
 class InlineEditor(QTextEdit):
     done = Signal(bool)
+    step = Signal(int)          # Tab: +1, Shift+Tab: -1
+    single = in_cell = False    # Enter finishes; Shift+Enter starts a new line only in a table cell
 
     def __init__(self, parent, scale: float, style: TextStyle, wrap: float | None):
         super().__init__(parent)
@@ -71,7 +74,7 @@ class InlineEditor(QTextEdit):
 
     def fit(self):
         d = self.document().size()
-        w = self.wrap * self.scale + 10 if self.wrap else max(60, self.document().idealWidth() + 14)
+        w = self.wrap * self.scale + 10 if self.wrap else max(36, self.document().idealWidth() + 14)
         right = self.geometry().right()
         self.resize(int(w), int(d.height()) + 6)
         if getattr(self, "anchor_right", False) and not self.wrap:
@@ -80,14 +83,16 @@ class InlineEditor(QTextEdit):
     def keyPressEvent(self, e):
         if e.key() == Qt.Key.Key_Escape:
             self.done.emit(False)
-        elif e.key() in (Qt.Key.Key_Return, Qt.Key.Key_Enter) and (
-                e.modifiers() & Qt.KeyboardModifier.ControlModifier or getattr(self, "single", False)):
+        elif e.key() in (Qt.Key.Key_Tab, Qt.Key.Key_Backtab) and self.single:
+            self.step.emit(1 if e.key() == Qt.Key.Key_Tab else -1)
+        elif e.key() in (Qt.Key.Key_Return, Qt.Key.Key_Enter) and (e.modifiers() & Qt.KeyboardModifier.ControlModifier or self.single
+                                                                   and not (self.in_cell and e.modifiers() & Qt.KeyboardModifier.ShiftModifier)):
             self.done.emit(True)
         else:
             super().keyPressEvent(e)
 
 
-class Canvas(QAbstractScrollArea):
+class Canvas(Picking, QAbstractScrollArea):
     changed = Signal()               # the document was edited
     pageChanged = Signal(int)
     zoomChanged = Signal(float)
@@ -127,6 +132,7 @@ class Canvas(QAbstractScrollArea):
         self.edit_info: dict = {}
         self.bar: FloatingBar | None = None
         self.night = False
+        self.hold = ui.settings().value("hold", "1") == "1"      # words that were not chosen keep their place
         self.showing_original = False
         self._orig: pymupdf.Document | None = None
         self.current = 0
@@ -473,16 +479,21 @@ class Canvas(QAbstractScrollArea):
             pen = QPen(QColor(35, 64, 142, 130), 1.2, Qt.PenStyle.DashLine)
             p.setPen(pen)
             p.setBrush(Qt.BrushStyle.NoBrush)
-            p.drawRoundedRect(self.to_view(n, h["rect"]).adjusted(-3, -2, 3, 2), 4, 4)
+            p.drawRoundedRect(self.to_view(n, h["rect"]).adjusted(*(-3, -2, 3, 2) if h["kind"] != "cell" else (1, 1, -1, -1)), 4, 4)
         s = self.sel
         if s and s["page"] == n:
-            if s["kind"] == "text":
+            if s["kind"] == "cells":
+                p.setPen(QPen(accent, 1.2))
+                p.setBrush(soft)
+                for c in s["cells"]:
+                    p.drawRect(self.to_view(n, c.rect))
+            elif s.get("spans") and not self.drag or s["kind"] == "text":
                 p.setPen(Qt.PenStyle.NoPen)
                 p.setBrush(soft)
                 for ln, a, b in s["spans"]:
                     for r in pagetext.merge_spots(ln.spots[a:b]):
                         p.drawRect(self.to_view(n, r))
-            else:
+            if s["kind"] not in ("text", "cells"):
                 r = self.to_view(n, s["rect"])
                 if self.drag and self.drag["kind"] in ("move", "resize"):
                     r = self.to_view(n, self.drag["rect"])
@@ -498,7 +509,7 @@ class Canvas(QAbstractScrollArea):
                     p.setBrush(QColor("white"))
                     for _, q in self._handles(r):
                         p.drawEllipse(q, 5, 5)
-                elif s["kind"] == "block":
+                elif self._movable(s):
                     g = self._grip(r)
                     p.setBrush(accent)
                     p.setPen(Qt.PenStyle.NoPen)
@@ -506,7 +517,7 @@ class Canvas(QAbstractScrollArea):
                     p.setBrush(QColor("white"))
                     for i in range(3):
                         for j in range(2):
-                            p.drawEllipse(QPointF(g.center().x() - 3 + 6 * j, g.center().y() - 6 + 6 * i), 1.5, 1.5)
+                            p.drawEllipse(QPointF(g.center().x() - 6 + 6 * i, g.center().y() - 2.6 + 5.2 * j), 1.4, 1.4)
 
     @staticmethod
     def _handles(r: QRectF):
@@ -516,7 +527,7 @@ class Canvas(QAbstractScrollArea):
 
     @staticmethod
     def _grip(r: QRectF) -> QRectF:
-        return QRectF(r.right() + 7, r.center().y() - 13, 18, 26)
+        return QRectF(r.center().x() - 13, r.bottom() + 4, 26, 16)      # below: beside it stands the next word
 
     def _draw_drag(self, p):
         d = self.drag
@@ -604,18 +615,6 @@ class Canvas(QAbstractScrollArea):
                     best = (d, ln)
         return best[1] if best else None
 
-    @staticmethod
-    def _index_at(ln, x) -> int:
-        """Caret position in a line for a horizontal position."""
-        best, at = 1e9, 0
-        for i, r in enumerate(ln.spots):
-            c = ln.text[i]
-            left_first = not (pagetext.R.search(c) or (ln.rtl and not c.isalnum()))
-            for edge, k in ((r.x0, i if left_first else i + 1), (r.x1, i + 1 if left_first else i)):
-                if abs(edge - x) < best:
-                    best, at = abs(edge - x), k
-        return at
-
     def _object_at(self, n, pt):
         """What the pointer would grab, topmost first."""
         for w in self.widgets(n):
@@ -633,6 +632,9 @@ class Canvas(QAbstractScrollArea):
             page = self.doc.pdf[n].rect
             if pt in r and not (self.is_scan(n) and (r & page).get_area() > 0.45 * page.get_area()):
                 return {"kind": "image", "page": n, "rect": r, "image": im}
+        cell = self._cell_at(n, pt)
+        if cell:
+            return {"kind": "cell", "page": n, "rect": cell[1].rect, "cell": cell}
         return None
 
     def mousePressEvent(self, e):
@@ -665,7 +667,7 @@ class Canvas(QAbstractScrollArea):
                     if (q - pos).manhattanLength() < 14:
                         self._begin_move("resize", name, pos)
                         return
-            if self.sel["kind"] == "block" and self._grip(r).adjusted(-5, -5, 5, 5).contains(pos) or \
+            if self._movable(self.sel) and self._grip(r).adjusted(-5, -5, 5, 5).contains(pos) or \
                     self.sel["kind"] in ("image", "annot") and r.contains(pos):
                 self._begin_move("move", None, pos)
                 return
@@ -691,9 +693,11 @@ class Canvas(QAbstractScrollArea):
 
     def _smart_press(self, n, pt, pos, mods):
         o = self._object_at(n, pt)
-        if mods & Qt.KeyboardModifier.ShiftModifier and self.sel and self.sel["kind"] == "text" and self.sel["page"] == n:
-            self.drag = {"kind": "text", "page": n, "from": self.sel["from"]}
-            self._extend_text(n, pt)
+        s = self.sel
+        if mods & Qt.KeyboardModifier.ShiftModifier and s and s["page"] == n and (s.get("from") or s.get("cell")):
+            self._drop_bar()
+            self.drag = {"kind": "text", "page": n, "from": s.get("from"), "cell": s.get("cell")}
+            self._extend_text(n, pt, mods & Qt.KeyboardModifier.AltModifier)
             return
         self.clear_selection()
         if not o:
@@ -706,40 +710,7 @@ class Canvas(QAbstractScrollArea):
             self._begin_move("move", None, pos)
         else:
             self._start_text(n, pt)
-            self.drag["line"] = o["line"]
-
-    def _start_text(self, n, pt):
-        ln = self._line_at(n, pt)
-        if not ln:      # start from the nearest line, as every reader does
-            ls = [x for x in self.lines(n)]
-            ln = min(ls, key=lambda x: abs((x.rect.y0 + x.rect.y1) / 2 - pt.y) * 3 +
-                     max(0, x.rect.x0 - pt.x, pt.x - x.rect.x1), default=None)
-        self.drag = {"kind": "text", "page": n, "from": (ln, self._index_at(ln, pt.x)) if ln else None, "start": pt}
-
-    def _extend_text(self, n, pt):
-        start = self.drag.get("from")
-        if not start:
-            return
-        n = self.drag["page"]
-        lines = self.lines(n)
-        ln = self._line_at(n, pt, 0)
-        if not ln:
-            same = [x for x in lines if min(x.rect.x1, start[0].rect.x1) > max(x.rect.x0, start[0].rect.x0)] or lines
-            ln = min(same, key=lambda x: abs((x.rect.y0 + x.rect.y1) / 2 - pt.y) * 3 + max(0, x.rect.x0 - pt.x, pt.x - x.rect.x1))
-        end = (ln, self._index_at(ln, pt.x))
-        if start[0] is ln:
-            a, b = sorted((start[1], end[1]))
-            spans = [(ln, a, b)] if b > a else []
-        else:
-            first, last = (start, end) if (start[0].baseline, 0) < (ln.baseline, 0) else (end, start)
-            x0, x1 = min(first[0].rect.x0, last[0].rect.x0), max(first[0].rect.x1, last[0].rect.x1)
-            spans = [(first[0], first[1], len(first[0].text))]
-            spans += [(m, 0, len(m.text)) for m in sorted(lines, key=lambda m: m.baseline)
-                      if first[0].baseline + 1 < m.baseline < last[0].baseline - 1
-                      and min(m.rect.x1, x1) - max(m.rect.x0, x0) > 0.5 * m.rect.width]
-            spans.append((last[0], 0, last[1]))
-            spans = [s for s in spans if s[2] > s[1]]
-        self.sel = {"kind": "text", "page": n, "spans": spans, "from": start} if spans else None
+            self.drag["line"] = o.get("line")
 
     def _begin_move(self, kind, handle, pos):
         s = self.sel
@@ -797,8 +768,9 @@ class Canvas(QAbstractScrollArea):
                         m = max(abs(dx), abs(dy))
                         pt = pymupdf.Point(d["a"].x + (m if dx > 0 else -m), d["a"].y + (m if dy > 0 else -m))
                 d["b"] = pt
-            elif d["kind"] == "text" and abs(pt - d.get("start", pt)) * self.zoom > 3:
-                self._extend_text(d["page"], pt)
+            elif d["kind"] == "text" and (d.get("far") or abs(pt - d.get("start", pt)) * self.zoom > 5):
+                d["far"] = True         # a hand that shakes while clicking does not drag
+                self._extend_text(d["page"], pt, e.modifiers() & Qt.KeyboardModifier.AltModifier)
             self._edge_scroll(pos)
         self.viewport().update()
 
@@ -830,7 +802,7 @@ class Canvas(QAbstractScrollArea):
 
     def _hover(self, pos):
         shape, hover = Qt.CursorShape.ArrowCursor, None
-        if self.sel and self.sel["kind"] != "text":
+        if self.sel and self.sel["kind"] not in ("text", "cells"):
             r = self.to_view(self.sel["page"], self.sel["rect"])
             if self.sel["kind"] in ("image", "annot") and self.sel.get("resizable", True):
                 for name, q in self._handles(r):
@@ -840,7 +812,7 @@ class Canvas(QAbstractScrollArea):
                                                    "t": Qt.CursorShape.SizeVerCursor, "b": Qt.CursorShape.SizeVerCursor}.get(
                             name, Qt.CursorShape.SizeHorCursor))
                         return
-            if self.sel["kind"] == "block" and self._grip(r).contains(pos):
+            if self._movable(self.sel) and self._grip(r).contains(pos):
                 self.viewport().setCursor(Qt.CursorShape.SizeAllCursor)
                 return
         hit = self.at(pos)
@@ -851,11 +823,11 @@ class Canvas(QAbstractScrollArea):
             else:
                 o = self._object_at(n, pt)
                 if o:
-                    shape = {"line": Qt.CursorShape.IBeamCursor, "widget": Qt.CursorShape.PointingHandCursor}.get(
-                        o["kind"], Qt.CursorShape.SizeAllCursor)
-                    if o["kind"] in ("image", "annot"):
-                        hover = o
-                    elif o["kind"] == "line":
+                    shape = {"line": Qt.CursorShape.IBeamCursor, "widget": Qt.CursorShape.PointingHandCursor,
+                             "cell": Qt.CursorShape.ArrowCursor}.get(o["kind"], Qt.CursorShape.SizeAllCursor)
+                    if o["kind"] == "line":     # what a click would take
+                        o["rect"] = pagetext.area(o["line"], *self._word_at(o["line"], pt.x))
+                    if o["kind"] != "widget":
                         hover = o
         self.viewport().setCursor(shape)
         if (hover or {}).get("rect") != (self.hover or {}).get("rect"):
@@ -888,35 +860,6 @@ class Canvas(QAbstractScrollArea):
     def set_cursor_for_tool(self):
         t = self.tool
         self.viewport().setCursor(Qt.CursorShape.ArrowCursor if t == "smart" else Qt.CursorShape.CrossCursor)
-
-    def _finish_text(self, d):
-        if self.tool in MARK_TOOLS:
-            s, self.sel = self.sel, None
-            if s and s["kind"] == "text":
-                self._mark(s, self.tool, self.mark_color if self.tool == "highlight" else (0.8, 0.15, 0.1))
-            return
-        if self.sel and self.sel["kind"] == "text":
-            self._show_bar()
-            return
-        # a plain click
-        pt, n = d.get("start"), d["page"]
-        if pt is None:
-            return
-        for k in self.links(n):
-            if pt in k["rect"]:
-                self._follow(k)
-                return
-        ln = d.get("line")
-        if ln and ln.editable:
-            self._select_block(n, ln)
-
-    def _select_block(self, n, ln):
-        para = next((q for q in self.paras(n) if ln in q), [ln])
-        r = pymupdf.Rect(para[0].rect)
-        for x in para:
-            r |= x.rect
-        self.sel = {"kind": "block", "page": n, "rect": r, "lines": para, "line": ln}
-        self._show_bar()
 
     def _follow(self, k):
         from PySide6.QtCore import QUrl
@@ -952,7 +895,7 @@ class Canvas(QAbstractScrollArea):
 
             def go():
                 with self.doc.edit("move"):
-                    self.doc.move_lines(n, self.realize(n, s["lines"]), shift)
+                    self.doc.move_words(n, self._real(n, s["spans"]), shift)
             self.run(go)
 
     def _select_image_at(self, n, r):
@@ -996,6 +939,9 @@ class Canvas(QAbstractScrollArea):
         elif t == "table":
             self.set_tool("smart")
             self.copy_table(n, r)
+        elif t == "new_table":
+            self.set_tool("smart")
+            self.ask_table(n, r)
         elif t == "snip":
             self.set_tool("smart")
             self.snipped.emit(n, r)
@@ -1036,11 +982,13 @@ class Canvas(QAbstractScrollArea):
         o = self._object_at(n, pt)
         if o and o["kind"] == "line":
             if o["line"].editable:
-                self.edit_lines(n, [o["line"]], self._index_at(o["line"], pt.x))
+                self.edit_word(n, o["line"], self._word_at(o["line"], pt.x))
             else:
                 self.message.emit(L("النص المايل ممكن يتنسخ أو يتمسح، لكن مش بيتعدل في مكانه", "Slanted text can be copied or removed, not rewritten in place"))
         elif o and o["kind"] == "annot":
             self.edit_note(n, o["annot"])
+        elif o and o["kind"] == "cell":
+            self.edit_cell(n, *o["cell"])
         elif not o:
             rtl = ui.lang() == "ar"
             w = self.doc.size(n)[0]
@@ -1080,9 +1028,9 @@ class Canvas(QAbstractScrollArea):
         if not self.bar or not s:
             return
         if s["kind"] == "text":
-            r = self.to_view(s["page"], s["spans"][0][0].rect)
-            for ln, _, _ in s["spans"]:
-                r = r.united(self.to_view(s["page"], ln.rect))
+            r = self.to_view(s["page"], pagetext.area(*s["spans"][0]))
+            for span in s["spans"]:
+                r = r.united(self.to_view(s["page"], pagetext.area(*span)))
         else:
             r = self.to_view(s["page"], s["rect"])
         if not r.intersects(QRectF(self.viewport().rect())):
@@ -1103,19 +1051,17 @@ class Canvas(QAbstractScrollArea):
             bar.add("strikethrough", L("شطب", "Strike out"), lambda: self._mark(s, "strikeout", (0.8, 0.15, 0.1)))
             bar.sep()
             if len(s["spans"]) == 1 and s["spans"][0][0].editable:
-                bar.add("file-pen-line", L("عدّل السطر", "Edit this line"), lambda: self.edit_lines(n, [s["spans"][0][0]], s["spans"][0][2]))
+                bar.add("file-pen-line", L("عدّل الكلام المحدد بس", "Edit just these words"), lambda: self._edit_spans(n, s["spans"]), L("عدّل", "Edit"))
             bar.add("link", L("حط رابط", "Add link"), self.link_selection)
             bar.add("eye-off", L("إخفاء نهائي (الكلام بيتشال من الملف)", "Redact: removes it from the file"), lambda: self.run(
                 self.doc.redact, n, [r for ln, a, b in s["spans"] for r in pagetext.merge_spots(ln.spots[a:b])]))
             bar.add("trash-2", L("امسح الكلام المحدد (Del)", "Delete the selected text (Del)"), self.delete_selection)
         elif s["kind"] == "block":
-            one = len(s["lines"]) == 1
-            bar.add("file-pen-line", L("عدّل السطر (أو دبل كليك)", "Edit line (or double-click)"),
-                    lambda: self.edit_lines(n, [s["line"]]), L("عدّل السطر", "Edit line"))
-            if not one:
-                bar.add("text", L("عدّل الفقرة كلها مع بعض", "Edit the whole paragraph"), lambda: self.edit_lines(n, s["lines"]), L("الفقرة", "Paragraph"))
-            bar.add("copy", L("نسخ", "Copy"), self.copy)
-            bar.add("trash-2", L("امسح (Del)", "Delete (Del)"), self.delete_selection)
+            self._text_bar(bar, s)
+        elif s["kind"] == "cells":
+            bar.add("copy", L("نسخ لـ Excel (Ctrl+C)", "Copy for Excel (Ctrl+C)"), self.copy, L("نسخ", "Copy"))
+            bar.add("trash-2", L("امسح اللي في الخانات (Del)", "Empty these cells (Del)"), self.delete_selection, L("فضّيهم", "Empty"))
+            self._table_tools(bar, n, *s["cell"])
         elif s["kind"] == "image":
             im = s["image"]
             bar.add("replace", L("بدّل الصورة بصورة تانية", "Replace with another picture"), self.replace_picture, L("تبديل", "Replace"))
@@ -1171,28 +1117,6 @@ class Canvas(QAbstractScrollArea):
 
     # ------------------------------------------------------------ clipboard and keys
 
-    def selected_text(self) -> str:
-        s = self.sel
-        if not s:
-            return ""
-        if s["kind"] == "text":
-            return "\n".join(ln.text[a:b] for ln, a, b in s["spans"])
-        if s["kind"] == "block":
-            return "\n".join(ln.text for ln in s["lines"])
-        return ""
-
-    def copy(self):
-        s = self.sel
-        if not s:
-            return
-        if s["kind"] == "image":
-            QGuiApplication.clipboard().setImage(QImage.fromData(self.doc.seen_image(s["image"])))
-        elif self.selected_text():
-            QGuiApplication.clipboard().setText(self.selected_text())
-        else:
-            return
-        self.message.emit(L("اتنسخ", "Copied"))
-
     def paste(self):
         m = QGuiApplication.clipboard().mimeData()
         if m.hasImage():
@@ -1206,20 +1130,6 @@ class Canvas(QAbstractScrollArea):
             y = hit[1].y if hit else 80
             self.edit_text_box(n, pymupdf.Rect(w * 0.15, y, w * 0.85, y + 30), m.text())
 
-    def copy_table(self, n, r):
-        rows = smart.as_table(self.lines(n), r)
-        if not rows:
-            self.message.emit(L("مفيش كلام مقروء في المكان ده", "No readable text there"))
-            return
-        import html
-        m = QMimeData()
-        m.setText("\n".join("\t".join(c) for c in rows))
-        rtl = any(pagetext.R.search(c) for row in rows for c in row)
-        m.setHtml(f"<table dir='{'rtl' if rtl else 'ltr'}' border=1>" + "".join(
-            "<tr>" + "".join(f"<td>{html.escape(c)}</td>" for c in row) + "</tr>" for row in rows) + "</table>")
-        QGuiApplication.clipboard().setMimeData(m)
-        self.message.emit(L(f"الجدول اتنسخ: {len(rows)} صف × {len(rows[0])} عمود. الصقه في Excel", f"Table copied: {len(rows)} × {len(rows[0])}. Paste it into Excel"))
-
     def link_selection(self):
         s = self.sel
         v = ui.ask(self, L("رابط جديد", "New link"), [("url", L("العنوان", "Address"), "text", "")])
@@ -1229,35 +1139,6 @@ class Canvas(QAbstractScrollArea):
                 for q in ln.spots[a:b]:
                     r |= q
             self.run(self.doc.add_link, s["page"], r, v["url"].strip())
-
-    def delete_selection(self):
-        s = self.sel
-        if not s:
-            return
-        n = s["page"]
-        if s["kind"] == "image":
-            self.run(self.doc.delete_image, n, s["image"])
-        elif s["kind"] == "annot":
-            self.run(self.doc.delete_annot, n, s["annot"]["xref"])
-        elif s["kind"] in ("block", "text"):
-            spans = [(ln, 0, len(ln.text)) for ln in s["lines"]] if s["kind"] == "block" else s["spans"]
-
-            def go():
-                with self.doc.edit("delete text"):
-                    real = self.realize(n, [ln for ln, _, _ in spans])
-                    for ln, (_, a, b) in zip(real, spans):
-                        rest = ln.text[:a] + ln.text[b:]
-                        self.doc.replace_lines(n, [ln], re.sub(r"  +", " ", rest).strip(), self.doc.style_of(ln))
-            self.run(go)
-
-    def select_all(self):
-        n = self.current
-        ls = sorted(self.lines(n), key=lambda x: x.baseline)
-        if ls:
-            self.clear_selection()
-            self.sel = {"kind": "text", "page": n, "spans": [(ln, 0, len(ln.text)) for ln in ls], "from": (ls[0], 0)}
-            self._show_bar()
-            self.viewport().update()
 
     def keyPressEvent(self, e):
         k = e.key()
@@ -1271,8 +1152,8 @@ class Canvas(QAbstractScrollArea):
             self.delete_selection()
         elif k == Qt.Key.Key_Escape:
             self.set_tool("smart")
-        elif k in (Qt.Key.Key_Return, Qt.Key.Key_F2) and self.sel and self.sel["kind"] == "block":
-            self.edit_lines(self.sel["page"], [self.sel["line"]])
+        elif self._pick_key(e):
+            pass
         elif k in (Qt.Key.Key_Left, Qt.Key.Key_Right, Qt.Key.Key_Up, Qt.Key.Key_Down) and self.sel and \
                 self.sel["kind"] in ("image", "annot", "block"):
             step = 10 if e.modifiers() & Qt.KeyboardModifier.ShiftModifier else 1
@@ -1293,39 +1174,30 @@ class Canvas(QAbstractScrollArea):
 
     # ------------------------------------------------------------ typing on the page
 
-    def edit_lines(self, n, lines, caret=None):
-        self._drop_bar()
-        self.sel = None
-        first = lines[0]
-        style = self.doc.style_of(first)
-        r = pymupdf.Rect(first.rect)
-        for ln in lines:
-            r |= ln.rect
-        text = " ".join(ln.text for ln in lines)
-        self._open_editor(n, r, text, style, {"lines": lines, "text": text, "style": style},
-                          r.width if len(lines) > 1 else None, first.rtl, caret)
-        self.editor.single = len(lines) == 1
-
     def edit_text_box(self, n, r, text=""):
         self.clear_selection()
-        self._open_editor(n, r, text, self.text_style, {"lines": None}, r.width, ui.lang() == "ar", None)
+        self._open_editor(n, r, text, self.text_style, {"spans": None, "cell": None}, r.width, ui.lang() == "ar", None)
 
-    def _open_editor(self, n, r, text, style, info, wrap, rtl, caret):
+    def _open_editor(self, n, r, text, style, info, wrap, rtl, caret, right=None, choose=False):
+        """right: which side of the text stays put while typing. choose: start with everything selected."""
         self.commit_editor()
         paper = self.doc.background(self.doc.pdf[n], r)
         ed = InlineEditor(self.viewport(), self.zoom, style, wrap)
         ed.setLayoutDirection(Qt.LayoutDirection.RightToLeft if rtl else Qt.LayoutDirection.LeftToRight)
-        ed.anchor_right = rtl
+        ed.anchor_right = rtl if right is None else right
         self.editor = ed
         self.edit_info = {**info, "page": n, "rect": pymupdf.Rect(r), "paper": paper}
         ed.setPlainText(text)
         ed.restyle(style, paper)
         ed.done.connect(lambda ok: self.commit_editor() if ok else self.cancel_editor())
+        ed.step.connect(self._step_editor)
         self._place_editor()
         ed.show()
         ed.setFocus()
         cur = ed.textCursor()
         cur.setPosition(min(caret, len(text)) if caret is not None else len(text))
+        if choose:
+            cur.select(QTextCursor.SelectionType.Document)
         ed.setTextCursor(cur)
         self._style_bar()
 
@@ -1341,8 +1213,7 @@ class Canvas(QAbstractScrollArea):
         bar, ed = self._new_bar(), self.editor
 
         def put(**k):
-            from dataclasses import replace
-            ed.restyle(replace(ed.ts, **k), self.edit_info["paper"])
+            ed.restyle(restyle(ed.ts, **k), self.edit_info["paper"])
             self._place_editor()
         fam = QComboBox()
         fam.setFixedWidth(170)
@@ -1372,7 +1243,16 @@ class Canvas(QAbstractScrollArea):
         color.setToolTip(L("اللون", "Colour"))
         color.clicked.connect(lambda: put(color=color.value()))
         bar.add_widget(color)
-        if not self.edit_info["lines"]:
+        if self.edit_info["spans"]:
+            pin = bar.add("pin", L("ثبّت الباقي مكانه: مفيش كلمة تانية تتحرك. شيل العلامة لو عايز باقي الجملة ييجي ورا التعديل",
+                                   "Keep the rest in place. Switch off to let the rest of the sentence follow the change"), None, checkable=True)
+            pin.setChecked(self.hold)
+
+            def keep(on):
+                self.hold = on
+                ui.settings().setValue("hold", "1" if on else "0")
+            pin.toggled.connect(keep)
+        else:
             for ic, al, tip in (("align-right", "right", L("يمين", "Right")), ("align-center", "center", L("وسط", "Centre")),
                                 ("align-left", "left", L("شمال", "Left"))):
                 bar.add(ic, tip, lambda al=al: put(align=al))
@@ -1398,14 +1278,8 @@ class Canvas(QAbstractScrollArea):
         wrap = ed.wrap
         self.cancel_editor()
         n = info["page"]
-        if info["lines"]:
-            if text == info["text"] and style == info["style"]:
-                return
-
-            def go():
-                with self.doc.edit("text"):
-                    self.doc.replace_lines(n, self.realize(n, info["lines"]), text, style)
-            self.run(go)
+        if info["spans"] or info["cell"]:
+            self._commit_text(info, text, style)
         elif text.strip():
             from dataclasses import replace
             self.text_style = replace(style, align=style.align)

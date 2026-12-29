@@ -1,5 +1,5 @@
 PySide6-Essentials==6.12.1
-pymupdf==2.3
+pymupdf==1.28.2      # 2.0 to 2.3 move the rest of a line when a word is removed from it
 uharfbuzz==0.57.0
 python-bidi==0.6.12
 fonttools==4.69.1

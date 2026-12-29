@@ -153,15 +153,16 @@ def app_icon() -> QIcon:
 
 def button(ic: str, tip: str, slot=None, text: str = "", checkable=False, size=20, color=None) -> QToolButton:
     b = QToolButton()
-    b.setIcon(icon(ic, color))
-    b.setIconSize(QSize(size, size))
+    if ic:
+        b.setIcon(icon(ic, color))
+        b.setIconSize(QSize(size, size))
     b.setToolTip(tip)
     b.setAccessibleName(tip)
     b.setCheckable(checkable)
     b.setCursor(Qt.CursorShape.PointingHandCursor)
     if text:
         b.setText(text)
-        b.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonTextBesideIcon)
+        b.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonTextBesideIcon if ic else Qt.ToolButtonStyle.ToolButtonTextOnly)
     if slot:
         b.clicked.connect(lambda *_: slot())
     return b

@@ -9,9 +9,11 @@ import math
 import re
 import unicodedata
 from collections import Counter
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 
 import pymupdf
+
+from .tables import page_rules
 
 R = re.compile(r"[\u0590-\u05ff\u0600-\u065f\u0670-\u06ef\u06fa-\u08ff\ufb1d-\ufdff\ufe70-\ufefc]")
 MARK = re.compile(r"[\u0610-\u061a\u064b-\u065f\u0670\u06d6-\u06ed]")
@@ -31,6 +33,7 @@ class Char:
     color: int = 0
     flags: int = 0
     base: float = 0.0
+    lean: float = 0.0       # an upright font pushed over: how far to the right per unit of height
 
 
 @dataclass
@@ -49,6 +52,7 @@ class TextLine:
     hidden: bool = False
     text: str = ""
     spots: list = field(default_factory=list)   # rect of every character of text
+    src: list = field(default_factory=list)     # the Char behind every character of text
     tilt: float = 0.0       # degrees; `flat` and `baseline` describe the line turned level about its centre
     flat: pymupdf.Rect | None = None
 
@@ -190,42 +194,101 @@ def _hull(r, deg, cx=0.0, cy=0.0):
                         max(p[0] for p in ps) + cx, max(p[1] for p in ps) + cy)
 
 
+def _letters(page) -> list:
+    """[(direction, span, character)] with nothing lost.
+
+    A file may name the text of a few glyphs (ActualText). MuPDF gives that text to the first
+    of them and drops the rest, so with fonts that draw the dots apart a letter ends up on its
+    dots, away from its line, or disappears. The glyphs themselves are asked too.
+    """
+    def read(flags):
+        return [(ln["dir"], s, ch) for b in page.get_text("rawdict", flags=flags)["blocks"]
+                for ln in b.get("lines", ()) for s in ln["spans"] for ch in s["chars"]]
+
+    def key(ch):
+        return round(ch["origin"][0], 1), round(ch["origin"][1], 1)
+    named = read(pymupdf.TEXT_PRESERVE_WHITESPACE)
+    drawn = read(pymupdf.TEXT_PRESERVE_WHITESPACE | pymupdf.TEXT_IGNORE_ACTUALTEXT)
+    if len(named) == len(drawn) and all(a[2]["c"] == b[2]["c"] for a, b in zip(named, drawn)):
+        return named
+    names: dict = {}
+    for _, _, ch in named:
+        if not ch["c"].isspace():
+            names.setdefault(key(ch), []).append(ch["c"])
+    wide = [ch for _, _, ch in drawn if ch["bbox"][2] - ch["bbox"][0] > 0.01 and not ch["c"].isspace()]
+    out, dots, sure = [], [], set()
+    for d, s, ch in drawn:
+        got = names.get(key(ch))
+        if ch["bbox"][2] - ch["bbox"][0] <= 0.01 and (ch["c"] == "\ufffd" or got and got[0] != ch["c"]):
+            if got:
+                c = got.pop(0)
+                if MARK.fullmatch(c):
+                    out.append((d, s, {**ch, "c": c}))
+                else:
+                    dots.append((s, ch, c))
+            continue
+        if got and not ch["c"].isspace():
+            ch["c"] = got.pop(0)
+            sure.add(id(ch))
+        out.append((d, s, ch))
+    for s, dot, c in dots:      # the letter belongs to the glyph that carries the dots
+        x, y = dot["origin"]
+        near = [(id(ch) in sure, abs((ch["bbox"][0] + ch["bbox"][2]) / 2 - x), i) for i, ch in enumerate(wide)
+                if abs(ch["origin"][1] - y) < 0.7 * s["size"]
+                and ch["bbox"][0] - 0.05 * s["size"] <= x <= ch["bbox"][2] + 0.05 * s["size"]]
+        if near:
+            wide[min(near)[2]]["c"] = c
+    return [t for t in out if t[2]["c"] != "\ufffd"]
+
+
 def extract_lines(page: pymupdf.Page) -> list:
-    flags = pymupdf.TEXT_PRESERVE_WHITESPACE
     slopes: dict = {0.0: []}       # characters by slope, in coordinates where their line is level
-    for b in page.get_text("rawdict", flags=flags)["blocks"]:
-        for ln in b.get("lines", ()):
-            tilt = round(math.degrees(math.atan2(ln["dir"][1], ln["dir"][0])), 1)
-            if abs(tilt) < 0.15:
-                tilt = 0.0
-            cs = slopes.setdefault(tilt, [])
-            for s in ln["spans"]:
-                for ch in s["chars"]:
-                    x0, y0, x1, y1 = ch["bbox"]
-                    c = ch["c"]
-                    if "\ufb50" <= c <= "\ufefc":
-                        c = unicodedata.normalize("NFKC", c).strip() or c
-                    if c in "\u200b\u200e\u200f\ufeff":
-                        continue
-                    base = ch["origin"][1]
-                    if tilt:
-                        ox, base = _spin(*ch["origin"], -tilt)
-                        mx, my = _spin((x0 + x1) / 2, (y0 + y1) / 2, -tilt)
-                        half = max(0.6 * s["size"], 1)
-                        x0, x1, y0, y1 = ox, 2 * mx - ox, my - half, my + half
-                        if x1 < x0:
-                            x0, x1 = x1, x0
-                    cs.append(Char(c, x0, x1, y0, y1, s["font"], s["size"], s["color"], s["flags"], base))
+    for way, s, ch in _letters(page):
+        tilt = round(math.degrees(math.atan2(way[1], way[0])), 1)
+        if abs(tilt) < 0.15:
+            tilt = 0.0
+        x0, y0, x1, y1 = ch["bbox"]
+        c = ch["c"]
+        if "\ufb50" <= c <= "\ufefc":
+            c = unicodedata.normalize("NFKC", c).strip() or c
+        if c in "\u200b\u200e\u200f\ufeff":
+            continue
+        base, lean = ch["origin"][1], 0.0
+        down = y1 - base
+        if not tilt and down > 0.05 * s["size"] and 0.05 < abs(ch["origin"][0] - x0) / down < 0.6 and x1 - x0 > 0.01:
+            lean = (ch["origin"][0] - x0) / down        # the box of a leaning letter covers half its neighbours
+            x0, x1 = ch["origin"][0], ch["origin"][0] + max(0.02, x1 - x0 - abs(lean) * (y1 - y0))
+        if tilt:
+            ox, base = _spin(*ch["origin"], -tilt)
+            mx, my = _spin((x0 + x1) / 2, (y0 + y1) / 2, -tilt)
+            half = max(0.6 * s["size"], 1)
+            x0, x1, y0, y1 = ox, 2 * mx - ox, my - half, my + half
+            if x1 < x0:
+                x0, x1 = x1, x0
+        slopes.setdefault(tilt, []).append(Char(c, x0, x1, y0, y1, s["font"], s["size"], s["color"], s["flags"], base, lean))
     hidden = _hidden_boxes(page)
+    walls = page_rules(page)[1]
     lines = []
     for tilt, cs in slopes.items():
-        lines += _group(cs, hidden, tilt)
-    lines = [x for x in lines if x and x.text.strip()]
-    lines.sort(key=lambda x: (round(x.rect.y0 / 3), x.rect.x0))
-    return lines
+        lines += _group(cs, hidden, tilt, [] if tilt else walls)
+    return reading_order([x for x in lines if x and x.text.strip()])
 
 
-def _group(rows: list, hidden: list, tilt: float) -> list:
+def _apart(gaps: list, size: float) -> set:
+    """Which gaps in a row separate two phrases: [(width, spaces typed)] -> indices.
+
+    "Name: Ahmed      Date: 5/3" is two phrases, however the producer made the gap. In a justified
+    row every gap is wide, so a gap must also stand out from the others."""
+    out = set()
+    for i, (w, typed) in enumerate(gaps):
+        rest = sorted(g for j, (g, _) in enumerate(gaps) if j != i)
+        usual = rest[len(rest) // 2] if rest else 0
+        if w > max(1.6 * size, 9) or typed > 2 and w > 0.55 * size or w > max(0.9 * size, 2.2 * usual):
+            out.add(i)
+    return out
+
+
+def _group(rows: list, hidden: list, tilt: float, walls: list) -> list:
     # group characters that share a baseline
     groups: list = []
     rows.sort(key=lambda c: c.base)
@@ -239,21 +302,48 @@ def _group(rows: list, hidden: list, tilt: float) -> list:
     lines = []
     for g in groups:
         solid = sorted(_attach(g), key=lambda c: (c.x0 + c.x1) / 2)
-        part: list = []
+        mid = g[0].base - 0.3 * g[0].size
+        rules = [x for x, y0, y1 in walls if y0 <= mid <= y1]       # of a table: its cells do not share words
+
+        def ruled(left, right):
+            return any(left - 1 <= x <= right + 1 for x in rules) if left <= right + 1 else False
+        words: list = []       # [characters, spaces before it]
+        right, free = 0.0, []
         for c in solid:
+            if c.c.isspace():
+                if words and (c.x0 + c.x1) / 2 > right:      # not one under the letters themselves
+                    free.append(c)
+                continue
+            gap = c.x0 - right
+            free = [f for f in free if (f.x0 + f.x1) / 2 < c.x0 + 0.01]
+            if not words or free or gap > 0.18 * c.size or gap < -max(4 * c.size, 20) or ruled(right, c.x0):
+                words.append([[c], free, gap])
+            else:
+                words[-1][0].append(c)
+            right, free = max(x.x1 for x in words[-1][0][-3:]), []
+        size = max((c.size for w in words for c in w[0]), default=0)
+        cuts = _apart([(w[2], len(w[1])) for w in words[1:]], size)
+        part: list = []
+        for i, (cs, spaces, gap) in enumerate(words):
+            if part and (i - 1 in cuts or gap < -max(4 * size, 20) or ruled(max(x.x1 for x in part[-3:]), cs[0].x0)):
+                lines.append(_build(part, hidden, tilt))
+                part = []
             if part:
-                # a wide gap means another column or table cell
-                right = max(p.x1 for p in part[-3:])
-                gap = c.x0 - right
-                if gap > max(1.6 * c.size, 9) or gap < -max(4 * c.size, 20):
-                    lines.append(_build(part, hidden, tilt))
-                    part = []
-                elif gap > 0.18 * c.size and not c.c.isspace() and not part[-1].c.isspace():
-                    part.append(Char(" ", right, c.x0, c.y0, c.y1, c.font, c.size, c.color, c.flags, c.base))
-            part.append(c)
+                p, c = part[-1], cs[0]
+                part.append(Char(" ", min(p.x1, c.x0), max(p.x1, c.x0), c.y0, c.y1, c.font, c.size, c.color, c.flags, c.base))
+            part += cs
         if part:
             lines.append(_build(part, hidden, tilt))
     return lines
+
+
+def _look(ink: list) -> dict:
+    """The type of most of these characters."""
+    font, size, color, flags = Counter((c.font, round(c.size, 2), c.color, c.flags) for c in ink).most_common(1)[0][0]
+    low = font.lower()
+    return {"font": font, "size": size, "color": ((color >> 16 & 255) / 255, (color >> 8 & 255) / 255, (color & 255) / 255),
+            "bold": bool(flags & 16) or "bold" in low, "italic": bool(flags & 2) or "italic" in low or "oblique" in low,
+            "serif": bool(flags & 4), "mono": bool(flags & 8)}
 
 
 def _build(vis: list, hidden: list, tilt: float = 0.0):
@@ -270,16 +360,11 @@ def _build(vis: list, hidden: list, tilt: float = 0.0):
     if nr:
         _fix_brackets(chars)
     ink = [c for c in vis if not c.c.isspace()] or vis
-    lead = Counter((c.font, round(c.size, 2), c.color, c.flags) for c in ink).most_common(1)[0][0]
     rect = pymupdf.Rect(min(c.x0 for c in vis), min(c.y0 for c in vis), max(c.x1 for c in vis), max(c.y1 for c in vis))
-    font, size, color, flags = lead
-    low = font.lower()
     probe = ink[len(ink) // 2]
     mid = pymupdf.Point(*_spin((probe.x0 + probe.x1) / 2, probe.base - 0.25 * probe.size, tilt))
-    out = TextLine(chars, rect, Counter(round(c.base, 2) for c in ink).most_common(1)[0][0], rtl, font, size,
-                   ((color >> 16 & 255) / 255, (color >> 8 & 255) / 255, (color & 255) / 255),
-                   bool(flags & 16) or "bold" in low, bool(flags & 2) or "italic" in low or "oblique" in low,
-                   bool(flags & 4), bool(flags & 8), any(mid in h for h in hidden))
+    out = TextLine(chars, rect, Counter(round(c.base, 2) for c in ink).most_common(1)[0][0], rtl,
+                   hidden=any(mid in h for h in hidden), **_look(ink))
     text, prev = [], ""
     for c in chars:
         if c.c.isspace():
@@ -288,6 +373,7 @@ def _build(vis: list, hidden: list, tilt: float = 0.0):
             c.c = " "
         for x in c.c:
             text.append(x)
+            out.src.append(c)
             out.spots.append(pymupdf.Rect(c.x0, c.y0, c.x1, c.y1))
         prev = c.c
     out.text = "".join(text)
@@ -299,6 +385,98 @@ def _build(vis: list, hidden: list, tilt: float = 0.0):
         out.rect = _hull(rect, tilt)
         out.spots = [_hull(r, tilt) for r in out.spots]
     return out
+
+
+def word_at(ln: TextLine, i: int) -> tuple:
+    """The word around a character: (start, end)."""
+    t = ln.text
+    i = max(0, min(i, len(t) - 1))
+    while i > 0 and t[i].isspace():
+        i -= 1
+    a = b = i
+    while a > 0 and not t[a - 1].isspace():
+        a -= 1
+    while b < len(t) and not t[b].isspace():
+        b += 1
+    return a, b
+
+
+def words(ln: TextLine) -> list:
+    return [m.span() for m in re.finditer(r"\S+", ln.text)]
+
+
+def area(ln: TextLine, a: int, b: int) -> pymupdf.Rect:
+    sp = [r for r, c in zip(ln.spots[a:b], ln.text[a:b]) if not c.isspace()] or ln.spots[a:b]
+    return pymupdf.Rect(min(r.x0 for r in sp), min(r.y0 for r in sp), max(r.x1 for r in sp), max(r.y1 for r in sp))
+
+
+def cut(ln: TextLine, a: int, b: int) -> TextLine:
+    """Part of a line, as a line of its own."""
+    while a < b and ln.text[a].isspace():
+        a += 1
+    while b > a and ln.text[b - 1].isspace():
+        b -= 1
+    if (a, b) == (0, len(ln.text)):
+        return ln
+    src, r = ln.src[a:b], area(ln, a, b)
+    seen = {id(c): c for c in src}
+    out = replace(ln, chars=list(seen.values()), rect=r, text=ln.text[a:b], spots=ln.spots[a:b], src=src, flat=None)
+    ink = [c for c in seen.values() if not c.c.isspace()]
+    if ink:
+        out = replace(out, **_look(ink))
+    if ln.tilt:       # its level box lies on the slope of the whole line
+        t, lv = math.radians(ln.tilt), ln.level
+        mid = (r.x0 + r.x1) / 2
+        rise = math.tan(t) * (mid - (lv.x0 + lv.x1) / 2)
+        wide = max(1.0, (r.width - (lv.height * abs(math.sin(t)) if ln.src else 0)) / math.cos(t))
+        out.flat = pymupdf.Rect(mid - wide / 2, lv.y0 + rise, mid + wide / 2, lv.y1 + rise)
+        out.baseline = ln.baseline + rise
+    return out
+
+
+def same_words(ln: TextLine, a: int, b: int, real: TextLine) -> tuple:
+    """Where a part of `ln` is in `real`, another reading of the same line."""
+    if ln.text == real.text:
+        return a, b
+    r = area(ln, a, b)
+    hit = [i for i, s in enumerate(real.spots) if r.x0 <= (s.x0 + s.x1) / 2 <= r.x1 and not real.text[i].isspace()]
+    return (word_at(real, hit[0])[0], word_at(real, hit[-1])[1]) if hit else (0, len(real.text))
+
+
+def changed(old: str, new: str) -> tuple | None:
+    """The words that differ: (start in old, end in old, new words), or None. An added word
+    takes a neighbour along, so that there is always something to replace."""
+    p, q = ([m.span() for m in re.finditer(r"\S+", t)] for t in (old, new))
+    a = 0
+    while a < min(len(p), len(q)) and old[slice(*p[a])] == new[slice(*q[a])]:
+        a += 1
+    z = 0
+    while z < min(len(p), len(q)) - a and old[slice(*p[-1 - z])] == new[slice(*q[-1 - z])]:
+        z += 1
+    if a == len(p) == len(q) or not p:
+        return None
+    if a == len(p) - z:
+        if a:
+            a -= 1
+        else:
+            z -= 1
+    m = q[a:len(q) - z]
+    return p[a][0], p[len(p) - z - 1][1], new[m[0][0]:m[-1][1]] if m else ""
+
+
+def same_row(p: TextLine, q: TextLine) -> bool:
+    return abs(p.row - q.row) < 0.45 * min(p.size, q.size)
+
+
+def reading_order(lines: list) -> list:
+    """Row by row; within a row from the side where its text starts."""
+    rows: list = []
+    for ln in sorted(lines, key=lambda x: x.row):
+        if rows and same_row(rows[-1][-1], ln):
+            rows[-1].append(ln)
+        else:
+            rows.append([ln])
+    return [ln for r in rows for ln in sorted(r, key=lambda x: x.rect.x0, reverse=sum(x.rtl for x in r) * 2 >= len(r))]
 
 
 def paragraphs(lines: list) -> list:
@@ -414,11 +592,29 @@ def from_ocr(result, rect: pymupdf.Rect) -> list:
                 j = n - 1 - i if right else i
                 spots.append(pymupdf.Rect(box.x0 + j * k, box.y0, box.x0 + (j + 1) * k, box.y1))
             text += w.text
-        area = pymupdf.Rect(min(s.x0 for s in spots), min(s.y0 for s in spots),
-                            max(s.x1 for s in spots), max(s.y1 for s in spots))
+        box = pymupdf.Rect(min(s.x0 for s in spots), min(s.y0 for s in spots),
+                           max(s.x1 for s in spots), max(s.y1 for s in spots))
         mid = (ln.box[0] + ln.box[2] / 2) * kx, (ln.box[1] + ln.box[3] / 2) * ky
         flat = pymupdf.Rect(mid[0] - ln.box[2] * kx / 2, mid[1] - ln.box[3] * ky / 2, mid[0] + ln.box[2] * kx / 2, mid[1] + ln.box[3] * ky / 2)
-        out.append(TextLine([], area, (ln.box[1] + ln.box[3]) * ky - 0.22 * size, ln.rtl, "Noto Naskh Arabic" if ln.rtl
-                            else "Tinos", size, (0.08, 0.08, 0.08), False, False, True, False, True, text=text, spots=spots,
-                            tilt=result.angle, flat=flat if result.angle else None))
+        out += _phrases(TextLine([], box, (ln.box[1] + ln.box[3]) * ky - 0.22 * size, ln.rtl, "Noto Naskh Arabic" if ln.rtl
+                                 else "Tinos", size, (0.08, 0.08, 0.08), False, False, True, False, True, text=text, spots=spots,
+                                 tilt=result.angle, flat=flat if result.angle else None))
+    return out
+
+
+def _phrases(ln: TextLine) -> list:
+    """Split a recognised line where the paper has a wide gap."""
+    spans = words(ln)
+    boxes = [area(ln, *w) for w in spans]
+    order = sorted(range(len(spans)), key=lambda i: boxes[i].x0)
+    cuts = _apart([(boxes[j].x0 - boxes[i].x1, 1) for i, j in zip(order, order[1:])], ln.size)
+    group, k = {}, 0
+    for i, w in enumerate(order):
+        group[w] = k
+        k += i in cuts
+    out, a = [], 0
+    for i in range(1, len(spans) + 1):
+        if i == len(spans) or group[i] != group[i - 1]:
+            out.append(cut(ln, spans[a][0], spans[i - 1][1]))
+            a = i
     return out

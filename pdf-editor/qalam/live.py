@@ -1,16 +1,12 @@
 """Background recognition, so that text in scans is simply selectable."""
 from __future__ import annotations
 
-import contextlib
-import os
-import tempfile
 import threading
 
 import numpy as np
 from PySide6.QtCore import QObject, QThread, Signal
 
 from . import ocr
-from .scan import for_ocr, turn_back
 
 
 class _Worker(QThread):
@@ -32,22 +28,13 @@ class _Worker(QThread):
                     return
                 key, pixels, lang = self.jobs.pop(0)
                 self.cancel.clear()
-            result, error, path = None, "", ""
+            result, error = None, ""
             try:
-                data, angle, size = for_ocr(pixels)
-                fd, path = tempfile.mkstemp(suffix=".png", prefix="qalam-")
-                with os.fdopen(fd, "wb") as f:
-                    f.write(data)
-                result = ocr.recognize(path, lang, cancel=self.cancel)
-                turn_back(result, angle, size)
+                result = ocr.read_page(pixels, lang, cancel=self.cancel)
             except ocr.OcrCancelled:
                 error = "cancelled"
             except Exception as e:
                 error = str(e) or type(e).__name__
-            finally:
-                if path:
-                    with contextlib.suppress(OSError):
-                        os.unlink(path)
             self.done.emit(key, result, error)
 
 
