@@ -28,14 +28,14 @@ const riggers = (data) => Object.entries(data || {}).some(([h, v]) => /access.*s
 export async function jobsOf(env, x, who, own, today = cairoDay()) {
   const set = await x.setting(env, 'loop:' + who, {}); if (!set.owner && own === null) return { set, jobs: [], taken: [], days: [] };
   const { line } = await x.linesOf(env, { username: who, role: own === null ? 'admin' : 'owner' }); await x.currentPlan(env, line); // a day that has just started settles its owners first
-  const { results: plans } = await env.DB.prepare(`SELECT MAX(id) id, ${x.DAY} day, COALESCE(json_extract(summary, '$.baseId'), id) base FROM plans WHERE ${x.LINE} = ? AND ${x.DAY} >= ? GROUP BY ${x.DAY} ORDER BY day`).bind(line, before(today, LATE)).all();
-  const { results: all } = await env.DB.prepare(`SELECT p.value->>'day' day, s.site_key, s.kind, s.site_id, s.supplier, s.data, COALESCE(o.owner, '') owner,
+  const { results: plans } = await env.DB.prepare(`SELECT MAX(id) id, ${x.DAY} day, COALESCE(json_extract(summary, '$.baseId'), id) base, json_extract(summary, '$.chief') chief FROM plans WHERE ${x.LINE} = ? AND ${x.DAY} >= ? GROUP BY ${x.DAY} ORDER BY day`).bind(line, before(today, LATE)).all();
+  const { results: all } = await env.DB.prepare(`SELECT p.value->>'day' day, s.site_key, s.kind, s.site_id, s.supplier, s.data, COALESCE(o.set_owner, p.value->>'chief', o.owner, '') owner, p.value->>'chief' chief,
       (SELECT f.status FROM feedback f WHERE f.site_key = s.site_key AND f.plan_id = p.value->>'base' ORDER BY f.id DESC LIMIT 1) said
     FROM json_each(?1) p JOIN sites s ON s.plan_id = p.value->>'id' LEFT JOIN site_owner o ON o.site_key = s.kind || ':' || s.site_id
     WHERE ?2 IS NULL OR o.owner IN (SELECT value FROM json_each(?2))`).bind(JSON.stringify(plans), line ? null : own).all();
   const mine = (o) => own !== null || set.owner === '*' || people(o).some((n) => n.toLowerCase() === set.owner.toLowerCase());
   // a site that is in today's plan too, and that the plan of the next day gives to somebody else: it stays out of that day until the day starts
-  const leaves = (s) => { const o = !line && s.day > today ? ownerIn(s.data) : ''; return !!o && o !== s.owner && !(own === null ? mine(o) : people(o).some((n) => x.loginName(n) === who)); };
+  const leaves = (s) => { const o = !line && !s.chief && s.day > today ? ownerIn(s.data) : ''; return !!o && o !== s.owner && !(own === null ? mine(o) : people(o).some((n) => x.loginName(n) === who)); };
   const plan = new Map(); for (const s of all) { const key = `${s.kind}:${s.site_id}`, k = `${s.day}|${key}`; if (!mine(s.owner)) continue; if (plan.has(k)) { if (s.said === 'done') plan.get(k).said = 'done'; } else plan.set(k, { ...s, key, data: JSON.parse(s.data) }); }
   const read = async () => (await env.DB.prepare(`SELECT * FROM loop l WHERE ${ROWS} ORDER BY day, site_id`).bind(who, today, before(today, LATE)).all()).results;
   let rows = await read();
@@ -171,7 +171,7 @@ export async function loopAdmin(method, req, env, x, me, own, reader = me) { // 
       jobs: jobs.map(({ who, updated_at, name, phone, ...j }) => (shut ? j : { ...j, name, phone })) });
   }
   const b = await req.json().catch(() => ({})), set = await x.setting(env, k, {});
-  if (typeof b.owner === 'string' && own === null) { set.owner = oneLine(b.owner).slice(0, 80); await x.putSetting(env, k, set); }
+  if (typeof b.owner === 'string' && own === null && !(await x.setting(env, 'chief', ''))) { set.owner = oneLine(b.owner).slice(0, 80); await x.putSetting(env, k, set); }
   if (b.link) { // a new key takes the place of the one before; it is shown once and only its print is kept
     if (await x.firstPassword(me)) return fail('Choose your own password first: this key opens the names and phones of the technicians', 403);
     const key = x.randHex(24); if (set.hash) await env.DB.prepare('DELETE FROM settings WHERE k=?').bind('loop_key:' + set.hash).run();
