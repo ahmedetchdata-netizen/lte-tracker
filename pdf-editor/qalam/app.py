@@ -138,6 +138,33 @@ class Thumbs(QListWidget):
         return sorted(self.row(i) for i in self.selectedItems()) or [max(0, self.currentRow())]
 
 
+class ToolArea(QScrollArea):
+    """The tool row. In a narrow window the buttons move closer together, then drop their names."""
+
+    level, needs = 0, None
+
+    def _set(self, level):
+        self.level = level
+        for b in self.widget().findChildren(QToolButton, "tool"):
+            b.setProperty("tight", level > 0)
+            b.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonIconOnly if level == 2 else Qt.ToolButtonStyle.ToolButtonTextUnderIcon)
+            b.style().unpolish(b)
+            b.style().polish(b)
+            b.updateGeometry()
+        self.widget().layout().invalidate()
+        return self.widget().sizeHint().width()
+
+    def resizeEvent(self, e):
+        super().resizeEvent(e)
+        if self.needs is None:
+            self.needs = [self._set(n) for n in (2, 1, 0)][::-1]
+        level = next((n for n in (0, 1) if self.needs[n] <= self.width()), 2)
+        if level != self.level:
+            self._set(level)
+        self.widget().layout().activate()
+        super().resizeEvent(e)      # place the row again: it may have just become shorter
+
+
 class DocView(QWidget):
     """One open document: side panel, suggestions and page area."""
 
@@ -660,7 +687,7 @@ class Window(QMainWindow):
         row.addStretch(1)
         cmd = QPushButton(L("عايز تعمل إيه؟   Ctrl+K", "What would you like to do?   Ctrl+K"))
         cmd.setObjectName("command")
-        cmd.setMinimumWidth(380)
+        cmd.setMinimumWidth(320)
         cmd.clicked.connect(self.palette_open)
         row.addWidget(cmd)
         row.addStretch(1)
@@ -698,7 +725,7 @@ class Window(QMainWindow):
         b.setIcon(icon(ic))
         b.setIconSize(QSize(22, 22))
         b.setText(text + (" ▾" if menu else ""))
-        b.setToolTip(tip)
+        b.setToolTip(f"{text}: {tip}" if tip else text)
         b.setAccessibleName(text)
         b.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonTextUnderIcon)
         b.setCursor(Qt.CursorShape.PointingHandCursor)
@@ -793,7 +820,7 @@ class Window(QMainWindow):
             ("file-down", L("حفظ باسم…", "Save as…"), self.save_as), ("file-output", L("Word قابل للتعديل…", "Editable Word…"), self.to_word),
             ("file-image", L("صور…", "Pictures…"), self.to_images), ("file-text", L("نص…", "Text…"), self.to_text)]))
         row.addStretch()
-        area = QScrollArea()
+        area = ToolArea()
         area.setObjectName("toolrow")
         area.setWidget(w)
         area.setWidgetResizable(True)
@@ -1866,8 +1893,11 @@ def main(argv=None):
             win.report(value if isinstance(value, Exception) else RuntimeError(str(value)))
     sys.excepthook = crashed
     geo = settings().value("geometry")
+    room = app.primaryScreen().availableSize()
     if geo:
         win.restoreGeometry(geo)
+    elif room.width() < 1300 or room.height() < 870:      # a small laptop: the window would not fit
+        win.setWindowState(Qt.WindowState.WindowMaximized)
     win.show()
     threading.Thread(target=fonts().scan_system, args=(ui.data_dir() / "fonts.json",), daemon=True).start()
     files = [a for a in argv[1:] if not a.startswith("-") and a.lower().endswith((".pdf", ".xps", ".epub") + IMAGE_TYPES)]

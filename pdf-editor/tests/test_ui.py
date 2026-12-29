@@ -8,7 +8,7 @@ import pytest
 from PySide6.QtCore import QMimeData, QPoint, Qt, QTimer, QUrl
 from PySide6.QtGui import QDesktopServices, QGuiApplication
 from PySide6.QtTest import QTest
-from PySide6.QtWidgets import QApplication, QComboBox, QDialog, QFileDialog, QLineEdit
+from PySide6.QtWidgets import QApplication, QComboBox, QDialog, QFileDialog, QLineEdit, QToolButton
 
 from qalam import ui
 from qalam.dialogs import MergeDialog, PrivacyDialog, SignatureDialog, TextDialog, stamp_png
@@ -32,6 +32,7 @@ def app():
 @pytest.fixture
 def win(app, tmp_path, monkeypatch):
     monkeypatch.setenv("QALAM_DATA", str(tmp_path / "data"))
+    monkeypatch.setattr(ui, "_settings", None)      # each test starts with fresh settings
     from qalam.app import Window
     problems = []
     monkeypatch.setattr(Window, "report", lambda self, e: problems.append(e))
@@ -330,3 +331,26 @@ def test_every_command(win, tmp_path, monkeypatch, part):
     t.stop()
     assert len(ran) > 5
     print(part, ran, seen)
+
+
+@pytest.mark.parametrize("width", [860, 1024, 1093, 1280])
+@pytest.mark.parametrize("lang", ["ar", "en"])
+def test_narrow_window(win, tmp_path, width, lang):
+    """The page opens as wide as the window, and every tool is in reach without scrolling."""
+    ui.settings().setValue("lang", lang)
+    try:
+        win.rebuild()
+        win.resize(width, 600)
+        win.open_files([sample(tmp_path)])
+        for _ in range(20):
+            QApplication.processEvents()
+        c = win.view.canvas
+        assert win.width() == width
+        assert c.pages[0][2] == pytest.approx(c.viewport().width(), abs=60)
+        area = win.tool_area
+        for b in area.widget().findChildren(QToolButton, "tool"):
+            x = b.mapTo(area, QPoint(0, 0)).x()
+            assert 0 <= x and x + b.width() <= area.width(), b.accessibleName()
+            assert b.width() >= b.sizeHint().width(), b.accessibleName()
+    finally:
+        ui.settings().setValue("lang", "ar")

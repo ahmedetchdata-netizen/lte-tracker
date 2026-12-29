@@ -69,6 +69,7 @@ def stylesheet() -> str:
     QToolButton:disabled {{ color: {C('line')}; }}
     QToolButton::menu-indicator {{ image: none; }}
     #tool {{ font-size: 9.5pt; padding: 5px 6px 3px 6px; min-width: 54px; }}
+    #tool[tight="true"] {{ padding: 5px 2px 3px 2px; min-width: 30px; }}
     #floating {{ background: {C('surface')}; border: 1px solid {C('line')}; border-radius: 12px; }}
     QPushButton {{ background: {C('surface')}; border: 1px solid {C('line')}; border-radius: 9px; padding: 7px 16px; }}
     QPushButton:hover {{ border-color: {C('accent')}; }}

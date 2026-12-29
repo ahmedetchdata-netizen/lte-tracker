@@ -99,7 +99,10 @@ def _run(image: str, lang: str, psm: int, dpi: int, cancel: threading.Event | No
     cmd = [tesseract_exe(), "stdin", "stdout", "--tessdata-dir", "tessdata",
            "-l", lang, "--oem", "1", "--psm", str(psm), "--dpi", str(dpi),
            "-c", "tessedit_create_tsv=1"]
-    env = dict(os.environ, OMP_THREAD_LIMIT="1" if (os.cpu_count() or 2) < 4 else "2")
+    # Two passes already run side by side. More threads than free cores make Tesseract crawl:
+    # on 4 busy cores, 40 seconds for what one thread each does in 8. (The bundled Windows build
+    # has no OpenMP, so this is for a Tesseract installed on the system.)
+    env = dict(os.environ, OMP_THREAD_LIMIT="2" if (os.cpu_count() or 2) >= 8 else "1")
     flags = subprocess.CREATE_NO_WINDOW if os.name == "nt" else 0
     # Output goes to files so that a full pipe can never block the child.
     with open(image, "rb") as picture, tempfile.TemporaryFile() as out, tempfile.TemporaryFile() as err:

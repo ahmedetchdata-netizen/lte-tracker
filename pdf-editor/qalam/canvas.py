@@ -143,7 +143,7 @@ class Canvas(QAbstractScrollArea):
     def dpr(self):
         return self.devicePixelRatioF()
 
-    def relayout(self, keep=None):
+    def relayout(self, keep=None, again=False):
         """keep: (page, fraction of its height) that must stay at the top."""
         sizes = [self.doc.size(n) for n in range(len(self.doc))]
         vw, vh = self.viewport().width(), self.viewport().height()
@@ -169,6 +169,8 @@ class Canvas(QAbstractScrollArea):
             n = min(keep[0], len(self.pages) - 1)
             self.verticalScrollBar().setValue(int(self.pages[n][1] + keep[1] * self.pages[n][3]))
         self.zoomChanged.emit(self.zoom)
+        if self.fit and not again and self.viewport().width() != vw:
+            return self.relayout(keep, True)     # the page area settled only now, and Qt does not say so
         self._scrolled()
 
     def anchor(self):
