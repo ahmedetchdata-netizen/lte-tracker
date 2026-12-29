@@ -52,6 +52,9 @@ pressed. An open page notices the new day within half a minute.
 - A site that is in both plans keeps today's owner, CR and access until its new day starts. What its next sheet says about its owner is taken then.
 - CR e-mails are kept per day: one that was made for today's plan does not count for tomorrow's. Those of tomorrow leave at 8:00 of that morning, those of
   today at once when it is past 8:00.
+- A CR e-mail made by hand on the CR e-mails page for a site that is in no plan of its day brings the site into the loop (`takeMails` in `src/loop.js`,
+  `loop.added = 2`), so the Excel file follows it. Its TCR is never sent by the loop: Excel is told to leave the row out until it finds the e-mail in Outlook.
+  The type comes from the last plan that had the site; with no such plan a person chooses it on the loop page before anybody is asked for access.
 - The e-mail loop shows today, or the day in preparation. TCRs still open from earlier days are only named on top; "Ask again today" adds them to today.
 
 The day strip and the calendar on the dashboard open any day as it was. "Overall" puts all days together: sites done out of all

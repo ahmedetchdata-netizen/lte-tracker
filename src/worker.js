@@ -2,7 +2,7 @@
 import STATIC from './static.js';
 import { keepPhoto, servePhoto, takeWaiting, withLinks } from './photos.js';
 import { cairoDay, fromDay, gateOf, guessDay, guessStatus, headRank, isDay, isHidden, ownerIn, people, SHEET } from '../public/js/shared.js';
-import { loopAdmin, ROWS, sync, wait } from './loop.js';
+import { loopAdmin, ROWS, sync, takeMails, wait } from './loop.js';
 import { removedOf, removePlan, takeOver } from './remove.js';
 import { clashes, GUARD, heldOf, numbers } from './held.js';
 import { addresses, CASES, phoneOf, showAddresses } from '../public/js/mail.js';
@@ -668,7 +668,7 @@ async function handle(req, env) {
       WHERE (?4 IS NULL OR NOT EXISTS (SELECT 1 FROM site_owner o WHERE o.site_key = value->>'k' AND o.owner NOT IN (SELECT value FROM json_each(?4))) OR value->>'k' IN (SELECT value FROM json_each(?5)))
       AND NOT EXISTS (SELECT 1 FROM json_each(?1) j WHERE j.value->>'p' <> '' AND NOT (${GUARD("j.value->>'p'", '?6', '?7')}))`).bind(JSON.stringify(list), at, me.username, own, await myKeys(), known, last).run();
     if (!r.meta.changes) { const late = clashes(list, (await heldOf(env, LEND)).list); if (late.length) return taken(late); } // taken in this very moment
-    return json({ ok: true, n: r.meta.changes, at, who: me.display });
+    return json({ ok: true, n: r.meta.changes, at, who: me.display, loop: await takeMails(env, LEND, me, own, list) });
   }
 
   // status of a site that was never in a daily plan
