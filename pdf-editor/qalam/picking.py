@@ -27,11 +27,9 @@ class Picking:
     def _cell_at(self, n, pt):
         """(table, cell) at a point. The frame around a page is no cell."""
         w, h = self.doc.size(n)
-        for t in self.tables(n):
-            c = t.cell_at(pt)
-            if c and abs(c.rect) < 0.4 * w * h:
-                return t, c
-        return None
+        found = [(t, t.cell_at(pt)) for t in self.tables(n)]
+        # a table may stand in a box, or in a cell of another
+        return min(((t, c) for t, c in found if c and abs(c.rect) < 0.4 * w * h), key=lambda x: abs(x[1].rect), default=None)
 
     def _cell_of(self, n, ln):
         return self._cell_at(n, pymupdf.Point((ln.rect.x0 + ln.rect.x1) / 2, ln.baseline - 0.3 * ln.size))
@@ -199,17 +197,41 @@ class Picking:
         if s["cell"]:
             self._table_tools(bar, n, *s["cell"])
 
+    TABLE_EDITS = (("row-add-below", "ضيف صف تحت", "Add a row below"), ("row-delete", "احذف الصف", "Delete this row"),
+                   ("column-add-right", "ضيف عمود على اليمين", "Add a column on the right"),
+                   ("column-add-left", "ضيف عمود على الشمال", "Add a column on the left"),
+                   ("column-delete", "احذف العمود", "Delete this column"))
+
+    def table_edit(self, what: str):
+        """One of TABLE_EDITS, at the cell that is selected."""
+        s = self.sel
+        if not s or not s.get("cell"):
+            self.message.emit(L("دوس في خانة من الجدول الأول", "Click a cell of the table first"))
+            return
+        n, (table, cell) = s["page"], s["cell"]
+        if what == "row-add-below":
+            self.add_row(n, table, cell)
+        elif what == "row-delete":
+            self.run(self._on_page(n), self.doc.delete_row, n, table, cell.row)
+        elif what == "column-delete":
+            self.run(self._on_page(n), self.doc.delete_column, n, table, cell.col)
+        else:
+            self.add_column(n, table, cell, what == "column-add-right")
+
     def _table_tools(self, bar, n, table, cell):
         bar.sep()
-        bar.add("between-horizontal-end", L("ضيف صف تحت", "Add a row below"), lambda: self.add_row(n, table, cell))
-        bar.add("fold-vertical", L("احذف الصف", "Delete this row"), lambda: self.run(self._on_page(n), self.doc.delete_row, n, table, cell.row))
+        for ic, ar, en in self.TABLE_EDITS:
+            if ic == "column-add-right":
+                bar.sep()
+            bar.add(ic, L(ar, en), lambda ic=ic: self.table_edit(ic))
+        bar.sep()
         bar.add("table", L("انسخ الجدول كله لـ Excel", "Copy the whole table for Excel"), lambda: self._copy_rows(
             self.doc.table_text(self.lines(n), table)))
 
     def _on_page(self, n):
         """Run an edit after the recognised text of a scan has become part of the page."""
         def go(action, *a, **k):
-            with self.doc.edit("table"):
+            with ui.busy(), self.doc.edit("table"):
                 self._settle(n)
                 return action(*a, **k)
         return go
@@ -219,6 +241,12 @@ class Picking:
         row = cell.row + cell.rows - 1
         if self.run(self._on_page(n), self.doc.add_row, n, table, row) is not None:
             self._open_cell(n, at, row + 1, cell.col, edit=False)
+
+    def add_column(self, n, table, cell, right):
+        at = self._table_at(n, table)
+        col = cell.col + cell.cols - 1 if right else cell.col
+        if self.run(self._on_page(n), self.doc.add_column, n, table, col, right) is not None:
+            self._open_cell(n, at, cell.row, col + 1 if right else col, edit=False)
 
     def _table_at(self, n, table) -> int:
         return next((i for i, t in enumerate(self.tables(n)) if t is table), 0)

@@ -194,6 +194,18 @@ def _hull(r, deg, cx=0.0, cy=0.0):
                         max(p[0] for p in ps) + cx, max(p[1] for p in ps) + cy)
 
 
+def _whole(letters: list) -> list:
+    """A glyph for a letter with a hamza or a madda may come as two characters at one point: they are one."""
+    out: list = []
+    for d, s, ch in letters:
+        both = unicodedata.normalize("NFC", out[-1][2]["c"] + ch["c"]) if out and "\u0653" <= ch["c"] <= "\u0655" else ""
+        if len(both) == 1 and max(abs(a - b) for a, b in zip(ch["origin"], out[-1][2]["origin"])) < 0.05:
+            out[-1][2]["c"] = both
+        else:
+            out.append((d, s, ch))
+    return out
+
+
 def _letters(page) -> list:
     """[(direction, span, character)] with nothing lost.
 
@@ -210,7 +222,15 @@ def _letters(page) -> list:
     named = read(pymupdf.TEXT_PRESERVE_WHITESPACE)
     drawn = read(pymupdf.TEXT_PRESERVE_WHITESPACE | pymupdf.TEXT_IGNORE_ACTUALTEXT)
     if len(named) == len(drawn) and all(a[2]["c"] == b[2]["c"] for a, b in zip(named, drawn)):
-        return named
+        return _whole(named)
+    # Of two unnamed glyphs in a row MuPDF drops the second, taking it for a shadow of the first.
+    have, nameless = {key(ch) for _, _, ch in drawn}, [t for t in drawn if t[2]["c"] == "\ufffd"]
+    for t in page.get_texttrace() if nameless else ():
+        for c, _, origin, box in t["chars"]:
+            ch = {"c": "\ufffd", "origin": tuple(origin), "bbox": tuple(box)}
+            if c == 0xFFFD and box[2] - box[0] > 0.01 and key(ch) not in have:
+                d, s, _ = min(nameless, key=lambda q: abs(q[2]["origin"][0] - origin[0]) + abs(q[2]["origin"][1] - origin[1]))
+                drawn.append((d, s, ch))
     names: dict = {}
     for _, _, ch in named:
         if not ch["c"].isspace():
@@ -238,7 +258,7 @@ def _letters(page) -> list:
                 and ch["bbox"][0] - 0.05 * s["size"] <= x <= ch["bbox"][2] + 0.05 * s["size"]]
         if near:
             wide[min(near)[2]]["c"] = c
-    return [t for t in out if t[2]["c"] != "\ufffd"]
+    return _whole([t for t in out if t[2]["c"] != "\ufffd"])
 
 
 def extract_lines(page: pymupdf.Page) -> list:

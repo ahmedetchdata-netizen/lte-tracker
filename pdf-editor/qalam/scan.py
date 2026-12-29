@@ -544,6 +544,7 @@ def put_back(found: list, move, k: float = 1.0):
     from PySide6.QtCore import QPointF
 
     import pymupdf
+    from . import tables
     back = move.inverted()[0] if move else None
 
     def home(x0, y0, x1, y1):
@@ -555,10 +556,29 @@ def put_back(found: list, move, k: float = 1.0):
         x0, y0, x1, y1 = t.xs[0], t.ys[0], t.xs[-1], t.ys[-1]
         if back:
             t.lean = max(abs(back.map(QPointF(x0, y)).y() - back.map(QPointF(x1, y)).y()) for y in (y0, y1)) * k
+            t.level = tables.Table([x * k for x in t.xs], [y * k for y in t.ys], [
+                tables.Cell(pymupdf.Rect(c.rect) * k, c.row, c.col, c.rows, c.cols) for c in t.cells])
+            t.move = QTransform.fromScale(1 / k, 1 / k) * move * QTransform.fromScale(k, k)
         for c in t.cells:
             c.rect = home(*c.rect)
         t.xs, t.ys = [home(x, y0, x, y1).x0 for x in t.xs], [home(x0, y, x1, y).y0 for y in t.ys]
     return home
+
+
+def turned(a: np.ndarray, move, wide: int, high: int) -> np.ndarray:
+    """A picture (height, width, 3 or 4) seen through a transform of its pixels. Nothing is left empty."""
+    from PySide6.QtGui import QColor, QPainter
+    h, w, deep = a.shape
+    a = np.ascontiguousarray(a)
+    kind = QImage.Format.Format_RGB888 if deep == 3 else QImage.Format.Format_RGBA8888
+    out = QImage(wide, high, kind)
+    out.fill(QColor(*(int(v) for v in np.median(a[::29, ::29].reshape(-1, deep), axis=0))) if deep == 3 else Qt.GlobalColor.transparent)
+    p = QPainter(out)
+    p.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform)
+    p.setTransform(move)
+    p.drawImage(0, 0, QImage(a.data, w, h, w * deep, kind))
+    p.end()
+    return np.frombuffer(out.constBits(), np.uint8).reshape(high, out.bytesPerLine())[:, :wide * deep].reshape(high, wide, deep).copy()
 
 
 def grids(g: np.ndarray, dpi: float) -> tuple:

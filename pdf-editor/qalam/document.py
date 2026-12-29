@@ -13,7 +13,7 @@ from pathlib import Path
 import numpy as np
 import pymupdf
 
-from . import pagetext, samefont
+from . import content, pagetext, samefont
 from .cells import CellEdits
 from .finish import pen
 from .textengine import Exact, Overlay, TextStyle, bearings, fonts, is_rtl, layout
@@ -669,32 +669,19 @@ class Document(CellEdits):
             if any(p.hidden for p in parts):
                 self._move_scanned(page, parts, shift)
                 return
-            box = pymupdf.Rect(parts[0].rect)
-            for p in parts:
-                box |= p.rect
-            box += (-2, -2, 2, 2)
-            src = pymupdf.open("pdf", self.pdf.tobytes())
-            src.select([n])
-            q = src[0]
-            for x in [a.xref for a in q.annots() or ()]:
-                q.delete_annot(q.load_annot(x))
             # by place: once a word is gone, the rest of its line may read as two phrases
-
             def mine(ln, w):
                 r = pagetext.area(ln, *w)
                 return any(p.rect.x0 - 0.5 <= (r.x0 + r.x1) / 2 <= p.rect.x1 + 0.5 and abs(p.baseline - ln.baseline) < 1 for p in parts)
             others = []
-            for ln in pagetext.extract_lines(q):
+            for ln in pagetext.extract_lines(page):
                 rest = [w for w in pagetext.words(ln) if not mine(ln, w)]
                 others += [ln] if len(rest) == len(pagetext.words(ln)) else [pagetext.cut(ln, *w) for w in rest]
-            if others:
-                self._erase_text(q, others)
-            q.add_redact_annot(q.rect, fill=False, cross_out=False)     # leave nothing but the text
-            q.apply_redactions(images=pymupdf.PDF_REDACT_IMAGE_REMOVE, text=pymupdf.PDF_REDACT_TEXT_NONE,
-                               graphics=pymupdf.PDF_REDACT_LINE_ART_REMOVE_IF_TOUCHED)
+            taken = content.lift(page, self._erase_text, others)
+            page = self.pdf[n]
             self._erase_text(page, parts)
-            clip = box & q.rect
-            page.show_pdf_page(clip + (shift[0], shift[1], shift[0], shift[1]), src, 0, clip=clip)
+            content.apply(page, content.Job())      # drops what is empty now
+            content.put(page, taken, shift)
 
     def _move_scanned(self, page, lines, shift):
         """The picture of the words moves, and the text behind it moves along."""

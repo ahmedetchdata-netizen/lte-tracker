@@ -24,6 +24,8 @@ class Table:
     ys: list
     cells: list = field(default_factory=list)
     lean: float = 0.0       # how much higher one end of a row is than the other, in a scan
+    level: "Table | None" = None        # the same table made level and upright, and
+    move: object = None                 # the transform that leads there from the page
 
     @property
     def rect(self):

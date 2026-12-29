@@ -963,14 +963,19 @@ class Window(QMainWindow):
                     self.toast.say(L("كلمة السر مش صح", "Wrong password"))
             return
         if isinstance(e, NoRoom):
-            tell(self, L("مفيش مكان لصف زيادة", "No room for another row"),
-                 L("الصفحة مفيهاش مساحة فاضية تحت الجدول. امسح حاجة من تحته، أو كبّر الصفحة من «الصفحات» ← «غيّر مقاس الورق».",
-                   "There is no empty space left under the table. Remove something below it, or enlarge the page with Pages → Change paper size."))
+            if str(e) == "column":
+                tell(self, L("مفيش مكان لعمود زيادة", "No room for another column"),
+                     L("الجدول واخد عرض الصفحة، وأعمدته مليانة ومينفعش تضيق أكتر. احذف عمود، أو كبّر الصفحة من «الصفحات» ← «غيّر مقاس الورق».",
+                       "The table takes the whole width of the page and its columns are full. Delete a column, or enlarge the page with Pages → Change paper size."))
+            else:
+                tell(self, L("مفيش مكان لصف زيادة", "No room for another row"),
+                     L("الصفحة مفيهاش مساحة فاضية تحت الجدول. امسح حاجة من تحته، أو كبّر الصفحة من «الصفحات» ← «غيّر مقاس الورق».",
+                       "There is no empty space left under the table. Remove something below it, or enlarge the page with Pages → Change paper size."))
             return
         if isinstance(e, Crooked):
             tell(self, L("الجدول ده مايل في الصورة", "This table leans in its picture"),
-                 L("تقدر تعدّل أي خانة فيه عادي. بس عشان تضيف أو تحذف صف لازم الصورة تتعدل الأول: من OCR اختار «نضّف الاسكان».",
-                   "Any cell can be edited as it is. To add or delete rows, straighten the picture first: OCR → Clean the scan."))
+                 L("تقدر تعدّل أي خانة فيه عادي. بس عشان تضيف أو تحذف صف أو عمود لازم الصورة تتعدل الأول: من OCR اختار «نضّف الاسكان».",
+                   "Any cell can be edited as it is. To add or delete rows or columns, straighten the picture first: OCR → Clean the scan."))
             return
         log("".join(traceback.format_exception(e)))
         tell(self, L("محصلش اللي طلبته", "That did not work"),
@@ -1077,7 +1082,7 @@ class Window(QMainWindow):
 
     def _write(self, v, f) -> bool:
         try:
-            with busy():
+            with ui.busy():
                 v.doc.save(f)
         except PermissionError:
             tell(self, L("مقدرتش أحفظ", "Could not save"), L("الملف مفتوح في برنامج تاني، أو الفولدر مش مسموح بالكتابة فيه. اقفله أو احفظ باسم تاني.",
@@ -1382,7 +1387,7 @@ class Window(QMainWindow):
             return
         out = Document.blank(0)
         bad = []
-        with busy():
+        with ui.busy():
             for f in d.files():
                 src = self._load(f)
                 if not src:
@@ -1409,7 +1414,7 @@ class Window(QMainWindow):
         if r:
             d = Document.blank(0)
             try:
-                with busy():
+                with ui.busy():
                     d._append_images(fs, PAPERS.get(r["size"]), r["m"])
             except Exception as e:
                 self.report(e)
@@ -1515,7 +1520,7 @@ class Window(QMainWindow):
                 ("g", L("حوّل الصور لأبيض وأسود", "Make pictures grey"), "check", False)])
             if r:
                 dpi, q = {"high": (220, 85), "mid": (150, 72), "low": (96, 55)}[r["q"]]
-                with busy():
+                with ui.busy():
                     res = v.canvas.run(v.doc.compress, dpi, q, r["g"])
                 if isinstance(res, tuple):
                     a, b = res
@@ -1527,7 +1532,7 @@ class Window(QMainWindow):
     def privacy(self):
         def f(v):
             found, unread = [], 0
-            with busy():
+            with ui.busy():
                 for n in range(len(v.doc)):
                     ls = v.canvas.lines(n)
                     unread += not ls and v.canvas.is_scan(n)
@@ -1563,7 +1568,7 @@ class Window(QMainWindow):
                 def tick(i):
                     self._progress(i, len(scans), L(f"بنضّف صفحة {i} من {len(scans)}", f"Cleaning {i} of {len(scans)}"))
                     QApplication.processEvents(QEXCLUDE)
-                with busy():
+                with ui.busy():
                     v.canvas.run(v.doc.clean_scan, scans, r["g"], tick)
                 self._progress()
         self.go(f)
@@ -1681,7 +1686,7 @@ class Window(QMainWindow):
 
     def _try(self, action, *a, **k):
         try:
-            with busy():
+            with ui.busy():
                 r = action(*a, **k)
             return True if r is None else r
         except Exception as e:
@@ -1739,7 +1744,7 @@ class Window(QMainWindow):
             if not d.exec():
                 return
             a, b = (pr.fromPage(), pr.toPage()) if pr.fromPage() else (1, len(v.doc))
-            with busy():
+            with ui.busy():
                 paint_pages(pr, v.doc.pdf, range(a - 1, min(b, len(v.doc))))
         self.go(f)
 
@@ -1764,6 +1769,8 @@ class Window(QMainWindow):
             add("scan", "اقرأ منطقة وانسخها", "Read an area", lambda: u("snip"), "ocr")
             add("table", "انسخ جدول لـ Excel", "Copy table to Excel", lambda: u("table"), "اكسل")
             add("grid-2x2-plus", "جدول جديد", "New table", lambda: u("new_table"), "صفوف اعمدة خانات جداول")
+            for ic, ar, en in v.canvas.TABLE_EDITS:
+                add(ic, ar, en, lambda ic=ic: v.canvas.table_edit(ic), "جدول صفوف اعمدة اضافة مسح حذف table")
             add("wand-sparkles", "نضّف الاسكان", "Clean the scan", self.clean_scan, "تنظيف ميل ضل scan")
             add("search", "ابحث واستبدل", "Find and replace", self.find, "بحث استبدال", "Ctrl+F")
             add("shield-check", "اخفي بيانات حساسة", "Hide private data", self.privacy, "رقم قومي تليفون خصوصية redact")
@@ -1837,12 +1844,12 @@ class Window(QMainWindow):
         tell(self, L("في نص دقيقة", "In half a minute"), L(
             "• دوس على كلمة: تتحدد لوحدها، ومن الشريط توسّعها للسطر أو الفقرة أو الخانة. اسحب على كذا كلمة عشان تنسخ أو تظلل.\n"
             "• دبل كليك على كلمة: تعدّلها، والباقي كله يفضل مكانه. Tab يوديك للكلمة اللي بعدها. دبل كليك في مكان فاضي: تكتب.\n"
-            "• في الجداول: دوس في خانة تعدّلها، Tab للخانة اللي بعدها، ومن الشريط تضيف صف أو تحذفه أو تنسخ الجدول لـ Excel.\n"
+            "• في الجداول: دوس في خانة تعدّلها، Tab للخانة اللي بعدها، ومن الشريط تضيف وتحذف صفوف وأعمدة أو تنسخ الجدول لـ Excel.\n"
             "• دوس على صورة: تمسكها، تحركها، تكبرها، تقصها، أو تشيل خلفيتها.\n• Ctrl+V: يلصق صورة أو كلام على الصفحة.\n• Ctrl+K: اكتب عايز تعمل إيه.\n"
             "• زرار «الأصل»: اضغط باستمرار تشوف الملف قبل تعديلك.\n• تبويب الساعة على الجنب: آلة زمن ترجعك لأي خطوة.",
             "• Click a word to select just that word; the small bar widens it to the line, the paragraph or the cell. Drag over several to copy or highlight.\n"
             "• Double-click a word to rewrite it: everything else stays in place. Tab goes on to the next word. Double-click empty space to write.\n"
-            "• In tables, click in a cell to edit it, Tab for the next one; the bar adds and deletes rows and copies the table for Excel.\n"
+            "• In tables, click in a cell to edit it, Tab for the next one; the bar adds and deletes rows and columns, and copies the table for Excel.\n"
             "• Click a picture to move, resize, crop it or cut out its background.\n• Ctrl+V pastes pictures or text onto the page.\n• Ctrl+K: type what you want to do.\n"
             "• Hold “Original” to see the file before your edits.\n• The clock tab on the side takes you back to any step."))
 
@@ -1875,15 +1882,6 @@ def paint_pages(printer, pdf, pages):
         w, h = px.width * k, px.height * k
         p.drawImage(QRectF((area.width() - w) / 2, (area.height() - h) / 2, w, h), img)
     p.end()
-
-
-@contextlib.contextmanager
-def busy():
-    QApplication.setOverrideCursor(Qt.CursorShape.WaitCursor)
-    try:
-        yield
-    finally:
-        QApplication.restoreOverrideCursor()
 
 
 def log(text: str):

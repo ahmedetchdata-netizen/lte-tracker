@@ -1,6 +1,7 @@
 """Look and language shared by every window."""
 from __future__ import annotations
 
+import contextlib
 import os
 from pathlib import Path
 
@@ -440,3 +441,12 @@ def apply_theme(app: QApplication):
     app.setLayoutDirection(Qt.LayoutDirection.RightToLeft if lang() == "ar" else Qt.LayoutDirection.LeftToRight)
     app.setFont(QFont("Tajawal", 11))
     app.setStyleSheet(stylesheet())
+
+
+@contextlib.contextmanager
+def busy():
+    QApplication.setOverrideCursor(Qt.CursorShape.WaitCursor)
+    try:
+        yield
+    finally:
+        QApplication.restoreOverrideCursor()
