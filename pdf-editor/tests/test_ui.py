@@ -283,6 +283,20 @@ def _accept(seen):
         d.accept()
 
 
+def test_closed_while_a_page_is_due(win, tmp_path):
+    """A page that was to be drawn when its file was closed is let go."""
+    opened(win, sample(tmp_path, pages=3))
+    v = win.view
+    v.canvas.pix.clear()
+    v.canvas.timer.start()
+    v.thumbs.done.clear()
+    v.thumbs.timer.start()
+    v.doc.dirty = False
+    win.close_tab(0)
+    spin(limit=0.2)
+    assert not win.problems
+
+
 @pytest.mark.parametrize("part", range(4))
 def test_every_command(win, tmp_path, monkeypatch, part):
     """No command in the palette may fail on an ordinary file."""

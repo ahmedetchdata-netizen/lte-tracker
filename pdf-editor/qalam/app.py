@@ -94,7 +94,7 @@ class Thumbs(QListWidget):
         self.timer.start()
 
     def _draw(self):
-        if not self.isVisible():
+        if not self.isVisible() or self.view.doc.pdf.is_closed:
             return
         area = self.viewport().rect().adjusted(0, -200, 0, 200)
         for i in range(self.count()):

@@ -383,6 +383,8 @@ class Canvas(Picking, QAbstractScrollArea):
         return need.is_empty or need in it["clip"]
 
     def _render_one(self):
+        if self.doc.pdf.is_closed:      # the timer was set just before the file was closed
+            return
         vis = self.visible()
         for n in vis + [x for x in ((vis[-1] + 1, vis[0] - 1) if vis else ()) if 0 <= x < len(self.pages)]:
             if n in vis and not self._fresh(n) or n not in vis and n not in self.pix:

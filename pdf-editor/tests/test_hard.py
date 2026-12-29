@@ -118,7 +118,11 @@ def test_an_underlined_heading(read):
     assert any(ln.text == HEADING for ln in read.lines(0))
 
 
-def test_blank_and_doubtful_cells_get_nothing_added(tmp_path):
+def test_blank_and_doubtful_cells_get_nothing_added(tmp_path, monkeypatch):
+    def never(*_, **__):
+        raise AssertionError("reading runs in the background, where no PDF may be touched")
+    monkeypatch.setattr(pymupdf.Document, "__init__", never)
+    ocrtable._known.cache_clear()
     blank = np.full((60, 120), 255.0)
     speck = blank.copy()
     speck[28:32, 50:54] = 0

@@ -13,11 +13,11 @@ from concurrent.futures import ThreadPoolExecutor
 from functools import lru_cache
 
 import numpy as np
-import pymupdf
 from PySide6.QtCore import Qt
 from PySide6.QtGui import QImage, QPainter
 
 from . import digits
+from .paths import resource
 from .scan import _box, _long, _paper, blobs, grids, home, put_back, slope, to_png, upright_gray
 
 TALL = 42       # pixels from the top of the capitals to the bottom of the tails; reads best
@@ -170,7 +170,7 @@ def _read_cells(crops, flat, lang, dpi, cancel, folder) -> list:
         tries += [(i, todo[i], pair) for i, pair in zip(weak, _sheet([todo[i] for i in weak], TALL / usual, langs, cancel, folder, True))]
         for i, crop, pair in tries:
             rows = pick(crop, *pair)
-            if _sure(rows) > _sure(got[i]) + (15 if _sure(got[i]) > 50 else 3):
+            if _sure(rows) > max(50, _sure(got[i]) + (15 if _sure(got[i]) > 50 else 3)):
                 got[i], todo[i] = rows, crop
     codes: dict = {}
     kept = []
@@ -202,28 +202,21 @@ def _sure(rows) -> float:
 
 @lru_cache
 def _known(latin: bool) -> QImage:
-    """A word that reads well, to stand next to one that does not."""
-    from .finish import _drawn
-    from .textengine import Overlay, TextStyle, layout
-    style = TextStyle("Tinos" if latin else "Noto Naskh Arabic", 13 if latin else 12)
-    line = layout("No" if latin else "رقم", style).lines[0]
-    doc = pymupdf.open()
-    page = doc.new_page(width=line.width + 2, height=22)
-    o = Overlay(page)
-    o.line(line, style, 1, 15)
-    o.commit()
-    img = QImage.fromData(to_png(255 - 255 * _drawn(page, page.rect)))
-    doc.close()
-    return img.scaledToHeight(80, Qt.TransformationMode.SmoothTransformation)
+    """A word that reads well, to stand next to one that does not. (No PDF may be touched here: this runs in the background.)"""
+    with np.load(resource("words.npz")) as f:
+        return QImage.fromData(to_png(f["eng" if latin else "ara"]))
 
 
 def _sheet(crops, k, langs, cancel, folder, beside=False) -> list:
     """Read all crops -> for each one its rows of words, placed from the crop's corner, and the same as
     English only. They are read a few at a time: Tesseract loses lines of a long sheet.
-    `beside`: every crop stands between two words that are known."""
+    `beside`: every crop stands between two words that are known, and nothing is taken for lines of one text."""
     from .ocr import _merge, _parse, _run
     k = max(0.3, min(3.0, k))
     gap, some, jobs, sheets = TALL // 2 if beside else TALL, 8 if len(crops) < 60 else 14, [], []
+    ways = [(x, False) for x in langs]      # (language, are the known words Latin)
+    if beside:      # which known word helps differs from cell to cell
+        ways = [(x, y) for x in langs for y in (False, True) if x == "ara+eng" or y == (x == "eng")]
     side = _known(False).width() + 14 if beside else TALL
     for at in np.array_split(np.arange(len(crops)), -(-len(crops) // some)):
         pieces = []
@@ -234,8 +227,8 @@ def _sheet(crops, k, langs, cancel, folder, beside=False) -> list:
         show = pieces if beside else [*pieces, pieces[-1]]      # the last line is the one at risk: it stands there twice
         highs = [max(p.height(), 60 if beside else 0) for p in show]
         tops = [TALL + sum(highs[:i]) + i * gap for i in range(len(show))]
-        paths = []
-        for latin in dict.fromkeys(beside and x == "eng" for x in langs):
+        paths = {}
+        for latin in dict.fromkeys(y for _, y in ways):
             sheet = QImage(max(p.width() for p in show) + 2 * side, tops[-1] + highs[-1] + gap + TALL, QImage.Format.Format_Grayscale8)
             sheet.fill(255)
             p = QPainter(sheet)
@@ -246,22 +239,24 @@ def _sheet(crops, k, langs, cancel, folder, beside=False) -> list:
                     for x in (side - word.width() - 10, side + img.width() + 10):
                         p.drawImage(x, y + (high - word.height()) // 2, word)
             p.end()
-            paths.append(f"{folder}/cells{len(crops)}-{at[0]}{'b' * beside}{'l' * latin}.png")
-            sheet.save(paths[-1], "PNG", 90)
-        jobs += [(paths[-1] if x == "eng" else paths[0], x) for x in langs]
+            paths[latin] = f"{folder}/cells{len(crops)}-{at[0]}{'b' * beside}{'l' * latin}.png"
+            sheet.save(paths[latin], "PNG", 90)
+        jobs += [(paths[y], x) for x, y in ways]
         sheets.append(([y + (h - p.height()) // 2 for y, h, p in zip(tops, highs, pieces)], pieces))
     with ThreadPoolExecutor(3) as ex:
-        reads = list(ex.map(lambda x: _parse(_run(*x, 6, 300, cancel)), jobs))
+        reads = list(ex.map(lambda x: _parse(_run(*x, 11 if beside else 6, 300, cancel)), jobs))
     out = []
     for i, (tops, pieces) in enumerate(sheets):
-        mine = reads[i * len(langs):(i + 1) * len(langs)]
-        main = _merge(mine[0], mine[2]) if len(langs) > 1 else mine[0]
+        mine = reads[i * len(ways):(i + 1) * len(ways)]
+        if not beside and len(langs) > 1:
+            mine[0] = _merge(mine[0], mine[2])
         for top, img in zip(tops, pieces):
             ends = (side - 8, side + img.width() + 8) if beside else (0, 1e9)
-            found = [_of(x, top, top + img.height(), TALL / 4, *ends) for x in (main, *mine[1:])]
+            found = [_of(x, top, top + img.height(), TALL / 4, *ends) for x in mine]
             if beside:      # one of the known words, or one grown together with it, is not what the cell says
                 found = [[] if any(w.x < side - 20 or w.x + w.w > side + img.width() + 20 or w.text.strip(".:|") in ("No", "NO", "no", "رقم")
                                    for r in rows for w in r) else rows for rows in found]
+                found = [max((rows for rows, (x, _) in zip(found, ways) if x == lang), key=_sure) for lang in langs]
             rows, other = _best(*found)
             for r in rows + (other if other is not rows else []):
                 for w in r:
