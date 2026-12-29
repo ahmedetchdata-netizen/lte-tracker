@@ -5,7 +5,7 @@ import os
 from pathlib import Path
 
 from PySide6.QtCore import QByteArray, QPoint, QRectF, QSettings, QSize, QStandardPaths, Qt, QTimer
-from PySide6.QtGui import QColor, QFont, QFontDatabase, QIcon, QPainter, QPixmap
+from PySide6.QtGui import QColor, QFont, QFontDatabase, QGuiApplication, QIcon, QPainter, QPixmap, QStandardItemModel
 from PySide6.QtSvg import QSvgRenderer
 from PySide6.QtWidgets import (QApplication, QCheckBox, QColorDialog, QComboBox, QDialog, QDialogButtonBox,
                                QDoubleSpinBox, QFileDialog, QFormLayout, QFrame, QGraphicsDropShadowEffect,
@@ -397,6 +397,17 @@ def ask(parent, title, fields, ok="", note="", validate=None) -> dict | None:
 
 def confirm(parent, title: str, text: str, yes: str, danger=False) -> bool:
     return ask(parent, title, [], yes, text) is not None
+
+
+def to_clipboard(text: str, html: str):
+    """Text with a formatted twin. The object comes from Qt: one made in Python is still on the clipboard
+    when the program closes, and freeing it after Python has ended is a crash."""
+    model = QStandardItemModel(1, 1)
+    data = model.mimeData([model.index(0, 0)])
+    data.clear()
+    data.setText(text)
+    data.setHtml(html)
+    QGuiApplication.clipboard().setMimeData(data)
 
 
 def tell(parent, title: str, text: str):

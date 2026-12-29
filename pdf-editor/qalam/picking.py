@@ -8,7 +8,7 @@ from __future__ import annotations
 import html
 
 import pymupdf
-from PySide6.QtCore import QMimeData, Qt
+from PySide6.QtCore import Qt
 from PySide6.QtGui import QGuiApplication, QImage
 
 from . import pagetext, smart, ui
@@ -277,12 +277,9 @@ class Picking:
         self._copy_rows(rows)
 
     def _copy_rows(self, rows):
-        m = QMimeData()
-        m.setText("\n".join("\t".join(c) for c in rows))
         rtl = any(pagetext.R.search(c) for row in rows for c in row)
-        m.setHtml(f"<table dir='{'rtl' if rtl else 'ltr'}' border=1>" + "".join(
+        ui.to_clipboard("\n".join("\t".join(c) for c in rows), f"<table dir='{'rtl' if rtl else 'ltr'}' border=1>" + "".join(
             "<tr>" + "".join(f"<td>{html.escape(c)}</td>" for c in row) + "</tr>" for row in rows) + "</table>")
-        QGuiApplication.clipboard().setMimeData(m)
         self.message.emit(L(f"الجدول اتنسخ: {len(rows)} صف × {len(rows[0])} عمود. الصقه في Excel", f"Table copied: {len(rows)} × {len(rows[0])}. Paste it into Excel"))
 
     def delete_selection(self):

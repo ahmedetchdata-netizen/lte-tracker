@@ -1,5 +1,7 @@
 """Word by word and cell by cell: whatever was not chosen stays exactly where it was."""
+import subprocess
 import sys
+from pathlib import Path
 
 import numpy as np
 import pymupdf
@@ -335,6 +337,13 @@ def test_cells_in_the_window(win, table):
     c.add_row(0, c.tables(0)[0], next(x for x in c.tables(0)[0].cells if (x.row, x.col) == (4, 0)))
     assert len(c.tables(0)[0].ys) == 7 and c.sel["scope"] == "cell"
     assert not win.problems
+
+
+def test_closing_after_a_copy(app):
+    """What was copied stays on the clipboard when the program ends, and must not bring it down."""
+    code = "from PySide6.QtGui import QGuiApplication as G; from qalam import ui; a = G([]); " \
+           "ui.to_clipboard('a\\tb', '<b>a</b>'); assert G.clipboard().text() == 'a\\tb' and G.clipboard().mimeData().html()"
+    assert subprocess.run([sys.executable, "-c", code], cwd=Path(__file__).parent.parent).returncode == 0
 
 
 def test_new_table(win, table):
