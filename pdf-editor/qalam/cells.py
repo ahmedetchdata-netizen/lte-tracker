@@ -108,9 +108,9 @@ class CellEdits:
         known = self.__dict__.setdefault("_scanned_tables", {})
         if key not in known:
             from .scan import grids, put_back
-            g, k = self._gray(page, 110)
-            found, move = grids(g, 110)
-            put_back(found, move, k)
+            g, k = self._gray(page, 250)       # as for reading it: faint lines are lost in less
+            found = grids(g, 250)
+            put_back(found, k)
             while len(known) > 7:
                 known.pop(next(iter(known)))
             known[key] = [t for t in found if len(t.cells) > 2]

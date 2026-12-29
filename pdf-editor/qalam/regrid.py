@@ -368,6 +368,19 @@ def _fit(a0: int, a1: int, size: int, ink, side: str, m: int) -> np.ndarray:
     return idx if len(idx) == size else np.resize(idx, size)
 
 
+def _even(grain: np.ndarray) -> np.ndarray:
+    """Grain without its wide patches of colour: repeated, they would show."""
+    h, w = (max(1, v // 24) for v in grain.shape[:2])
+    ys, xs = np.array_split(np.arange(grain.shape[0]), h), np.array_split(np.arange(grain.shape[1]), w)
+    mean = np.stack([np.stack([np.median(grain[y[0]:y[-1] + 1, x[0]:x[-1] + 1], axis=(0, 1)) for x in xs]) for y in ys])
+    at = [np.array([(v[0] + v[-1]) / 2 for v in vs]) for vs in (ys, xs)]
+    wide = np.empty(grain.shape, np.float32)
+    for c in range(grain.shape[2]):
+        rows = np.stack([np.interp(np.arange(grain.shape[1]), at[1], r) for r in mean[..., c]])
+        wide[..., c] = np.stack([np.interp(np.arange(grain.shape[0]), at[0], v) for v in rows.T], 1)
+    return grain - wide
+
+
 def refill(seen: np.ndarray, bare: np.ndarray, m: int):
     """A cell with its words taken out (`bare`; `seen` is it before): in a photograph their shadow stays behind.
     The paper beside them takes their place, in the light that belongs there."""
@@ -380,8 +393,96 @@ def refill(seen: np.ndarray, bare: np.ndarray, m: int):
     if b - a < 8 * m:       # too little to take after: it would show as a pattern
         return
     light, rest = _light([x for x in ((0, 0, bare[:, :lo]), (0, hi, bare[:, hi:])) if x[2].shape[1] >= 3], (0, lo, high, hi - lo), (0, a, high, b - a))
-    grain = bare[:, a:b].astype(np.float32) - rest
-    bare[:, lo:hi] = np.clip(light + grain[:, _swing(0, b - a, hi - lo)], 0, 255).astype(np.uint8)
+    grain = _even(bare[:, a:b].astype(np.float32) - rest)
+    fill = light + grain[:, _swing(0, b - a, hi - lo)]
+    # both ends join on to what is there
+    ends, near = [], 3 * m
+    for part, own in ((bare[:, max(0, lo - near):lo], fill[:, :near]), (bare[:, hi:hi + near], fill[:, -near:])):
+        ends.append(np.clip(np.median(part, axis=(0, 1)) - np.median(own, axis=(0, 1)), -12, 12) if part.shape[1] > m else None)
+    if ends[0] is None or ends[1] is None:
+        ends = [e if e is not None else next((x for x in ends if x is not None), np.zeros(3)) for e in ends]
+    way = np.linspace(0, 1, hi - lo, dtype=np.float32)[None, :, None]
+    bare[:, lo:hi] = np.clip(fill + ends[0] * (1 - way) + ends[1] * way, 0, 255).astype(np.uint8)
+
+
+class Shade:
+    """The light on a photographed table: how bright bare paper is anywhere on it."""
+
+    def __init__(self, coef, mid, size):
+        self.coef, self.mid, self.size = coef, mid, size
+
+    @staticmethod
+    def _powers(v, mid, size):
+        u = (np.asarray(v, np.float32) - mid) / size
+        return np.stack([np.ones_like(u), u, u * u, u * u * u])
+
+    @classmethod
+    def of(cls, seen, down: tuple, right: tuple):
+        """None where the light is even, as in a scan. `down`, `right`: where the table begins and ends."""
+        n, far = 8, 60
+        y0, y1 = max(0, down[0] - far), min(seen.shape[0], down[1] + far)
+        x0, x1 = max(0, right[0] - far), min(seen.shape[1], right[1] + far)
+        h, w = (y1 - y0) // n, (x1 - x0) // n
+        if min(h, w) < 6:
+            return None
+        v = np.median(seen[y0:y0 + h * n, x0:x0 + w * n].reshape(h, n, w, n, 3).transpose(0, 2, 1, 3, 4).reshape(h, w, n * n, 3), axis=2)
+        v = np.log(np.maximum(v, 4.0)).reshape(-1, 3).astype(np.float32)
+        g = v.mean(axis=1)
+        yy, xx = (a.ravel() for a in np.mgrid[0:h, 0:w])
+        mid, size = ((y0 + y1) / 2, (x0 + x1) / 2), ((y1 - y0) / 2, (x1 - x0) / 2)
+        a, b = cls._powers(y0 + (yy + 0.5) * n, mid[0], size[0]), cls._powers(x0 + (xx + 0.5) * n, mid[1], size[1])
+        good, coef = g > np.median(g) - 0.05, np.zeros((4, 4, 3), np.float32)
+        for most in (1, 1, 2, 2, 3, 3):
+            pairs = [(i, j) for i in range(4) for j in range(4) if i + j <= most]
+            t = np.stack([a[i] * b[j] for i, j in pairs], 1)
+            if good.sum() < 4 * len(pairs):
+                return None
+            k = np.linalg.lstsq(t[good], v[good], rcond=None)[0]
+            off = np.abs(v - t @ k).max(axis=1)
+            good = off < np.clip(3 * float(np.median(off[good])), 0.02, 0.08)
+        for (i, j), row in zip(pairs, k):
+            coef[i, j] = row
+        light = (t @ k)[good].mean(axis=1)
+        if good.mean() < 0.25 or np.percentile(light, 98) - np.percentile(light, 2) < 0.04:
+            return None
+        return cls(coef, mid, size)
+
+    def at(self, c, a) -> np.ndarray:
+        p, q = self._powers(c, self.mid[0], self.size[0]), self._powers(a, self.mid[1], self.size[1])
+        return np.exp(np.einsum("ic,ijk,ja->cak", p, self.coef, q, optimize=True)).astype(np.float32)
+
+    def moved(self, px, c, was, now) -> np.ndarray:
+        if (was == now).all():
+            return px
+        return np.clip(px * np.clip(self.at(c, now) / self.at(c, was), 0.5, 2.0) + 0.5, 0, 255).astype(np.uint8)
+
+    def paper(self, seen, c, a, old, across) -> np.ndarray:
+        """Bare paper for these rows and columns, with the grain of the cleanest piece there is around the table."""
+        m, best = 6, None
+        places = [(across[i] + m, across[i + 1] - m, old[j] + m, old[j + 1] - m) for i in range(len(across) - 1) for j in range(len(old) - 1)]
+        places += [(across[0], across[-1], old[-1] + m, old[-1] + 60), (across[0], across[-1], old[0] - 60, old[0] - m),
+                   (across[0] - 60, across[0] - m, old[0], old[-1]), (across[-1] + m, across[-1] + 60, old[0], old[-1])]
+        for c0, c1, a0, a1 in places:
+            c0, a0, c1, a1 = max(0, c0), max(0, a0), min(seen.shape[0], c1), min(seen.shape[1], a1)
+            step = max(24, (a1 - a0) // 3)      # a cell has its words in the middle: look at parts of it
+            for s in range(a0, a1 - 23, step):
+                e = min(a1, s + step)
+                if c1 - c0 < 16 or e - s < 16:
+                    continue
+                rest = seen[c0:c1, s:e] / self.at(np.arange(c0, c1), np.arange(s, e)) - 1
+                bad = float(np.percentile(np.abs(rest).max(axis=2), 99.7)) + abs(float(np.median(rest)))
+                bad += 3 * float(np.abs(rest.mean(axis=1) - np.median(rest, axis=(0, 1))).max())        # a line in it
+                # small pieces repeat visibly
+                bad *= 1 + 40 / min(rest.shape[:2])
+                if best is None or bad < best[0]:
+                    best = bad, rest - np.median(rest, axis=(0, 1))
+        light = self.at(c, a)
+        if best is None or best[0] > 0.5:
+            return np.clip(light, 0, 255).astype(np.uint8)
+        grain = _even(best[1])
+        grain[(np.abs(grain) > max(0.04, 4 * float(np.median(np.abs(grain))))).any(axis=2)] = 0      # not what is written there
+        grain = grain[_swing(0, len(grain), len(c))][:, _swing(0, grain.shape[1], len(a))]
+        return np.clip(light * (1 + grain), 0, 255).astype(np.uint8)
 
 
 def compose(seen: np.ndarray, bare: np.ndarray, plan: Plan, k: float) -> tuple:
@@ -405,13 +506,17 @@ def compose(seen: np.ndarray, bare: np.ndarray, plan: Plan, k: float) -> tuple:
     a_lo, a_hi, c_lo, c_hi = max(0, a_lo), min(wide, a_hi), max(0, c_lo), min(high, c_hi)
     out = seen[c_lo:c_hi, a_lo:a_hi].copy()
     fresh = np.zeros(out.shape[:2], bool)
+    shade = Shade.of(seen, (across[0], across[-1]), (min(first, old[0]), max(last, old[-1])))
 
     def lay(c0, c1, at, idx, src=seen):
         c0, c1 = max(c0, c_lo), min(c1, c_hi)
         keep = (at + np.arange(len(idx)) >= a_lo) & (at + np.arange(len(idx)) < a_hi)
         if c1 > c0 and keep.any():
             at0 = at + int(np.argmax(keep)) - a_lo
-            out[c0 - c_lo:c1 - c_lo, at0:at0 + int(keep.sum())] = src[c0:c1][:, np.clip(idx[keep], 0, wide - 1)]
+            put = src[c0:c1][:, np.clip(idx[keep], 0, wide - 1)]
+            if shade:       # what moves in a photograph comes into another light
+                put = shade.moved(put, np.arange(c0, c1), np.clip(idx[keep], 0, wide - 1), at0 + a_lo + np.arange(int(keep.sum())))
+            out[c0 - c_lo:c1 - c_lo, at0:at0 + int(keep.sum())] = put
             fresh[c0 - c_lo:c1 - c_lo, at0:at0 + int(keep.sum())] = src is not seen or idx[keep] != at0 + a_lo + np.arange(int(keep.sum()))
 
     def clear(a0, a1):
@@ -419,6 +524,10 @@ def compose(seen: np.ndarray, bare: np.ndarray, plan: Plan, k: float) -> tuple:
         c0, c1, m2 = max(c_lo, across[0] - m), min(c_hi, across[-1] + m), 6 * m
         a0, a1 = max(a_lo, a0), min(a_hi, a1)
         if a1 - a0 < 1:
+            return
+        if shade:
+            out[c0 - c_lo:c1 - c_lo, a0 - a_lo:a1 - a_lo] = shade.paper(seen, np.arange(c0, c1), np.arange(a0, a1), old, across)
+            fresh[c0 - c_lo:c1 - c_lo, a0 - a_lo:a1 - a_lo] = True
             return
         beside = seen[c0:c1, a1:min(wide, a1 + max(m2, a1 - a0))] if a1 >= old[-1] else seen[c0:c1, max(0, a0 - max(m2, a1 - a0)):a0]
         base = a1 if a1 >= old[-1] else max(0, a0 - max(m2, a1 - a0))

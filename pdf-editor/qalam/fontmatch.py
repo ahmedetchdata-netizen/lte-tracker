@@ -37,6 +37,12 @@ def _steep(a) -> float:
     return float((np.diff(a, axis=0) ** 2).sum() + (np.diff(a, axis=1) ** 2).sum()) / max(1e-6, float((a * a).sum()))
 
 
+def _spot(a) -> float:
+    """The area that ink covers, however pale it is and whatever faint shine surrounds it."""
+    aa = a * a
+    return max(1e-6, float(aa.sum())) ** 3 / max(1e-9, float((aa * a).sum())) ** 2
+
+
 def level(a, angle: float, cx: float, cy: float):
     """Turn a picture (0 to 1) about a point until lines that slope by `angle` are level."""
     if abs(angle) < 0.1:
@@ -85,7 +91,7 @@ def compare(ink, text: str, rtl: bool, among=None) -> dict:
     doc.close()
     wide = max(12, min(900, round(HIGH * w / h)))
     mine = blur(_fitted(ink, box, wide), 1.0)
-    m, mass = mine - mine.mean(), mine.mean()
+    m, covers = mine - mine.mean(), _spot(mine)
     soft = None
     found = {}
     for i, (f, b) in enumerate(styles):
@@ -100,7 +106,7 @@ def compare(ink, text: str, rtl: bool, among=None) -> dict:
         t = other - other.mean()
         like = float((m * t).sum() / max(1e-6, float(np.sqrt((m * m).sum() * (t * t).sum()))))
         kw, kh = w / (r[2] - r[0]), h / (r[3] - r[1])
-        score = like - 0.03 * b - 0.04 * (not rtl and f in RARE) - 0.5 * abs(np.log(kw / kh)) - 0.25 * abs(np.log(mass / max(1e-6, other.mean())))
+        score = like - 0.05 * b - 0.04 * (not rtl and f in RARE) - 0.5 * abs(np.log(kw / kh)) - 0.25 * abs(np.log(covers / _spot(other)))
         part = 0.75 if w > 2 * h else 0.5
         k = kw ** part * kh ** (1 - part)
         found[f, b] = Match(score, like, size * k, (box[1] + box[3]) / 2, (1.5 * size - (r[1] + r[3]) / 2) / size)
@@ -118,13 +124,16 @@ def choose(found: dict, others=(), sure=1.0):
     shared = set(found).intersection(*(m for m, _ in others if m)) or set(found)
     top = max(shared, key=total)
     own = max(found, key=lambda k: found[k].score)
-    if found[own].score > found[top].score + (0.12 if sure >= 4 else 0.3):      # clearly set in something else
+    if found[own].likeness > 0.75 and found[own].score > found[top].score + (0.12 if sure >= 4 else 0.3):     # clearly set in something else
         top = own
     m = found[top]
-    if m.likeness < 0.45 or m.score < 0.2:
+    if (m.likeness < 0.45 or m.score < 0.2) and not any(x[top].likeness > 0.6 for x, w in others if top in x and w > 2):
         return None
     size = m.size
-    if top != own or sure < 5:       # the size of longer words is measured better
+    if m.likeness < 0.86:       # not the very font: every word gives another size, so all of them are asked
+        near = sorted([size, *(x[top].size for x, w in others if top in x and abs(x[top].size / size - 1) < 0.12)])
+        size = (near[(len(near) - 1) // 2] + near[len(near) // 2]) / 2
+    elif top != own or sure < 5:       # the size of longer words is measured better
         near = sorted(x[top].size for x, w in others if top in x and w > sure and abs(x[top].size / size - 1) < 0.2)
         if near:
             size = near[len(near) // 2]

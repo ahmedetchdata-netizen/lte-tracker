@@ -26,6 +26,8 @@ class Table:
     lean: float = 0.0       # how much higher one end of a row is than the other, in a scan
     level: "Table | None" = None        # the same table made level and upright, and
     move: object = None                 # the transform that leads there from the page
+    turn: object = None                 # the same in the pixels of the picture it was found in
+    lines: tuple = ()                   # (horizontal, vertical, how near is on a line): what the cells were made of
 
     @property
     def rect(self):
@@ -134,8 +136,10 @@ def _steps(values: list, near: float) -> list:
     return [sum(g) / len(g) for g in out]
 
 
-def find(flat: list, tall: list, near: float = NEAR) -> list:
-    """Tables made of these lines. Lines this near each other touch."""
+def find(flat: list, tall: list, near: float = NEAR, short: float | None = None) -> list:
+    """Tables made of these lines. Lines this near each other touch; `short`: this much may be
+    missing at the ends of the horizontal ones."""
+    short = short or near
     if not flat or not tall or len(flat) * len(tall) > 400_000:
         return []
     boss = list(range(len(flat) + len(tall)))
@@ -147,14 +151,14 @@ def find(flat: list, tall: list, near: float = NEAR) -> list:
         return i
     for i, (y, x0, x1) in enumerate(flat):
         for j, (x, y0, y1) in enumerate(tall, len(flat)):
-            if x0 - near <= x <= x1 + near and y0 - near <= y <= y1 + near:
+            if x0 - short <= x <= x1 + short and y0 - near <= y <= y1 + near:
                 boss[top(i)] = top(j)
     sets: dict = {}
     for i in range(len(boss)):
         sets.setdefault(top(i), ([], []))[i >= len(flat)].append((flat + tall)[i])
     out = []
     for hs, vs in sets.values():
-        hs, vs = _tied(hs, vs + (_open_sides(hs, vs, near) if len(hs) > 1 and vs else []), near)
+        hs, vs = _tied(hs, vs + (_open_sides(hs, vs, near) if len(hs) > 1 and vs else []), near, short)
         if not hs or not vs:
             continue
         ys, xs = _frame(hs, vs, near)
@@ -165,10 +169,28 @@ def find(flat: list, tall: list, near: float = NEAR) -> list:
         if len(xs) < 2 or len(ys) < 2 or len(xs) * len(ys) > 40_000:
             continue
         t = Table(xs, ys)
+        t.lines = hs, vs, near
         t.cells = _cells(xs, ys, hs, vs, near)
         if t.cells:
             out.append(t)
     return sorted(out, key=lambda t: (t.ys[0], t.xs[0]))
+
+
+def divide(table: Table, there) -> None:
+    """Look again for borders inside merged cells: `there(upright, at, from, to)` tells if one is to be seen."""
+    hs, vs, near = table.lines
+    more: tuple = ([], [])
+    for c in table.cells:
+        for r in range(c.row, c.row + c.rows):
+            for i in range(c.col, c.col + c.cols):
+                y0, y1, x0, x1 = table.ys[r], table.ys[r + 1], table.xs[i], table.xs[i + 1]
+                if r > c.row and there(False, y0, x0, x1):
+                    more[0].append((y0, x0, x1))
+                if i > c.col and there(True, x0, y0, y1):
+                    more[1].append((x0, y0, y1))
+    if more[0] or more[1]:
+        table.lines = hs + more[0], vs + more[1], near
+        table.cells = _cells(table.xs, table.ys, *table.lines)
 
 
 def _frame(hs: list, vs: list, near: float) -> tuple:
@@ -202,14 +224,14 @@ def _open_sides(hs: list, vs: list, near: float) -> list:
     return out
 
 
-def _tied(hs: list, vs: list, near: float) -> tuple:
+def _tied(hs: list, vs: list, near: float, short: float) -> tuple:
     """Drop lines that do not lead from one crossing to another, such as an underline or a tall letter."""
     while True:
-        def ties(line, others):
+        def ties(line, others, mine, theirs):
             p, s, e = line
-            return len(_steps([o[0] for o in others if o[1] - near <= p <= o[2] + near and s - near <= o[0] <= e + near], near)) > 1
-        h2 = [h for h in hs if ties(h, vs)]
-        v2 = [v for v in vs if ties(v, h2)]
+            return len(_steps([o[0] for o in others if o[1] - theirs <= p <= o[2] + theirs and s - mine <= o[0] <= e + mine], near)) > 1
+        h2 = [h for h in hs if ties(h, vs, short, near)]
+        v2 = [v for v in vs if ties(v, h2, near, short)]
         if len(h2) == len(hs) and len(v2) == len(vs):
             return hs, vs
         hs, vs = h2, v2

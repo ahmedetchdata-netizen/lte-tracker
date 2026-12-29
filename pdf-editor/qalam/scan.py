@@ -4,7 +4,7 @@ from __future__ import annotations
 from functools import cached_property
 
 import numpy as np
-from PySide6.QtCore import QBuffer, QByteArray, Qt
+from PySide6.QtCore import QBuffer, QByteArray, QPointF, Qt
 from PySide6.QtGui import QImage, QTransform
 
 
@@ -181,6 +181,7 @@ def turn_back(result, ang: float, size: tuple) -> None:
         x, y, bw, bh = ln.box
         x, y = back(x + bw / 2, y + bh / 2)
         ln.box = (x - bw / 2, y - bh / 2, bw, bh)
+        ln.angle = round(ln.angle + ang, 1)
     result.width, result.height, result.angle = w, h, ang
 
 
@@ -245,6 +246,12 @@ class Lifted:
         """How much this ink says about its letters, 0 to 1: pale words are read less surely."""
         return min(1.0, abs(float(self._ground.mean()) - float(self._colour.mean())) / 80) ** 2
 
+    @property
+    def reserve(self) -> float:
+        """How much further from the paper than `colour` ink could be (the logarithm of a factor)."""
+        way = float((self._ground.mean(axis=(0, 1)) - self._colour).mean())
+        return float(np.log(np.clip(1 + (float(self._colour.mean()) - 12) / max(20.0, way), 1.0, 1.8)))
+
     @cached_property
     def _paper(self):
         return np.clip(_weave(self._a - self._ground, self.clean, ~self.clean), -45, 45) if self._grain > 1.2 else None
@@ -258,7 +265,7 @@ class Lifted:
     def cover(self) -> bytes:
         """Clean paper to put over the words."""
         fill = np.clip(self._ground + (0 if self._paper is None else self._paper), 0, 255)
-        soft = _soften(_soften(_spread(self._words, 6))) * 255 * ~_spread(self._rule, 1)
+        soft = _soften(_soften(_spread(self._words, 6))) * 255 * (1 - _soften(_spread(self._rule, 2)))
         return to_png(np.dstack([255 - fill if self._light else fill, soft]))
 
     @cached_property
@@ -313,10 +320,11 @@ def _weave(rest: np.ndarray, clean: np.ndarray, hole: np.ndarray) -> np.ndarray:
     return out
 
 
-def lift_ink(pixels: np.ndarray, core: tuple, ang: float = 0.0) -> Lifted | None:
+def lift_ink(pixels: np.ndarray, core: tuple, ang: float = 0.0, cell: tuple | None = None) -> Lifted | None:
     """Separate a line of scanned words from its paper.
 
     `pixels` is a picture (height, width, 3 or 4) and `core` is the box of the line in pixels, tilted by `ang` around its centre.
+    `cell`, if it is known: masks of the inside of the cell around the words and of all borders of the table.
     """
     a = pixels[..., :3].astype(np.float32)
     h, w = a.shape[:2]
@@ -337,7 +345,10 @@ def lift_ink(pixels: np.ndarray, core: tuple, ang: float = 0.0) -> Lifted | None
     across = np.abs(u) <= (x1 - x0) / 2 + 3
     # grow up and down until the letters end, never into the neighbouring lines
     half = (y1 - y0) / 2
-    rule = _borders(ink, core)
+    rule = _borders(ink, core, ang)
+    if cell:
+        rule |= cell[1]
+        across &= cell[0]
     ink &= ~rule
     rows = np.bincount(np.clip((v + h).astype(int), 0, 2 * h)[ink & across], minlength=2 * h + 1)
     top, bottom = int(h - half * 0.55), int(h + half * 0.55)
@@ -412,8 +423,16 @@ def blobs(ink: np.ndarray) -> list:
     return [tuple(b[:5]) for i, b in enumerate(boxes) if b[5] == i]
 
 
-def _borders(ink: np.ndarray, core: tuple) -> np.ndarray:
+def _borders(ink: np.ndarray, core: tuple, ang: float = 0.0) -> np.ndarray:
     """Rules of a table around some words: long lines that go on well past them."""
+    if abs(ang) > 0.4:      # look for level lines in a picture whose columns are shifted
+        at = np.arange(ink.shape[0])[:, None] + np.round(np.tan(np.radians(ang)) * (np.arange(ink.shape[1]) - ink.shape[1] / 2)).astype(int)
+        there = (at >= 0) & (at < ink.shape[0])
+        at = np.clip(at, 0, ink.shape[0] - 1)
+        found, out = _borders(np.take_along_axis(ink, at, 0) & there, core) & there, np.zeros_like(ink)
+        y, x = np.nonzero(found)
+        out[at[y, x], x] = True
+        return out
     x0, y0, x1, y1 = core
     high = max(8.0, y1 - y0)
     flat = _long(ink.T, int(3 * high)).T
@@ -422,6 +441,75 @@ def _borders(ink: np.ndarray, core: tuple) -> np.ndarray:
     # leaning rules step from row to row
     near = np.convolve(over, np.ones(7), "same") > 0
     return (flat & near[:, None]) | _long(ink, int(1.7 * high))
+
+
+def without_underlines(g: np.ndarray, dpi: int) -> np.ndarray:
+    """A page (0 to 255) without its long thin level lines. Letters that stand on one or cross it stay whole."""
+    ink = g < _paper(g) * 0.8
+    ink |= np.roll(ink, 1, 0) | np.roll(ink, -1, 0)
+    # no word is joined for this long: these runs go on under several words
+    runs = _long(ink.T, int(1.2 * dpi)).T
+    out, h = g.copy(), len(g)
+    thin, reach = max(3, round(0.024 * dpi)), round(0.03 * dpi)
+    for x0, y0, x1, y1, _ in blobs(runs):
+        if y1 - y0 > 0.06 * dpi + 0.03 * (x1 - x0):
+            continue
+        at, x = np.nonzero(runs[y0:y1, x0:x1])
+        slant, a = np.polyfit(x, at + y0, 1)
+        a, b, s, e = a, a + slant * (x1 - x0), x0, x1
+        x = np.arange(max(0, int(s) - 4), min(g.shape[1], int(e) + 5))
+        line = a + (b - a) * (x - s) / max(1, e - s)
+        y = np.round(line).astype(int)[None] + np.arange(-2 * reach, 2 * reach + 1)[:, None]
+        x = x[(y[0] >= 0) & (y[-1] < h)]
+        y = y[:, (y[0] >= 0) & (y[-1] < h)]
+        if not len(x):
+            continue
+        part = g[y, x[None]]
+        paper = np.percentile(part, 85, axis=0)
+        ink = part < paper - max(12.0, 0.35 * float(np.median(paper - part[reach:-reach].min(axis=0))))
+        # the run of ink through the line in every column: a thin one is the line, a longer one has a letter in it
+        mid = np.where(ink, part, 999)[reach:-reach].argmin(axis=0) + reach
+        at = np.arange(len(x))
+        up, down = mid.copy(), mid.copy()
+        for _ in range(thin + 1):
+            up = np.where(ink[np.maximum(up - 1, 0), at], np.maximum(up - 1, 0), up)
+            down = np.where(ink[np.minimum(down + 1, len(part) - 1), at], np.minimum(down + 1, len(part) - 1), down)
+        gone = ink[mid, at] & (down - up + 1 <= thin)
+        rows = np.arange(len(part))[:, None]
+        wipe = gone & (rows >= up - 1) & (rows <= down + 1)
+        out[y[wipe], np.broadcast_to(x, y.shape)[wipe]] = np.broadcast_to(paper, part.shape)[wipe]
+    return out
+
+
+def trace(g: np.ndarray, line: np.ndarray, here: np.ndarray, reach: float) -> np.ndarray:
+    """How far below `line` (a height for every column) a border really runs. In a photograph borders bend a little."""
+    x = np.flatnonzero(here & (line > 2) & (line < len(g) - 3))
+    if len(x) < 12:
+        return np.zeros(len(line))
+    x = x[:: max(1, len(x) // 400)]
+    n, side = int(np.ceil(reach)), max(3, round(reach / 2))
+    by = np.arange(-n - side, n + side + 1)
+    y = np.clip(np.round(line[x]).astype(int)[None] + by[:, None], 0, len(g) - 1)
+    a = g[y, x[None]]
+    wide = min(len(x), 25)
+    a = np.stack([np.convolve(v, np.ones(wide) / wide, "same") for v in np.pad(a, ((0, 0), (wide, wide)), "edge")])[:, wide:-wide]
+    a = (a + np.roll(a, 1, 0) + np.roll(a, -1, 0)) / 3
+    # darker than what is on both sides of it
+    dark = (np.minimum(a[:-2 * side], a[2 * side:]) - a[side:-side])
+    best, sure = dark.argmax(axis=0) - n, dark.max(axis=0)
+    ok = sure > max(4.0, 0.4 * float(np.median(sure)))
+    if ok.sum() < 8:
+        return np.zeros(len(line))
+    u, off = (x - x.mean()) / max(1.0, float(np.ptp(x))), best + np.round(line[x]) - line[x] + 0.5
+    for _ in range(4):
+        fit = np.polyfit(u[ok], off[ok], 2 if ok.sum() > 30 and np.ptp(u[ok]) > 0.6 else 0)
+        rest = np.abs(np.polyval(fit, u) - off)
+        now = (sure > 4) & (rest < max(1.2, 2.5 * float(np.median(rest[ok]))))
+        if now.sum() < 8 or (now == ok).all():
+            break
+        ok = now
+    # not beyond where it was seen
+    return np.clip(np.polyval(fit, np.clip((np.arange(len(line)) - x.mean()) / max(1.0, float(np.ptp(x))), u[ok].min(), u[ok].max())), -reach, reach)
 
 
 def _long(m: np.ndarray, n: int) -> np.ndarray:
@@ -503,20 +591,30 @@ def rules(g: np.ndarray, dpi: float) -> tuple:
 
 
 def _lean(lines: list) -> tuple:
-    """How the slope of these lines changes across the picture: slope = a + b * position."""
+    """How the slope of these lines changes across the picture: slope = a + b * position.
+
+    Long lines count most, and those that do not go along with the rest, such as strokes of
+    letters, not at all."""
     at = np.array([(p + q) / 2 for p, q, _, _ in lines])
     slope = np.array([(q - p) / (e - s) for p, q, s, e in lines])
-    w = np.array([e - s for _, _, s, e in lines], float)
-    mid = float((at * w).sum() / w.sum())
-    a = float((slope * w).sum() / w.sum())
-    spread = float((w * (at - mid) ** 2).sum())
-    b = float((w * (at - mid) * (slope - a)).sum() / spread) if len(lines) > 2 and np.ptp(at) > 200 else 0.0
+    w = np.array([e - s for _, _, s, e in lines], float) ** 2
+    order = np.argsort(slope)
+    a, b, mid = float(slope[order][np.searchsorted(np.cumsum(w[order]), w.sum() / 2)]), 0.0, float(at.mean())
+    for limit in (0.05, 0.02, 0.01, 0.006):
+        ok = np.abs(slope - a - b * (at - mid)) < limit
+        if not ok.any():
+            break
+        v = w * ok
+        here = float((at * v).sum() / v.sum())
+        a = float((slope * v).sum() / v.sum())
+        spread = float((v * (at - here) ** 2).sum())
+        b = float((v * (at - here) * (slope - a)).sum() / spread) if ok.sum() > 2 and np.ptp(at[ok]) > 200 else 0.0
+        mid = here
     return a - b * mid, b
 
 
 def unbend(flat: list, tall: list, w: int, h: int):
     """The transform that makes the lines of a photographed table level and upright, or None."""
-    from PySide6.QtCore import QPointF
     from PySide6.QtGui import QPolygonF
     if len(flat) < 2 or len(tall) < 2:
         return None
@@ -539,30 +637,46 @@ def unbend(flat: list, tall: list, w: int, h: int):
     return t if isinstance(t, QTransform) else t[1] if t and t[0] else None
 
 
-def put_back(found: list, move, k: float = 1.0):
-    """Give tables from `grids` the places they have in the picture, times k."""
-    from PySide6.QtCore import QPointF
-
+def home(t, k: float = 1.0):
+    """The function that gives a box in the level picture of a table its place in the real one, times k."""
     import pymupdf
-    from . import tables
-    back = move.inverted()[0] if move else None
+    back = t.turn.inverted()[0] if t.turn else None
 
-    def home(x0, y0, x1, y1):
+    def place(x0, y0, x1, y1):
         if not back:
             return pymupdf.Rect(x0 * k, y0 * k, x1 * k, y1 * k)
         a, b, c, d = (back.map(QPointF(x, y)) for x, y in ((x0, y0), (x1, y0), (x1, y1), (x0, y1)))
         return pymupdf.Rect((a.x() + d.x()) / 2 * k, (a.y() + b.y()) / 2 * k, (b.x() + c.x()) / 2 * k, (c.y() + d.y()) / 2 * k)
+    return place
+
+
+def slope(t, x: float, y: float) -> float:
+    """By how many degrees a row of the table leans at this place of the picture."""
+    if not t.turn:
+        return 0.0
+    p = t.turn.map(QPointF(x, y))
+    back = t.turn.inverted()[0]
+    a, b = back.map(QPointF(p.x() - 50, p.y())), back.map(QPointF(p.x() + 50, p.y()))
+    return float(np.degrees(np.arctan2(b.y() - a.y(), b.x() - a.x())))
+
+
+def put_back(found: list, k: float = 1.0):
+    """Give tables from `grids` the places they have in the picture, times k."""
+    import pymupdf
+
+    from . import tables
     for t in found:
+        place = home(t, k)
         x0, y0, x1, y1 = t.xs[0], t.ys[0], t.xs[-1], t.ys[-1]
-        if back:
+        if t.turn:
+            back = t.turn.inverted()[0]
             t.lean = max(abs(back.map(QPointF(x0, y)).y() - back.map(QPointF(x1, y)).y()) for y in (y0, y1)) * k
             t.level = tables.Table([x * k for x in t.xs], [y * k for y in t.ys], [
                 tables.Cell(pymupdf.Rect(c.rect) * k, c.row, c.col, c.rows, c.cols) for c in t.cells])
-            t.move = QTransform.fromScale(1 / k, 1 / k) * move * QTransform.fromScale(k, k)
+            t.move = QTransform.fromScale(1 / k, 1 / k) * t.turn * QTransform.fromScale(k, k)
         for c in t.cells:
-            c.rect = home(*c.rect)
-        t.xs, t.ys = [home(x, y0, x, y1).x0 for x in t.xs], [home(x0, y, x1, y).y0 for y in t.ys]
-    return home
+            c.rect = place(*c.rect)
+        t.xs, t.ys = [place(x, y0, x, y1).x0 for x in t.xs], [place(x0, y, x1, y).y0 for y in t.ys]
 
 
 def turned(a: np.ndarray, move, wide: int, high: int) -> np.ndarray:
@@ -581,32 +695,145 @@ def turned(a: np.ndarray, move, wide: int, high: int) -> np.ndarray:
     return np.frombuffer(out.constBits(), np.uint8).reshape(high, out.bytesPerLine())[:, :wide * deep].reshape(high, wide, deep).copy()
 
 
-def grids(g: np.ndarray, dpi: float) -> tuple:
-    """Ruled tables in a picture: (tables, transform). The tables are level and upright; the
-    transform leads from the picture to where they are, or is None when nothing had to move."""
-    from PySide6.QtCore import QPointF
+def upright_gray(g: np.ndarray, move) -> np.ndarray:
+    """A picture in shades of grey seen through a transform."""
+    if not move:
+        return g
+    rgb = np.repeat(np.clip(g, 0, 255).astype(np.uint8)[..., None], 3, 2)
+    return turned(rgb, move, g.shape[1], g.shape[0])[..., 0]
 
+
+def _faint(g: np.ndarray, dpi: float):
+    """For `tables.divide`: tells a thin line that goes all the way, however faint, from nothing."""
+    def there(upright, at, a, b):
+        m = g if upright else g.T
+        side, reach, inset = max(3, round(dpi * 0.02)), max(3, round(dpi * 0.03)), (b - a) * 0.08
+        x0, a, b = int(at) - reach - side, int(a + inset), int(b - inset)
+        strip = m[max(0, a):b, max(0, x0):int(at) + reach + side + 1].astype(np.float32)
+        if x0 < 0 or strip.shape[0] < 16 or strip.shape[1] < 2 * side + 5:
+            return False
+        rows = np.stack([p.mean(axis=0) for p in np.array_split(strip, 8)])
+        rows = np.pad(rows, ((0, 0), (1, 1)), mode="edge")
+        rows = (rows[:, :-2] + rows[:, 1:-1] + rows[:, 2:]) / 3
+        off = rows[:, side:-side] - (rows[:, :-2 * side] + rows[:, 2 * side:]) / 2
+        # it may lean by a pixel or two, so every part looks one pixel to each side
+        wide = np.pad(off, ((0, 0), (1, 1)), mode="edge")
+        for sign in (-1, 1):
+            near = np.maximum(np.maximum(wide[:, :-2] * sign, wide[:, 1:-1] * sign), wide[:, 2:] * sign)
+            best = int(near.mean(axis=0).argmax())
+            deep = near[:, best]
+            level = float(np.median(deep))
+            if level > max(3.0, 0.02 * float(np.median(strip))) and (deep > 0.35 * level).sum() >= 7:
+                return True
+        return False
+    return there
+
+
+def _settle(t, g: np.ndarray, reach: float) -> bool:
+    """Make a table lie better on its borders, measured where they cross. -> did it move?"""
+    from PySide6.QtGui import QPolygonF
+    up = upright_gray(g, t.turn).astype(np.float32)
+    h, w = up.shape
+    if len(t.xs) < 2 or len(t.ys) < 2 or t.xs[0] < -reach or t.ys[0] < -reach or t.xs[-1] > w + reach or t.ys[-1] > h + reach:
+        return False
+
+    def seen(a, at, there, others):
+        """For every line: how far off it is where the others cross it, or None."""
+        out = []
+        for i, v in enumerate(at):
+            here = np.zeros(a.shape[1], bool)
+            for s, e in there(i):
+                here[max(0, int(s + reach)):max(0, int(e - reach))] = True
+            off = trace(a, np.full(a.shape[1], float(v)), here, reach) if here.sum() > 60 else np.zeros(1)
+            out.append(off[np.clip(np.asarray(others).astype(int), 0, a.shape[1] - 1)] if off.any() else None)
+        return out
+    rows = seen(up, t.ys, lambda i: [(t.xs[c.col], t.xs[c.col + c.cols]) for c in t.cells if i in (c.row, c.row + c.rows)], t.xs)
+    cols = seen(up.T, t.xs, lambda i: [(t.ys[c.row], t.ys[c.row + c.rows]) for c in t.cells if i in (c.col, c.col + c.cols)], t.ys)
+    if sum(r is not None for r in rows) < 2 or sum(c is not None for c in cols) < 2:
+        return False
+    ys = [y + (float(r.mean()) if r is not None else 0.0) for y, r in zip(t.ys, rows)]
+    xs = [x + (float(c.mean()) if c is not None else 0.0) for x, c in zip(t.xs, cols)]
+    if min(np.diff(xs).min(), np.diff(ys).min()) < reach / 2:
+        return False
+    # the transform that brings the crossings, where they are, to where they should be
+    mid, size = np.array([(xs[0] + xs[-1]) / 2, (ys[0] + ys[-1]) / 2]), max(xs[-1] - xs[0], ys[-1] - ys[0]) / 2
+    lines, want = [], []
+    for i, y in enumerate(t.ys):
+        for j, x in enumerate(t.xs):
+            u, v = (x + (cols[j][i] if cols[j] is not None else 0) - mid[0]) / size, (y + (rows[i][j] if rows[i] is not None else 0) - mid[1]) / size
+            for known, to, k in ((cols[j] is not None, (xs[j] - mid[0]) / size, 0), (rows[i] is not None, (ys[i] - mid[1]) / size, 3)):
+                row = np.zeros(8)
+                row[k:k + 3], row[6:] = (u, v, 1), (-u * to, -v * to)
+                lines.append(row * (1.0 if known else 0.05))
+                want.append(to * (1.0 if known else 0.05))
+    m = np.append(np.linalg.lstsq(np.array(lines), np.array(want), rcond=None)[0], 1).reshape(3, 3)
+    corners = np.array([(-1.0, -1), (1, -1), (1, 1), (-1, 1)]) * (np.array([xs[-1] - xs[0], ys[-1] - ys[0]]) / 2 / size)
+    to = np.concatenate([corners, np.ones((4, 1))], 1) @ m.T
+    to = to[:, :2] / to[:, 2:]
+    moved = float(np.abs(to - corners).max()) * size
+    if moved > 3 * reach:
+        return False
+    if moved > (0.4 if t.turn else 1.5):
+        quads = [QPolygonF([QPointF(*(q * size + mid)) for q in quad]) for quad in (corners, to)]
+        more = QTransform.quadToQuad(*quads)
+        more = more if isinstance(more, QTransform) else more[1]
+        t.turn = t.turn * more if t.turn else more
+    t.xs, t.ys = xs, ys
+    for c in t.cells:
+        c.rect = type(c.rect)(xs[c.col], ys[c.row], xs[c.col + c.cols], ys[c.row + c.rows])
+    return moved > 0.4
+
+
+def grids(g: np.ndarray, dpi: float) -> list:
+    """Ruled tables in a picture. Each of them is level and upright: its `turn` is the transform that
+    leads there from the picture, or None when nothing had to move."""
     from . import tables
     flat, tall = rules(g, dpi)
-    found, move = [], None
     near = max(2.5, dpi * 0.025)
-    for _ in range(2):      # first only what makes a table decides how it leans
+
+    def search(turn, flat, tall):
         lines = [[], []]
         for side, group in enumerate((flat, tall)):
             for p, q, s, e in group:
                 a, b = (QPointF(s, p), QPointF(e, q)) if side == 0 else (QPointF(p, s), QPointF(q, e))
-                if move:
-                    a, b = move.map(a), move.map(b)
+                if turn:
+                    a, b = turn.map(a), turn.map(b)
                 a, b = (a.x(), a.y()), (b.x(), b.y())
                 lines[side].append(((a[1] + b[1]) / 2, a[0], b[0]) if side == 0 else ((a[0] + b[0]) / 2, a[1], b[1]))
-        hs, vs = (tables.join(x, near, 5 * near, 3 * near) for x in lines)
-        found = tables.find(hs, vs, near * 1.4)
-        if move or not found:
-            break
-        boxes = [t.rect + (-2 * near, -2 * near, 2 * near, 2 * near) for t in found]
-        in_table = [[x for x in flat if any(b.y0 < (x[0] + x[1]) / 2 < b.y1 and b.x0 < (x[2] + x[3]) / 2 < b.x1 for b in boxes)],
-                    [x for x in tall if any(b.x0 < (x[0] + x[1]) / 2 < b.x1 and b.y0 < (x[2] + x[3]) / 2 < b.y1 for b in boxes)]]
-        move = unbend(*in_table, g.shape[1], g.shape[0])
-        if not move:
-            break
-    return found, move
+        hs, vs = tables.join(lines[0], near, 9 * near, 3 * near), tables.join(lines[1], near, 5 * near, 3 * near)
+        found = tables.find(hs, vs, near * 1.4, near * 3)
+        for t in found:
+            t.turn = turn
+        return found
+    def size(t):
+        """How many cells it has. A line that leans can pass for two, with a sliver between them."""
+        return sum(min(c.rect.width, c.rect.height) > 3 * near for c in t.cells) if t else 0
+    every = search(None, flat, tall)
+    turn = unbend(flat, tall, g.shape[1], g.shape[0])
+    if turn:
+        every += search(turn, flat, tall)
+    # Every table leans in its own way in a photograph: its own lines tell how.
+    out = []
+    for t in sorted(every, key=lambda t: -size(t)):
+        def around(t, x, y):
+            return home(t)(t.xs[0] - x, t.ys[0] - y, t.xs[-1] + x, t.ys[-1] + y)
+        r = around(t, 3 * near, 3 * near)
+        if any(abs(r & around(o, 0, 0)) > 0.3 * abs(r) for o in out):
+            continue
+        for more in (0, 1.3):       # once it is level, rows that were missed at its ends fall into place
+            wide, high = (3 * near + more * max(b - a for a, b in zip(v, v[1:])) for v in (t.xs, t.ys))
+            r = around(t, min(wide, 0.3 * (t.xs[-1] - t.xs[0])), high)
+            mine = ([x for x in flat if r.y0 < (x[0] + x[1]) / 2 < r.y1 and r.x0 < (x[2] + x[3]) / 2 < r.x1],
+                    [x for x in tall if r.x0 < (x[0] + x[1]) / 2 < r.x1 and r.y0 < (x[2] + x[3]) / 2 < r.y1])
+            turn = t.turn if more else unbend(*mine, g.shape[1], g.shape[0])
+            if turn or t.turn:
+                new = max(search(turn, *mine), key=size, default=None)
+                if new and size(new) >= size(t):
+                    t = new
+        if any(c.rows * c.cols > 1 for c in t.cells):
+            tables.divide(t, _faint(upright_gray(g, t.turn), dpi))
+        for reach in (0.045, 0.025):
+            if not _settle(t, g, reach * dpi):
+                break
+        out.append(t)
+    return sorted(out, key=lambda t: (home(t)(*t.rect).y0, t.xs[0]))

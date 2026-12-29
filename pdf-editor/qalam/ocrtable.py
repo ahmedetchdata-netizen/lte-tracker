@@ -2,55 +2,49 @@
 
 Tesseract reads a page as running text: in a table it drops single digits, joins cells and takes
 rules for letters. Here every cell is cut out, cleaned, turned to dark on white and put on a
-line of its own; that sheet is read in one go.
+line of its own, and such sheets are read. What gets lost or is doubtful is read once more
+between two words that are known.
 """
 from __future__ import annotations
 
 import re
 from collections import Counter
 from concurrent.futures import ThreadPoolExecutor
+from functools import lru_cache
 
 import numpy as np
+import pymupdf
 from PySide6.QtCore import Qt
 from PySide6.QtGui import QImage, QPainter
 
 from . import digits
-from .scan import _box, _paper, blobs, gray, grids, put_back, to_png
+from .scan import _box, _long, _paper, blobs, grids, home, put_back, slope, to_png, upright_gray
 
 TALL = 42       # pixels from the top of the capitals to the bottom of the tails; reads best
 
 
 def read_tables(even, plain, lang: str, dpi: int, cancel, folder: str) -> tuple:
     """-> (tables, lines, the page without what was read)"""
-    found, move = grids(plain, dpi)
-    found = [t for t in found if len(t.cells) > 2]
+    found = [t for t in grids(plain, dpi) if len(t.cells) > 2]
     if not found:
         return [], [], even
-    flat = plain
-    if move:
-        img = QImage.fromData(to_png(plain))
-        out = QImage(img.size(), QImage.Format.Format_RGB32)
-        out.fill(0xFFFFFFFF)
-        p = QPainter(out)
-        p.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform)
-        p.setTransform(move)
-        p.drawImage(0, 0, img)
-        p.end()
-        flat = gray(out)
+    flat = {id(t): upright_gray(plain, t.turn) for t in found}
     crops = []
     for t in found:
         for c in t.cells:
-            got = _clean(flat, c.rect, dpi, 1)
+            got = _clean(flat[id(t)], c.rect, dpi, 1)
             if got:
                 crops.append((t, c, *got))
     lines = _read_cells(crops, flat, lang, dpi, cancel, folder) if crops else []
-    home = put_back(found, move)        # a box in the level picture -> its place on the page
     for ln in lines:
+        place = home(ln.at[0])      # a box in the level picture -> its place on the page
         for w in ln.words:
-            r = home(w.x, w.y, w.x + w.w, w.y + w.h)
+            r = place(w.x, w.y, w.x + w.w, w.y + w.h)
             w.x, w.y, w.w, w.h = r.x0, r.y0, r.width, r.height
-        r = home(ln.box[0], ln.box[1], ln.box[0] + ln.box[2], ln.box[1] + ln.box[3])
+        r = place(ln.box[0], ln.box[1], ln.box[0] + ln.box[2], ln.box[1] + ln.box[3])
         ln.box = (r.x0, r.y0, r.width, r.height)
+        ln.angle = round(slope(ln.at[0], ln.box[0] + ln.box[2] / 2, ln.box[1] + ln.box[3] / 2), 1)
+    put_back(found)
     rest = even.copy()
     for t in found:
         r, pad = t.rect, int(dpi * 0.03)
@@ -65,7 +59,7 @@ def _clean(g, rect, dpi, blur=1, ink=(0.85, 0.15)):
     """One cell as black on white: (picture, x and y of its corner, height of its letters), or None when empty."""
     i = max(2, round(dpi * 0.014))
     x, y = max(0, int(rect.x0) + i), max(0, int(rect.y0) + i)
-    c = g[y:int(rect.y1) - i, x:int(rect.x1) - i]
+    c = g[y:int(rect.y1) - i, x:int(rect.x1) - i].astype(np.float32)
     if min(c.shape) < 10:
         return None
     grainy = float(np.abs(np.diff(c, axis=1)).mean()) > 3       # paper grain, or the dots of a photographed screen
@@ -81,7 +75,7 @@ def _clean(g, rect, dpi, blur=1, ink=(0.85, 0.15)):
         ground, dark, _ = span(c)
     if dark < 18:
         return None
-    c = np.where(_from_edges(c < ground - 0.3 * dark, max(3, int(dpi * 0.028))), ground, c)      # what is left of the rules
+    c = np.where(_from_edges(c < ground - 0.3 * dark, max(4, int(dpi * 0.036)), int(dpi * 0.25)), ground, c)      # what is left of the rules
     if min(c.shape) > 60:
         c = c * (ground / np.clip(_paper(c, 40), 30, 255))
     ground, dark, _ = span(c)
@@ -92,14 +86,18 @@ def _clean(g, rect, dpi, blur=1, ink=(0.85, 0.15)):
     # keep what can be writing: no specks, no slivers of rules along the sides
     h, w = c.shape
     near, least = max(4, dpi * 0.045), max(4.0, (dpi * 0.012) ** 2)
-    keep = []
+    keep, doubt = [], []
     for x0, y0, x1, y1, n in blobs(c < 128):
         flat, slim = y1 - y0 <= 0.02 * dpi, x1 - x0 <= 0.02 * dpi
         side = (flat and (y0 < near or y1 > h - near)) or (slim and (x0 < near or x1 > w - near) and y1 - y0 > 0.02 * dpi)
-        if n >= least and not side:
-            keep.append((x0, y0, x1, y1))
+        if n >= least:
+            (doubt if side else keep).append((x0, y0, x1, y1))
     if not keep:
         return None
+    # the dots under a letter lie as low as a rule, but close to it, and are not as wide
+    reach = 0.045 * dpi
+    keep += [d for d in doubt if d[2] - d[0] < 0.08 * dpi and any(
+        k[0] - 2 < (d[0] + d[2]) / 2 < k[2] + 2 and k[1] - reach < (d[1] + d[3]) / 2 < k[3] + reach and k[3] - k[1] > 0.03 * dpi for k in keep)]
     m = max(3, round(dpi * 0.02))
     x0, y0 = max(0, min(k[0] for k in keep) - m), max(0, min(k[1] for k in keep) - m)
     x1, y1 = min(w, max(k[2] for k in keep) + m), min(h, max(k[3] for k in keep) + m)
@@ -110,29 +108,14 @@ def _clean(g, rect, dpi, blur=1, ink=(0.85, 0.15)):
     return c, x + x0, y + y0, max(k[3] - k[1] for k in keep)
 
 
-def _from_edges(ink, deep: int):
-    """The ink that hangs together with the sides of the picture, down to a certain depth."""
-    seen = np.zeros_like(ink)
-    seen[0], seen[-1], seen[:, 0], seen[:, -1] = ink[0], ink[-1], ink[:, 0], ink[:, -1]
-    zone = np.zeros_like(ink)
-    zone[:deep] = zone[-deep:] = True
-    zone[:, :deep] = zone[:, -deep:] = True
-    room = ink & zone
-    while True:
-        more = seen.copy()
-        more[1:] |= seen[:-1]
-        more[:-1] |= seen[1:]
-        more[:, 1:] |= seen[:, :-1]
-        more[:, :-1] |= seen[:, 1:]
-        more &= room
-        if (more == seen).all():
-            break
-        seen = more
-    # with the soft rim of a line
-    wide = seen.copy()
-    for ax in (0, 1):
-        wide |= np.roll(seen, 1, ax) | np.roll(seen, -1, ax)
-    return wide & zone
+def _from_edges(ink, deep: int, long: int):
+    """What is left of the rules along the sides of a cell: runs of ink that no letter has. Tails of letters stay."""
+    out = np.zeros_like(ink)
+    for a, o, share in ((ink, out, 0.6), (ink[::-1], out[::-1], 0.6), (ink.T, out.T, 0.75), (ink[:, ::-1].T, out[:, ::-1].T, 0.75)):
+        zone = np.pad(a[:deep], ((1, 1), (0, 0)))
+        zone = zone[1:-1] | zone[2:] | zone[:-2]
+        o[:deep] |= _long(zone.T, max(8, min(long, int(share * a.shape[1])))).T
+    return out
 
 
 def _dash(c, usual) -> bool:
@@ -178,11 +161,14 @@ def _read_cells(crops, flat, lang, dpi, cancel, folder) -> list:
         again, back = [], []
         for i in weak:
             t, c = todo[i][:2]
-            new = _clean(flat, c.rect, dpi, 2, (0.8, 0.3))
+            new = _clean(flat[id(t)], c.rect, dpi, 2, (0.8, 0.3))
             if new:
                 again.append((t, c, *new))
                 back.append(i)
-        for i, crop, pair in zip(back, again, _sheet(again, 0.75 * TALL / usual, langs, cancel, folder) if again else []):
+        tries = [(i, crop, pair) for i, crop, pair in zip(back, again, _sheet(again, 0.75 * TALL / usual, langs, cancel, folder) if again else [])]
+        # a short word alone in its line often gets lost, and is read well next to others
+        tries += [(i, todo[i], pair) for i, pair in zip(weak, _sheet([todo[i] for i in weak], TALL / usual, langs, cancel, folder, True))]
+        for i, crop, pair in tries:
             rows = pick(crop, *pair)
             if _sure(rows) > _sure(got[i]) + (15 if _sure(got[i]) > 50 else 3):
                 got[i], todo[i] = rows, crop
@@ -214,54 +200,101 @@ def _sure(rows) -> float:
     return sum(w.conf * len(w.text) for r in rows for w in r) / n if n else -1.0
 
 
-def _sheet(crops, k, langs, cancel, folder) -> list:
-    """Read all crops in one go -> for each one its rows of words, placed from the crop's corner,
-    and the same as English only."""
-    from .ocr import ARABIC_LETTER, _merge, _parse, _run
-    k = max(0.3, min(3.0, k))
-    pieces = []
-    for c in crops:
-        img = QImage.fromData(to_png(c[2]))
-        pieces.append(img.scaled(max(1, round(img.width() * k)), max(1, round(img.height() * k)),
-                                 Qt.AspectRatioMode.IgnoreAspectRatio, Qt.TransformationMode.SmoothTransformation))
-    side, gap = TALL, TALL // 2
-    sheet = QImage(max(p.width() for p in pieces) + 2 * side, sum(p.height() + gap for p in pieces) + 2 * side, QImage.Format.Format_Grayscale8)
-    sheet.fill(255)
-    p, y, tops = QPainter(sheet), side, []
-    for img in pieces:
-        p.drawImage(side, y, img)
-        tops.append(y)
-        y += img.height() + gap
-    p.end()
-    path = f"{folder}/cells{len(crops)}.png"
-    sheet.save(path, "PNG", 90)
-    with ThreadPoolExecutor(3) as ex:
-        reads = [_parse(t) for t in ex.map(lambda x: _run(path, x, 6, 300, cancel), langs)]
-    english = reads[1] if len(reads) > 1 else None
-    main = _merge(reads[0], reads[2]) if len(reads) > 1 else reads[0]
+@lru_cache
+def _known(latin: bool) -> QImage:
+    """A word that reads well, to stand next to one that does not."""
+    from .finish import _drawn
+    from .textengine import Overlay, TextStyle, layout
+    style = TextStyle("Tinos" if latin else "Noto Naskh Arabic", 13 if latin else 12)
+    line = layout("No" if latin else "رقم", style).lines[0]
+    doc = pymupdf.open()
+    page = doc.new_page(width=line.width + 2, height=22)
+    o = Overlay(page)
+    o.line(line, style, 1, 15)
+    o.commit()
+    img = QImage.fromData(to_png(255 - 255 * _drawn(page, page.rect)))
+    doc.close()
+    return img.scaledToHeight(80, Qt.TransformationMode.SmoothTransformation)
 
-    def of(read, top, img):
-        rows = []
-        for ln in read:
-            ws = [w for w in ln.words if top - gap / 2 <= w.y + w.h / 2 <= top + img.height() + gap / 2
-                  and not re.fullmatch(r"[|\]\[_ـ'`.\u200f]+", w.text)]
-            if ws:
-                rows.append(ws)
-        return rows
+
+def _sheet(crops, k, langs, cancel, folder, beside=False) -> list:
+    """Read all crops -> for each one its rows of words, placed from the crop's corner, and the same as
+    English only. They are read a few at a time: Tesseract loses lines of a long sheet.
+    `beside`: every crop stands between two words that are known."""
+    from .ocr import _merge, _parse, _run
+    k = max(0.3, min(3.0, k))
+    gap, some, jobs, sheets = TALL // 2 if beside else TALL, 8 if len(crops) < 60 else 14, [], []
+    side = _known(False).width() + 14 if beside else TALL
+    for at in np.array_split(np.arange(len(crops)), -(-len(crops) // some)):
+        pieces = []
+        for i in at:
+            img = QImage.fromData(to_png(crops[i][2]))
+            pieces.append(img.scaled(max(1, round(img.width() * k)), max(1, round(img.height() * k)),
+                                     Qt.AspectRatioMode.IgnoreAspectRatio, Qt.TransformationMode.SmoothTransformation))
+        show = pieces if beside else [*pieces, pieces[-1]]      # the last line is the one at risk: it stands there twice
+        highs = [max(p.height(), 60 if beside else 0) for p in show]
+        tops = [TALL + sum(highs[:i]) + i * gap for i in range(len(show))]
+        paths = []
+        for latin in dict.fromkeys(beside and x == "eng" for x in langs):
+            sheet = QImage(max(p.width() for p in show) + 2 * side, tops[-1] + highs[-1] + gap + TALL, QImage.Format.Format_Grayscale8)
+            sheet.fill(255)
+            p = QPainter(sheet)
+            for img, y, high in zip(show, tops, highs):
+                p.drawImage(side, y + (high - img.height()) // 2, img)
+                if beside:
+                    word = _known(latin)
+                    for x in (side - word.width() - 10, side + img.width() + 10):
+                        p.drawImage(x, y + (high - word.height()) // 2, word)
+            p.end()
+            paths.append(f"{folder}/cells{len(crops)}-{at[0]}{'b' * beside}{'l' * latin}.png")
+            sheet.save(paths[-1], "PNG", 90)
+        jobs += [(paths[-1] if x == "eng" else paths[0], x) for x in langs]
+        sheets.append(([y + (h - p.height()) // 2 for y, h, p in zip(tops, highs, pieces)], pieces))
+    with ThreadPoolExecutor(3) as ex:
+        reads = list(ex.map(lambda x: _parse(_run(*x, 6, 300, cancel)), jobs))
     out = []
-    for top, img in zip(tops, pieces):
-        rows, other = of(main, top, img), []
-        if english is not None:
-            other = of(english, top, img)
-            text, latin = "".join(w.text for r in rows for w in r), "".join(w.text for r in other for w in r)
-            arabic = len(ARABIC_LETTER.findall(text))
-            if other and (_sure(other) >= _sure(rows) or arabic < 2 and re.fullmatch(r"[\d.,:/%()+-]+", latin) and _sure(other) > 80):
-                rows = other
-        for r in rows + (other if other is not rows else []):
-            for w in r:
-                w.x, w.y, w.w, w.h = (w.x - side) / k, (w.y - top) / k, w.w / k, w.h / k
-        out.append((rows, other))
+    for i, (tops, pieces) in enumerate(sheets):
+        mine = reads[i * len(langs):(i + 1) * len(langs)]
+        main = _merge(mine[0], mine[2]) if len(langs) > 1 else mine[0]
+        for top, img in zip(tops, pieces):
+            ends = (side - 8, side + img.width() + 8) if beside else (0, 1e9)
+            found = [_of(x, top, top + img.height(), TALL / 4, *ends) for x in (main, *mine[1:])]
+            if beside:      # one of the known words, or one grown together with it, is not what the cell says
+                found = [[] if any(w.x < side - 20 or w.x + w.w > side + img.width() + 20 or w.text.strip(".:|") in ("No", "NO", "no", "رقم")
+                                   for r in rows for w in r) else rows for rows in found]
+            rows, other = _best(*found)
+            for r in rows + (other if other is not rows else []):
+                for w in r:
+                    w.x, w.y, w.w, w.h = (w.x - side) / k, (w.y - top) / k, w.w / k, w.h / k
+            out.append((rows, other))
     return out
+
+
+def _of(read, top, bottom, gap, left, right) -> list:
+    """The rows of words in one place of a sheet."""
+    rows = []
+    for ln in read:
+        ws = [w for w in ln.words if top - gap <= w.y + w.h / 2 <= bottom + gap and left <= w.x + w.w / 2 <= right and not re.fullmatch(r"[|\]\[_ـ'`.\u200f]+", w.text)]
+        if ws:
+            rows.append(ws)
+    return rows
+
+
+def _best(rows, english=(), arabic=()) -> tuple:
+    """Which of three readings of a cell to believe -> (that one, the English one)."""
+    from .ocr import ARABIC_LETTER
+    other = list(english)
+    text, latin, third = ("".join(w.text for r in x for w in r) for x in (rows, other, arabic))
+    letters = len(ARABIC_LETTER.findall(text))
+    if other and (_sure(other) >= _sure(rows) or letters < 2 and re.fullmatch(r"[\d.,:/%()+-]+", latin) and _sure(other) > 80):
+        rows, text = other, latin
+    if not ARABIC_LETTER.search(text) and ARABIC_LETTER.search(third):
+        # a word and a number taken for Latin as a whole, or one letter for a sign
+        if len(ARABIC_LETTER.findall(third)) > 2 and re.search("[A-Za-z]", text) and _sure(arabic) > max(80, min(w.conf for r in rows for w in r) + 15):
+            rows = list(arabic)
+        elif not re.search(r"[0-9A-Za-z]", text) and _sure(arabic) > 60:
+            rows = list(arabic)
+    return rows, other
 
 
 def _line(kind, words, crop):
@@ -276,7 +309,7 @@ def _views(crop, flat, dpi) -> list:
     """The ink of a cell, prepared in different ways."""
     views = [1 - crop[2] / 255]
     for blur, ink in ((0, (0.8, 0.2)), (2, (0.8, 0.15)), (1, (0.7, 0.3))):
-        got = _clean(flat, crop[1].rect, dpi, blur, ink)
+        got = _clean(flat[id(crop[0])], crop[1].rect, dpi, blur, ink)
         if got:
             views.append(1 - got[0] / 255)
     return views

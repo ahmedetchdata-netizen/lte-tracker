@@ -12,6 +12,8 @@ from pathlib import Path
 
 import numpy as np
 import pymupdf
+from PySide6.QtCore import QPointF
+from PySide6.QtGui import QTransform
 
 from . import content, pagetext, samefont
 from .cells import CellEdits
@@ -269,6 +271,9 @@ class Document(CellEdits):
                     style = TextStyle(look.family, look.size * k, bold=look.bold)
                     known[key] = (look.family, look.bold, look.size * k, clip.y0 + look.baseline * k - ln.baseline, ink.colour,
                                   finish.fit(ink, ln.text, style, ln.rtl))
+                elif letters(ln):       # no font like it: its colour and softness at least
+                    style = self._plain_style(ln)
+                    known[key] = style.family, False, style.size, 0.0, ink.colour, finish.fit(ink, ln.text, style, ln.rtl)
         return known[key]
 
     def _sight(self, n: int, ln) -> tuple:
@@ -282,7 +287,7 @@ class Document(CellEdits):
             from . import fontmatch
             while len(known) > 30:
                 known.pop(next(iter(known)))
-            got = self._ink(self.pdf[n], ln, ln.tilt or self._slope(self.pdf[n]))
+            got = self._ink(self.pdf[n], ln, self._tilt(self.pdf[n], ln))
             known[key] = None
             if got:
                 clip, core, lifted, slope = got
@@ -328,13 +333,18 @@ class Document(CellEdits):
             look = self.scan_look(n, ln)
             if look:
                 return TextStyle(look[0], round(look[2] * 4) / 4, look[4], look[1], align="auto", exact=Exact(finish=look[5]))
-        if ln.hidden and ln.text.strip():      # recognised text: the size that fills the same width
-            family = "Noto Naskh Arabic" if ln.rtl else "Tinos"
-            wide = layout(ln.text, TextStyle(family, 10)).width
-            size = min(max(10 * ln.level.width / max(wide, 1), ln.size * 0.75), ln.size * 1.7)
-            return TextStyle(family, round(size * 2) / 2, (0, 0, 0), align="auto")
+        if ln.hidden and ln.text.strip():
+            return self._plain_style(ln)
         style = TextStyle(family, round(ln.size, 2), ln.color, ln.bold, ln.italic, align="auto")
         return self._exact(n, ln, style) if n is not None and not ln.tilt and ln.text.strip() else style
+
+    @staticmethod
+    def _plain_style(ln) -> TextStyle:
+        """For recognised text that nothing else is known of: the size that fills the same width."""
+        family = "Noto Naskh Arabic" if ln.rtl else "Tinos"
+        wide = layout(ln.text, TextStyle(family, 10)).width
+        size = min(max(10 * ln.level.width / max(wide, 1), ln.size * 0.75), ln.size * 1.7)
+        return TextStyle(family, round(size * 2) / 2, (0, 0, 0), align="auto")
 
     def _exact(self, n: int, ln, style: TextStyle) -> TextStyle:
         """The same look with everything the file says about it, its own letters first of all."""
@@ -500,7 +510,7 @@ class Document(CellEdits):
             return False
         drop, reach = self._drop(n, ln), None
         if part.hidden:
-            got = self._ink(self.pdf[n], part, part.tilt or self._slope(self.pdf[n]))
+            got = self._ink(self.pdf[n], part, self._tilt(self.pdf[n], part))
             if got:
                 left, right = got[2].reach(got[3])
                 mid = (got[0].x0 + got[0].x1) / 2
@@ -605,17 +615,28 @@ class Document(CellEdits):
             self._erase_text(page, parts)
 
     def _lift(self, page, lines: list) -> tuple:
-        """Cover scanned words with clean paper: (tilt of the page, [(clip, ink png, colour)])."""
+        """Cover scanned words with clean paper: (their tilt, [(clip, ink png, colour)])."""
         if not lines:
             return 0.0, []
-        tilt, out = self._slope(page), []
+        tilt, out = self._tilt(page, lines[0]), []
         for ln in lines:
-            got = self._ink(page, ln, ln.tilt or tilt)
+            got = self._ink(page, ln, self._tilt(page, ln))
             if got:
                 clip, _, lifted, _ = got
                 page.insert_image(clip, stream=lifted.cover, keep_proportion=False)
                 out.append((clip, lifted.ink, lifted.colour))
         return tilt, out
+
+    def _tilt(self, page, ln) -> float:
+        """How far a recognised line leans, in degrees."""
+        if ln.tilt:
+            return ln.tilt
+        home = self.cell_of(page.number, ln)
+        if home and home[0].move:
+            r, t = ln.rect, home[0]
+            a, b = (t.move.inverted()[0].map(t.move.map(QPointF(x, (r.y0 + r.y1) / 2)) + QPointF(d, 0)) for x, d in ((r.x0, 0), (r.x0, 50)))
+            return math.degrees(math.atan2(b.y() - a.y(), b.x() - a.x()))
+        return self._slope(page)
 
     def _slope(self, page) -> float:
         """How far the lines of a scanned page lean, in degrees."""
@@ -625,8 +646,7 @@ class Document(CellEdits):
             known[key] = skew_angle(self._gray(page, 100)[0])
         return known[key]
 
-    @staticmethod
-    def _ink(page, ln, slope: float):
+    def _ink(self, page, ln, slope: float):
         """(clip, the line's box in it, what lift_ink says, slope) for scanned words, at 250 dpi."""
         from .scan import lift_ink
         r, k = ln.level, 250 / 72
@@ -635,9 +655,53 @@ class Document(CellEdits):
         clip = (r + (-side, -pad, side, pad)) & page.rect
         core = ((r.x0 - clip.x0) * k, (r.y0 - clip.y0) * k, (r.x1 - clip.x0) * k, (r.y1 - clip.y0) * k)
         px = page.get_pixmap(dpi=250, clip=clip, alpha=False, colorspace=pymupdf.csRGB)
-        got = lift_ink(np.frombuffer(px.samples, np.uint8).reshape(px.height, px.stride)[:, :px.width * 3].reshape(px.height, px.width, 3),
-                       core, slope)
+        px = np.frombuffer(px.samples, np.uint8).reshape(px.height, px.stride)[:, :px.width * 3].reshape(px.height, px.width, 3), (px.x, px.y)
+        got = lift_ink(px[0], core, slope, self._walls(page.number, ln, *px, k))
         return (clip, core, got, slope) if got else None
+
+    def _walls(self, n: int, ln, pixels, corner, k: float) -> tuple | None:
+        """Two masks for a picture of a part of the page: the inside of the cell around a line, and the borders of its table."""
+        from .scan import luminance, trace
+        home = self.cell_of(n, ln)
+        if not home:
+            return None
+        t, own = home
+        level = t.level or t
+        back = QTransform.fromScale(k, k) if not t.level else t.move.inverted()[0] * QTransform.fromScale(k, k)
+        back *= QTransform.fromTranslate(-corner[0], -corner[1])
+        g = luminance(pixels.astype(np.float32))
+        high, wide = g.shape
+        inside, walls = np.ones((high, wide), bool), np.zeros((high, wide), bool)
+        r = next(c.rect for c in level.cells if (c.row, c.col) == (own.row, own.col))
+        for flat in (True, False):
+            sides: dict = {}
+            for c in level.cells:
+                q = c.rect
+                for at, a, b in ((q.y0, q.x0, q.x1), (q.y1, q.x0, q.x1)) if flat else ((q.x0, q.y0, q.y1), (q.x1, q.y0, q.y1)):
+                    sides.setdefault(round(at, 1), []).append((a, b))
+            m, full = (g, (inside, walls)) if flat else (g.T, (inside.T, walls.T))
+            along, across = np.arange(m.shape[1]), np.arange(m.shape[0])[:, None]
+            for at, parts in sides.items():
+                lo, hi = min(a for a, _ in parts), max(b for _, b in parts)
+                p, q = (back.map(QPointF(u, at) if flat else QPointF(at, u)) for u in (lo, hi))
+                (x0, y0), (x1, y1) = ((p.x(), p.y()), (q.x(), q.y())) if flat else ((p.y(), p.x()), (q.y(), q.x()))
+                if x1 - x0 < 1:
+                    continue
+                line = y0 + (along - x0) * (y1 - y0) / (x1 - x0)
+                if line.max() < -3 * k or line.min() > m.shape[0] + 3 * k:
+                    continue
+                here = np.zeros(m.shape[1], bool)
+                for a, b in parts:
+                    a, b = (int(x0 + (u - lo) / (hi - lo) * (x1 - x0)) for u in (a, b))
+                    here[max(0, a - 2):max(0, b + 3)] = True
+                line = line + trace(m, line, here, 2.6 * k)
+                full[1][(np.abs(across + 0.5 - line) <= 0.7 * k) & here] = True
+                near, far = (r.y0, r.y1) if flat else (r.x0, r.x1)
+                if abs(at - near) < 0.2:
+                    full[0][across + 0.5 < line + 0.25 * k] = False
+                elif abs(at - far) < 0.2:
+                    full[0][across + 0.5 > line - 0.25 * k] = False
+        return inside, walls
 
     @staticmethod
     def _place(page, lines, box, text, style, tilt=0.0, drop=0.0):
@@ -1413,13 +1477,13 @@ class Document(CellEdits):
                         continue
                     x0, x1 = w.x * kx, (w.x + w.w) * kx
                     o.line(lay.lines[0], st, x0, base, hscale=max(0.05, (x1 - x0) / lay.lines[0].width),
-                           matrix=o.slope(result.angle, x0, base, *mid))
+                           matrix=o.slope(ln.angle, x0, base, *mid))
                     if i + 1 < len(order):      # a real space keeps words apart everywhere
                         sp = layout("a a", st).lines[0]
                         sp.clusters = [c for c in sp.clusters if c.text == " "]
                         gap = max(0.3, order[i + 1].x * kx - x1)
                         adv = sp.clusters[0].advance / sp.clusters[0].face.upem * size
-                        o.line(sp, st, x1, base, hscale=gap / adv, matrix=o.slope(result.angle, x1, base, *mid))
+                        o.line(sp, st, x1, base, hscale=gap / adv, matrix=o.slope(ln.angle, x1, base, *mid))
             o.commit()
 
 

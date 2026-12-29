@@ -51,6 +51,7 @@ class Line:
     box: tuple = (0, 0, 0, 0)
     beside: bool = False        # the next cell of the same table row as the line before it
     cell: bool = False          # read out of a table
+    angle: float = 0.0          # its slope in degrees: a table in a photograph can lean by itself
 
     @property
     def text(self):
@@ -165,6 +166,8 @@ def _prefer_arabic(latin: Word, cands: list) -> bool:
     core = re.sub(r"[^A-Za-z]", "", latin.text)
     if len(core) >= 4 and latin.conf >= 80 or len(core) >= 2 and core.isupper() and latin.conf >= 85:
         return False  # a real English word or acronym
+    if len(core) <= 3 and core.islower() and latin.conf < 70:
+        return True
     if len(letters) == 2:
         return conf >= latin.conf - 10
     return latin.conf <= 50 or conf >= 40
@@ -472,11 +475,11 @@ def _recognize(even, plain, lang, psm, dpi, cancel) -> OcrResult:
     from PySide6.QtGui import QImage
 
     from .ocrtable import read_tables
-    from .scan import to_png
+    from .scan import to_png, without_underlines
     h, w = even.shape
     with tempfile.TemporaryDirectory(prefix="qalam-") as folder:
         tables, cells, rest = read_tables(even, plain, lang, dpi, cancel, folder)
-        rest = _quiet(rest)
+        rest = _quiet(without_underlines(rest, dpi))
         lines = []
         if rest is not None:
             image = QImage.fromData(to_png(rest))

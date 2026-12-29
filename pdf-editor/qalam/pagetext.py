@@ -618,7 +618,7 @@ def from_ocr(result, rect: pymupdf.Rect) -> list:
         flat = pymupdf.Rect(mid[0] - ln.box[2] * kx / 2, mid[1] - ln.box[3] * ky / 2, mid[0] + ln.box[2] * kx / 2, mid[1] + ln.box[3] * ky / 2)
         out += _phrases(TextLine([], box, (ln.box[1] + ln.box[3]) * ky - 0.22 * size, ln.rtl, "Noto Naskh Arabic" if ln.rtl
                                  else "Tinos", size, (0.08, 0.08, 0.08), False, False, True, False, True, text=text, spots=spots,
-                                 tilt=result.angle, flat=flat if result.angle else None))
+                                 tilt=ln.angle, flat=flat if ln.angle else None))
     return out
 
 

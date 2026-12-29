@@ -465,7 +465,7 @@ def test_codes_of_one_make(app):
         cell = tables.Cell(pymupdf.Rect(50, 58 + 40 * i, 300, 96 + 40 * i) * k, i, 0)
         got = ocrtable._clean(g, cell.rect, 250)
         column.append(([Word(t, 0, 0, 90, 20, 25.0)], (None, cell, *got)))
-    ocrtable._same_make(column, g, 250)
+    ocrtable._same_make(column, {id(None): g}, 250)
     assert [ws[0].text for ws, _ in column] == list(codes)
 
 
