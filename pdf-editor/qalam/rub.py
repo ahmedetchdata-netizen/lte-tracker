@@ -7,6 +7,8 @@ paper around them, so that the place does not show.
 from __future__ import annotations
 
 import math
+import re
+import zlib
 from collections import namedtuple
 
 import numpy as np
@@ -31,11 +33,17 @@ def show(page, rect, data, keep_proportion=False, **how) -> int:
     a = data if isinstance(data, np.ndarray) else None
     if a is None and data[:4] == b"\x89PNG" and (data[25] in (4, 6) or b"tRNS" in data[:4096]):
         a = _bled(to_array(data))
-    if a is None:
-        return page.insert_image(rect, stream=data, keep_proportion=keep_proportion, **how)
-    if a.shape[2] == 4 and a[..., 3].min() < 255:
-        how["mask"] = to_png(a[..., 3])
-    return page.insert_image(rect, stream=to_png(a[..., :3]), keep_proportion=keep_proportion, **how)
+    if a is not None:
+        if a.shape[2] == 4 and a[..., 3].min() < 255:
+            how["mask"] = to_png(a[..., 3])
+        data = to_png(a[..., :3])
+    pdf, xref = page.parent, page.insert_image(rect, stream=data, keep_proportion=keep_proportion, **how)
+    mask = pdf.xref_get_key(xref, "SMask")
+    for x in (xref, *([int(mask[1].split()[0])] if mask[0] == "xref" else ())):
+        if pdf.xref_get_key(x, "Filter")[0] == "null":      # MuPDF puts it in as it is, a hundred times larger than need be
+            pdf.update_stream(x, zlib.compress(pdf.xref_stream_raw(x), 4), compress=False)
+            pdf.xref_set_key(x, "Filter", "/FlateDecode")
+    return xref
 
 
 def _bled(a: np.ndarray) -> np.ndarray:
@@ -68,16 +76,27 @@ def placed(page) -> list:
     for im in page.get_images(full=True) if info else ():
         sizes.setdefault((im[2], im[3]), set()).add(im[0])
     ours = {x for xs in sizes.values() for x in xs if pdf.xref_get_key(x, OWN)[0] != "null"}
+    order = _patches(page, sizes, info, ours) if any(len(xs) > 1 and xs <= ours for xs in sizes.values()) else {}
     # which picture is which is worked out from its pixels only where sizes do not tell: that takes long
     if any(len(xs) > 1 and not xs <= ours for xs in (sizes.get((i["width"], i["height"]), ()) for i in info)):
         info = page.get_image_info(xrefs=True)
     out, turn = [], page.rotation_matrix        # MuPDF tells where they are before the page is turned
-    for i in info:
+    for k, i in enumerate(info):
         xs = sizes.get((i["width"], i["height"]), ())
-        xref = i.get("xref", 0) or (min(xs) if xs and (len(xs) == 1 or xs <= ours) else 0)
+        xref = order.get(k, 0) or i.get("xref", 0) or (min(xs) if xs and (len(xs) == 1 or xs <= ours) else 0)
         out.append({"xref": xref, "rect": pymupdf.Rect(i["bbox"]) * turn, "transform": tuple(pymupdf.Matrix(i["transform"]) * turn), "number": i["number"],
                     "width": i["width"], "height": i["height"], "own": xref in ours})
     return out
+
+
+def _patches(page, sizes: dict, info: list, ours: set) -> dict:
+    """Which patch is which, {place in the order of drawing: xref}: many are of one size and one colour."""
+    names = {im[7].encode(): im[0] for im in page.get_images(full=True) if im[0] in ours}
+    drawn = [names[m] for m in re.findall(rb"/([^\s/\[\]()<>{}%]+)\s+Do\b", page.read_contents()) if m in names]
+    at = [k for k, i in enumerate(info) if sizes.get((i["width"], i["height"]), {0}) <= ours]
+    if len(at) != len(drawn) or any(x not in sizes[info[k]["width"], info[k]["height"]] for k, x in zip(at, drawn)):
+        return {}
+    return dict(zip(at, drawn))
 
 
 def own(pdf, those: dict | None = None) -> dict:
@@ -250,6 +269,7 @@ class Stroke:
         return s
 
     box: tuple | None = None
+    free = False
 
     @property
     def bounds(self) -> tuple:
@@ -283,6 +303,64 @@ class Stroke:
             if x1 > x0 and y1 > y0:
                 m[y0 - j0:y1 - j0, x0 - i0:x1 - i0] |= self.tip[y0 - j:y1 - j, x0 - i:x1 - i]
         return m
+
+
+class Free(Stroke):
+    """A stroke with a round tip that goes anywhere, also through a part of a pixel. size: in pixels, also less than one."""
+    free = True
+
+    def __init__(self, grid: Grid, size: float = 1.0):
+        super().__init__(grid)
+        self.size = max(0.01, float(size))
+
+    @property
+    def reach(self) -> float:
+        """Half the width of the tip, in points."""
+        return self.size * min(self.grid.sx, self.grid.sy) / 2
+
+    @property
+    def bounds(self) -> tuple:
+        (us, vs), rx, ry = zip(*self.points), self.reach / self.grid.sx, self.reach / self.grid.sy
+        return math.floor(min(us) - rx), math.floor(min(vs) - ry), math.ceil(max(us) + rx), math.ceil(max(vs) + ry)
+
+    @property
+    def fine(self) -> int:
+        """Into how many parts the side of a pixel is cut, so that the edge of the stroke is smooth."""
+        b = self.bounds
+        most = min(256.0, 160 / self.size, 8192 / max(1, b[2] - b[0], b[3] - b[1]))
+        return 1 << max(1 if self.size > 40 else 2, int(math.log2(max(1.0, most))))
+
+    def _drawn(self, window: tuple, k: int, reach: float, soft: float) -> np.ndarray:
+        """How much of each point is covered, 0 to 1, with k x k points for a pixel. soft: the width of the edge, in points."""
+        g, (i0, j0, i1, j1) = self.grid, window
+        xs, ys = (np.arange(max(0, i1 - i0) * k) + 0.5) * g.sx / k, (np.arange(max(0, j1 - j0) * k) + 0.5) * g.sy / k
+        out = np.zeros((len(ys), len(xs)), np.float32)
+        way = [((u - i0) * g.sx, (v - j0) * g.sy) for u, v in self.points]
+        kept = way[:1]
+        for i, p in enumerate(way[1:], 2):      # steps far smaller than the tip only take time
+            if math.dist(p, kept[-1]) > 0.03 * self.reach or i == len(way):
+                kept.append(p)
+        r = reach + soft
+        for (ax, ay), (bx, by) in zip(kept, kept[1:] or kept[:1]):
+            c0, c1 = np.searchsorted(xs, (min(ax, bx) - r, max(ax, bx) + r))
+            r0, r1 = np.searchsorted(ys, (min(ay, by) - r, max(ay, by) + r))
+            if c0 >= c1 or r0 >= r1:
+                continue
+            x, y, dx, dy = xs[None, c0:c1] - ax, ys[r0:r1, None] - ay, bx - ax, by - ay
+            much = dx * dx + dy * dy
+            t = np.clip((x * dx + y * dy) / much, 0, 1) if much else 0.0
+            part = out[r0:r1, c0:c1]
+            np.maximum(part, np.clip((reach - np.hypot(x - t * dx, y - t * dy)) / soft + 0.5, 0, 1), out=part)
+        return out
+
+    def cover(self, window: tuple, k: int) -> np.ndarray:
+        """How much is wiped, 0 to 255, with k x k points for each pixel of the window."""
+        return np.round(self._drawn(window, k, self.reach, min(self.grid.sx, self.grid.sy) / k) * 255).astype(np.uint8)
+
+    def mask(self, window: tuple, since=0) -> np.ndarray:
+        """The pixels it touches, if only at a corner."""
+        side = max(self.grid.sx, self.grid.sy)
+        return self._drawn(window, 1, self.reach + 0.71 * side, 0.01 * side) > 0
 
 
 def seen(page, grid: Grid, window: tuple, annots=False) -> np.ndarray:
@@ -517,15 +595,18 @@ def _grain(rest: np.ndarray, clean: np.ndarray, hole: np.ndarray) -> np.ndarray:
             need = hole[y0:y1, x0:x1] & ~have[y0:y1, x0:x1]
             ring, at = have[y0:y1, x0:x1], level[y0:y1, x0:x1]
             ph, pw = need.shape
+            usual = float(np.square(at * ring).sum()) / max(1, np.count_nonzero(ring)) + 1e-3
             for _ in range(3):
-                best = None
+                best, wanted = None, max(1, np.count_nonzero(need))
                 for q, p in zip(rng.integers(max(0, y0 - 5 * side), min(h - ph, y0 + 5 * side) + 1, 60),
                                 rng.integers(max(0, x0 - 5 * side), min(w - pw, x0 + 5 * side) + 1, 60)):
                     c = clean[q:q + ph, p:p + pw]
+                    miss = 1 - np.count_nonzero(c & need) / wanted
+                    if best and 3 * miss >= best[0]:
+                        continue
                     both = ring & c
-                    miss = 1 - np.count_nonzero(c & need) / max(1, np.count_nonzero(need))
                     n = np.count_nonzero(both)
-                    cost = 3 * miss + (float((np.square(g[q:q + ph, p:p + pw] - at) * both).sum()) / n / (float(np.square(at * ring).sum()) / max(1, np.count_nonzero(ring)) + 1e-3) if n else 2)
+                    cost = 3 * miss + (float((np.square(g[q:q + ph, p:p + pw] - at) * both).sum()) / n / usual if n else 2)
                     if best is None or cost < best[0]:
                         best = cost, q, p
                 _, q, p = best
@@ -555,28 +636,44 @@ def usual_paper(page) -> np.ndarray:
 # ---------------------------------------------------------------- rubbing out
 
 class Rubbed:
-    """What a stroke took. ink: where there was ink before, gone: the pixels it covered."""
+    """What a stroke took. ink: where there was ink before, gone: the pixels that are clean now, touched: all it went over."""
 
-    def __init__(self, grid, window, ink, gone):
+    def __init__(self, grid, window, ink, gone, touched=None):
         self.grid, self.window, self.ink, self.gone = grid, window, ink, gone
+        self.touched = gone if touched is None else touched
+        self.look = None        # draws a part of the page as it is now
 
     @property
     def empty(self) -> bool:
         """There was nothing but bare paper under it."""
-        return int((self.ink & self.gone).sum()) <= 0.01 * int(self.gone.sum())
+        return int((self.ink & self.touched).sum()) <= 0.01 * int(self.touched.sum())
 
     def took(self, r, left: float) -> bool:
         """Is nothing of what stood in this box to be seen any more? left: the part of it that may remain."""
         i0, j0, i1, j1 = self.grid.cells(r)
         x, y = self.window[:2]
-        if i0 < x or j0 < y or i1 > self.window[2] or j1 > self.window[3] or i1 <= i0 or j1 <= j0:
+        if i1 <= i0 or j1 <= j0:
             return False
+        if i0 < x or j0 < y or i1 > self.window[2] or j1 > self.window[3]:
+            return self._last(i0, j0, i1, j1, left)
         cut = np.s_[j0 - y:j1 - y, i0 - x:i1 - x]
         ink, gone = self.ink[cut], self.gone[cut]
         if not gone.any():
             return False
         n = int(ink.sum())
         return int((ink & ~gone).sum()) <= left * n if n else float(gone.mean()) > 0.6
+
+    def _last(self, i0, j0, i1, j1, left: float) -> bool:
+        """The same for something larger than the surroundings of the stroke: it took the last of it if nothing is there now."""
+        x, y = self.window[:2]
+        cut = np.s_[max(0, j0 - y):max(0, j1 - y), max(0, i0 - x):max(0, i1 - x)]
+        if not self.look or not (self.ink[cut] & self.touched[cut]).any() or (i1 - i0) * (j1 - j0) > 20_000_000:
+            return False
+        m = math.ceil(NEAR / 2 / self.grid.sx)
+        a = self.look((i0 - m, j0 - m, i1 + m, j1 + m))
+        ground, _, grain = paper(a, np.zeros(a.shape[:2], bool), self.grid.sx, (255.0, 255.0, 255.0))
+        rest = np.abs(a - ground).max(-1)[m:-m, m:-m] > max(28.0, 5 * grain)
+        return float(rest.mean()) <= left / 5
 
 
 def rub(page, stroke: Stroke) -> Rubbed:
@@ -591,7 +688,7 @@ def rub(page, stroke: Stroke) -> Rubbed:
     window = max(b[0] - mx, end[0]), max(b[1] - my, end[1]), min(b[2] + mx, end[2]), min(b[3] + my, end[3])
     a, gone = seen(page, g, window), stroke.mask(window)
     ink, usual = np.zeros(gone.shape, bool), usual_paper(page)
-    fill = np.empty_like(a)
+    fill, clean, near = np.empty_like(a), np.zeros(a.shape if stroke.free else 0, np.float32), np.zeros(gone.shape if stroke.free else 0, np.float32)
     todo = gone.copy()
     side, (h, w) = 512, gone.shape
     parts = []
@@ -607,10 +704,16 @@ def rub(page, stroke: Stroke) -> Rubbed:
             edges = (wide[0] + window[0] <= end[0], wide[1] + window[1] <= end[1], wide[2] + window[0] >= end[2], wide[3] + window[1] >= end[3])
             ground, new, grain = paper(a[cut], gone[cut], (g.sx + g.sy) / 2, usual, edges)
             ink[cut] |= np.abs(a[cut] - ground).max(-1) > max(28.0, 5 * grain)
+            if stroke.free:
+                clean[cut], near[cut] = ground, max(28.0, 5 * grain)
             mine = np.s_[box[1]:box[3], box[0]:box[2]]
             fill[mine] = new[box[1] - wide[1]:box[3] - wide[1], box[0] - wide[0]:box[2] - wide[0]]
             parts.append((mine, box))
-    _from_picture(page, g, window, todo, fill)
+    _from_picture(page, g, window, todo, fill, stroke)
+    if stroke.free:
+        _lay_free(page, stroke, window, todo, fill)
+        # a pixel is clean when nothing is left in it, however many strokes that took
+        return Rubbed(g, window, ink, gone & ~(np.abs(seen(page, g, window) - clean).max(-1) > near), gone)
     for mine, box in parts:
         if todo[mine].any():
             at = g.rect(box[0] + window[0] + 0.02, box[1] + window[1] + 0.02, box[2] + window[0] - 0.02, box[3] + window[1] - 0.02)
@@ -618,12 +721,39 @@ def rub(page, stroke: Stroke) -> Rubbed:
     return Rubbed(g, window, ink, gone)
 
 
-def _from_picture(page, g: Grid, window: tuple, todo: np.ndarray, fill: np.ndarray):
+def _lay_free(page, stroke: Free, window: tuple, todo: np.ndarray, fill: np.ndarray):
+    """The paper as fine as the pixels are, cut out along the stroke much finer than that."""
+    if not todo.any():
+        return
+    k = stroke.fine
+    side, (h, w) = max(1, 2048 // k), todo.shape
+    ys, xs = np.nonzero(todo.any(1))[0], np.nonzero(todo.any(0))[0]
+    for y in range(int(ys[0]), int(ys[-1]) + 1, side):
+        for x in range(int(xs[0]), int(xs[-1]) + 1, side):
+            x1, y1 = min(w, x + side + 1), min(h, y + side + 1)     # one more: no gap to the next part
+            if not todo[y:y1, x:x1].any():
+                continue
+            show = stroke.cover((x + window[0], y + window[1], x1 + window[0], y1 + window[1]), k)
+            show[~np.repeat(np.repeat(todo[y:y1, x:x1], k, 0), k, 1)] = 0
+            r, c = np.nonzero(show.any(1))[0] // k, np.nonzero(show.any(0))[0] // k
+            if not len(r):
+                continue
+            r0, r1, c0, c1 = int(r[0]), int(r[-1]) + 1, int(c[0]), int(c[-1]) + 1
+            mine, part = todo[y + r0:y + r1, x + c0:x + c1], fill[y + r0:y + r1, x + c0:x + c1].astype(np.uint8)
+            part[~mine] = part[mine].mean(0)
+            at = stroke.grid.rect(x + c0 + window[0] + 0.012, y + r0 + window[1] + 0.012, x + c1 + window[0] - 0.012, y + r1 + window[1] - 0.012)
+            lay(page, at, part, mask=to_png(show[r0 * k:r1 * k, c0 * k:c1 * k]))
+
+
+def _from_picture(page, g: Grid, window: tuple, todo: np.ndarray, fill: np.ndarray, stroke: Stroke):
     """Take the pixels out of a picture that lies on the page, if one is on top there. Clears in `todo` what it did."""
     ys, xs = np.nonzero(todo)
     i, j = xs + window[0] + 0.5, ys + window[1] + 0.5
     x, y = g.x + i * g.sx, g.y + j * g.sy
     area = pymupdf.Rect(x.min(), y.min(), x.max(), y.max()) + (-g.sx / 2, -g.sy / 2, g.sx / 2, g.sy / 2)
+    if stroke.free:
+        r = stroke.grid.rect(*stroke.bounds)
+        area = area & r if not (area & r).is_empty else area
     all_of = [im for im in placed(page) if not (im["rect"] & area).is_empty]
     if not all_of or all_of[-1]["own"] or not all_of[-1]["xref"]:
         return
@@ -642,32 +772,49 @@ def _from_picture(page, g: Grid, window: tuple, todo: np.ndarray, fill: np.ndarr
     on = (u >= 0) & (u < 1) & (v >= 0) & (v < 1)
     if not on.any():
         return
+    mask = pdf.xref_get_key(im["xref"], "SMask")
+    soft = mask[0] == "xref"
+    if not soft and (stroke.free or pdf.xref_get_key(im["xref"], "Mask")[0] != "null" or pdf.xref_get_key(im["xref"], "ImageMask")[1] == "true"):
+        return      # a stencil; or a part of a pixel would have to get another colour
     # its pixels, by where the middle of each lies on the page
-    W, H = im["width"], im["height"]
-    c0, c1 = max(0, math.floor((u[on].min() * W) - 2)), min(W, math.ceil(u[on].max() * W + 2))
-    r0, r1 = max(0, math.floor((v[on].min() * H) - 2)), min(H, math.ceil(v[on].max() * H + 2))
+    W, H, k = im["width"], im["height"], 1
+    if soft:        # what lets through may be finer than the picture, and becomes so for a part of a pixel
+        mask = int(mask[1].split()[0])
+        alpha = pymupdf.Pixmap(pdf, mask)
+        w0, W, H = W, alpha.width, alpha.height
+        alpha = np.frombuffer(alpha.samples, np.uint8).reshape(H, alpha.stride)[:, :W * alpha.n:alpha.n].copy()
+        while stroke.free and W * H * k * k * 4 <= 16_000_000 and W * k * 2 <= w0 * min(64, stroke.fine):
+            k *= 2
+        if k > 1:
+            alpha, W, H = np.repeat(np.repeat(alpha, k, 0), k, 1), W * k, H * k
+    pu, pv = (abs(m.a) * g.sx + abs(m.c) * g.sy) / 2 * W + 2, (abs(m.b) * g.sx + abs(m.d) * g.sy) / 2 * H + 2       # x and y are middles
+    c0, c1 = max(0, math.floor(u[on].min() * W - pu)), min(W, math.ceil(u[on].max() * W + pu))
+    r0, r1 = max(0, math.floor(v[on].min() * H - pv)), min(H, math.ceil(v[on].max() * H + pv))
     fu, fv = np.meshgrid((np.arange(c0, c1) + 0.5) / W, (np.arange(r0, r1) + 0.5) / H)
     a, b, c, d, e, f = im["transform"]
-    ci = np.floor((fu * a + fv * c + e - g.x) / g.sx + 1e-4).astype(int) - window[0]
-    cj = np.floor((fu * b + fv * d + f - g.y) / g.sy + 1e-4).astype(int) - window[1]
+    ci, cj = (fu * a + fv * c + e - g.x) / g.sx + 1e-4 - window[0], (fu * b + fv * d + f - g.y) / g.sy + 1e-4 - window[1]
+    fi, fj = ci, cj
+    ci, cj = np.floor(ci).astype(int), np.floor(cj).astype(int)
     ok = (ci >= 0) & (cj >= 0) & (ci < todo.shape[1]) & (cj < todo.shape[0])
     ok[ok] = todo[cj[ok], ci[ok]]
     if not ok.any():
         return
-    mask = pdf.xref_get_key(im["xref"], "SMask")
-    soft = mask[0] == "xref"
-    if not soft and pdf.xref_get_key(im["xref"], "Mask")[0] != "null" or pdf.xref_get_key(im["xref"], "ImageMask")[1] == "true":
-        return      # a stencil
     if soft:        # its transparent parts grow
-        mask = int(mask[1].split()[0])
-        alpha = pymupdf.Pixmap(pdf, mask)
-        if (alpha.width, alpha.height) != (W, H):
-            alpha = pymupdf.Pixmap(alpha, W, H, None)
-        alpha = np.frombuffer(alpha.samples, np.uint8).reshape(H, alpha.stride)[:, :W * alpha.n:alpha.n].copy()
         part = alpha[r0:r1, c0:c1]
-        if not (part[ok] > 8).any():
-            return      # nothing of it is to be seen there: what is meant lies below
-        part[ok] = 0
+        if stroke.free:
+            b = stroke.bounds
+            n = max(1, min(stroke.fine, int(math.sqrt(16_000_000 / ((b[2] - b[0]) * (b[3] - b[1]))))))
+            cover = stroke.cover(b, n)
+            x, y = np.floor((fi + window[0] - b[0]) * n).astype(int), np.floor((fj + window[1] - b[1]) * n).astype(int)
+            ok &= (x >= 0) & (y >= 0) & (x < cover.shape[1]) & (y < cover.shape[0])
+            ok[ok] = cover[y[ok], x[ok]] > 0
+            if not (part[ok] > 8).any():
+                return
+            part[ok] = part[ok] * (1 - cover[y[ok], x[ok]] / 255.0)
+        else:
+            if not (part[ok] > 8).any():
+                return      # nothing of it is to be seen there: what is meant lies below
+            part[ok] = 0
         new = pdf.get_new_xref()        # one of its own: another picture may share the old one
         matte = pdf.xref_get_key(mask, "Matte")
         pdf.update_object(new, f"<</Type/XObject/Subtype/Image/Width {W}/Height {H}/BitsPerComponent 8/ColorSpace/DeviceGray"

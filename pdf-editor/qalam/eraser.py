@@ -13,16 +13,20 @@ from . import rub, ui
 from .document import Restricted
 from .ui import C, FloatingBar, L
 
-MAX_ZOOM = 256.0
+MAX_ZOOM = 1024.0
 SIZES = [1, 2, 3, 4, 5, 6, 8, 10, 12, 15, 20, 25, 30, 40, 50, 65, 80, 100, 130, 160, 200]
+PARTS = [0.05, 0.1, 0.15, 0.2, 0.3, 0.4, 0.5, 0.75]       # of a pixel, for the free eraser
 CLEAR = 3.0         # screen pixels: from this size on a pixel of the page is shown by itself
 NET = 7.0           # and from this one there are lines between them
 CLOSE = 18.0        # how large they become with the button
+INSIDE = 60.0       # and when the eraser goes inside them
+DOT = 0.3
 
 
 class Erasing:
     """Part of Canvas."""
     strip = None            # the bar with the size
+    rub_free = False        # goes anywhere, also through a part of a pixel; otherwise it takes whole ones
     aiming = False          # the next click goes down to the pixels
     came_from = None        # (zoom, size) before that
     gliding = False         # the space bar is held: drag to move the page
@@ -59,22 +63,28 @@ class Erasing:
             return
         if self.strip is None:
             s = ui.settings()
-            self.rub_size = int(s.value("rub_size", 8))
+            self.rub_free = s.value("rub_free", "0") == "1"
+            self.rub_size = float(s.value("rub_size", 8))
             self.rub_round = s.value("rub_round", "0") == "1"
             bar = self.strip = FloatingBar(self.viewport())
-            bar.add_widget(QLabel(L("الحجم", "Size")))
+            self.b_squares = bar.add("grid-2x2", L("بيمسح بيكسلز كاملة، مربع مربع  (F للتبديل)", "Whole pixels, square by square  (F to switch)"),
+                                     lambda: self.set_free(False), L("مربعات", "Squares"), checkable=True, size=16)
+            self.b_free = bar.add("spline", L("بيمسح أي حتة، حتى نقطة جوه البيكسل  (F للتبديل)", "Anywhere, even a dot inside a pixel  (F to switch)"),
+                                  lambda: self.set_free(True), L("حر", "Free"), checkable=True, size=16)
+            bar.sep()
+            size = bar.add_widget(QLabel(L("الحجم", "Size")))
+            size.setContentsMargins(8, 0, 8, 0)
             bar.add("minus", L("أصغر  [", "Smaller  ["), lambda: self.resize_eraser(-1), size=16)
             slide = self.size_slider = QSlider(Qt.Orientation.Horizontal)
             slide.setLayoutDirection(Qt.LayoutDirection.LeftToRight)
-            slide.setRange(0, len(SIZES) - 1)
             slide.setFixedWidth(130)
             slide.setAccessibleName(L("حجم الممحاة", "Eraser size"))
             slide.setFocusPolicy(Qt.FocusPolicy.NoFocus)
-            slide.valueChanged.connect(lambda i: self.set_eraser(SIZES[i]))
+            slide.valueChanged.connect(lambda i: self.set_eraser(self.sizes[i]))
             bar.add_widget(slide)
             bar.add("plus", L("أكبر  ]", "Larger  ]"), lambda: self.resize_eraser(1), size=16)
             self.size_label = QLabel()
-            self.size_label.setMinimumWidth(66)
+            self.size_label.setMinimumWidth(76)
             self.size_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
             bar.add_widget(self.size_label)
             bar.sep()
@@ -85,8 +95,30 @@ class Erasing:
             self.b_pixels = bar.add("zoom-in", L("ادخل على البيكسلز: دوس هنا وبعدين دوس على المكان", "Down to the pixels: click here, then click the place"),
                                     self.to_pixels, L("البيكسلز", "Pixels"), size=16)
             bar.add("check", L("خلصت (Esc)", "Done (Esc)"), lambda: self.set_tool("smart"), color=C("accent"))
-        self.set_eraser(self.rub_size)
+        self._show_mode()
         self._place_strip()
+
+    @property
+    def sizes(self) -> list:
+        return PARTS + SIZES if self.rub_free else SIZES
+
+    def set_free(self, on: bool):
+        """Whole pixels, or any part of the page. The size stays, but one pixel becomes a dot inside it."""
+        if on != self.rub_free and not self.drag:
+            self.rub_free = on
+            ui.settings().setValue("rub_free", "1" if on else "0")
+            if on and self.rub_size <= 1:
+                self.rub_size = DOT
+        self._show_mode()
+
+    def _show_mode(self):
+        self.b_squares.setChecked(not self.rub_free)
+        self.b_free.setChecked(self.rub_free)
+        self.b_round.setEnabled(not self.rub_free)      # a free one is always round
+        self.size_slider.blockSignals(True)
+        self.size_slider.setRange(0, len(self.sizes) - 1)
+        self.size_slider.blockSignals(False)
+        self.set_eraser(self.rub_size)
 
     def _place_strip(self):
         if self.strip and self.tool == "eraser":
@@ -95,20 +127,21 @@ class Erasing:
             self.strip.show()
             self.strip.raise_()
 
-    def set_eraser(self, size: int):
-        self.rub_size = max(1, min(SIZES[-1], int(size)))
+    def set_eraser(self, size: float):
+        size = max(self.sizes[0], min(self.sizes[-1], size))
+        self.rub_size = size if self.rub_free and size % 1 else max(1, int(size))
         ui.settings().setValue("rub_size", self.rub_size)
-        at = min(range(len(SIZES)), key=lambda i: abs(SIZES[i] - self.rub_size))
+        at = min(range(len(self.sizes)), key=lambda i: abs(self.sizes[i] - self.rub_size))
         self.size_slider.blockSignals(True)
         self.size_slider.setValue(at)
         self.size_slider.blockSignals(False)
-        self.size_label.setText(L("بيكسل واحد", "1 pixel") if self.rub_size == 1 else L(f"{self.rub_size} بيكسل", f"{self.rub_size} pixels"))
+        self.size_label.setText(L("بيكسل واحد", "1 pixel") if self.rub_size == 1 else L(f"{self.rub_size:g} بيكسل", f"{self.rub_size:g} pixel" + "s" * (self.rub_size > 1)))
         self.viewport().update()
 
     def resize_eraser(self, way: int):
-        larger = [s for s in SIZES if s > self.rub_size]
-        smaller = [s for s in SIZES if s < self.rub_size]
-        self.set_eraser((larger or SIZES[-1:])[0] if way > 0 else (smaller or SIZES[:1])[-1])
+        larger = [s for s in self.sizes if s > self.rub_size]
+        smaller = [s for s in self.sizes if s < self.rub_size]
+        self.set_eraser((larger or self.sizes[-1:])[0] if way > 0 else (smaller or self.sizes[:1])[-1])
 
     def _set_round(self, on):
         self.rub_round = on
@@ -141,8 +174,8 @@ class Erasing:
         g = self.pixels_at(n, pt)
         self.came_from = self.zoom, self.rub_size
         self.aiming = False
-        self.set_eraser(1)
-        self.set_zoom(max(self.zoom, CLOSE / g.sx), pos)
+        self.set_eraser(DOT if self.rub_free else 1)
+        self.set_zoom(max(self.zoom, (INSIDE if self.rub_free else CLOSE) / g.sx), pos)
         self._pixel_state()
 
     def _eraser_cursor(self):
@@ -164,6 +197,8 @@ class Erasing:
             self.resize_eraser(-1)
         elif e.text() in ("]", "+", "=", "د", "}"):
             self.resize_eraser(1)
+        elif e.text() in ("f", "F", "ب"):
+            self.set_free(not self.rub_free)
         else:
             return False
         return True
@@ -182,12 +217,15 @@ class Erasing:
         if self.doc.readonly:
             self.failed.emit(Restricted())
             return
-        stroke = rub.Stroke(self.pixels_at(n, pt), self.rub_size, self.rub_round)
+        stroke = self._stroke(self.pixels_at(n, pt))
         last = getattr(self, "_rubbed_to", None)
         if straight and last and last[0] == n:      # Shift: a straight line from where the last stroke ended
             stroke.add(last[1])
         stroke.add(pt)
         self.drag = {"kind": "rub", "page": n, "stroke": stroke, "colours": [self._paper_here(pos)] * len(stroke.points), "from": pt}
+
+    def _stroke(self, grid):
+        return rub.Free(grid, self.rub_size) if self.rub_free else rub.Stroke(grid, self.rub_size, self.rub_round)
 
     def _more_rub(self, d, pos, level=False):
         pt = self._point(d["page"], pos)
@@ -278,7 +316,7 @@ class Erasing:
         n, s = d["page"], d["stroke"]
         g = s.grid
         cell = min(g.sx, g.sy) * self.zoom
-        if cell * self.dpr >= CLEAR:        # exactly the pixels it has
+        if cell * self.dpr >= CLEAR and not s.free:        # exactly the pixels it has
             w = self._window(n, g)
             if d.get("window") != w:
                 d["window"], d["shown"], d["done"] = w, np.zeros((max(1, w[3] - w[1]), max(1, w[2] - w[0]), 4), np.uint8), 0
@@ -296,9 +334,9 @@ class Erasing:
             return
         r = self.page_rect(n)
         at = [QPointF(r.x() + (g.x + u * g.sx) * self.zoom, r.y() + (g.y + v * g.sy) * self.zoom) for u, v in s.points]
-        round_ = self.rub_round
+        round_ = s.free or self.rub_round
         for i, q in enumerate(at):
-            p.setPen(QPen(d["colours"][i], max(1.0, s.size * cell), Qt.PenStyle.SolidLine,
+            p.setPen(QPen(d["colours"][i], max(0.5 if s.free else 1.0, s.size * cell), Qt.PenStyle.SolidLine,
                           Qt.PenCapStyle.RoundCap if round_ else Qt.PenCapStyle.SquareCap, Qt.PenJoinStyle.RoundJoin if round_ else Qt.PenJoinStyle.BevelJoin))
             p.drawLine(at[i - 1] if i else q, q + QPointF(0.01, 0))
 
@@ -312,11 +350,13 @@ class Erasing:
             return
         n, pt = hit
         g = d["stroke"].grid if d else self.pixels_at(n, pt)
-        s = d["stroke"] if d else rub.Stroke(g, self.rub_size, self.rub_round)
+        s = d["stroke"] if d else self._stroke(g)
         i, j = s.corner(*g.cell(pt))
         k, cell = s.size, min(g.sx, g.sy) * self.zoom
         path = QPainterPath()
-        if cell >= 2 and not s.tip.all():       # along the edges of its pixels
+        if s.free:
+            path.addEllipse(self.to_view(n, (pt.x, pt.y, pt.x, pt.y)).topLeft(), max(1.0, s.reach * self.zoom), max(1.0, s.reach * self.zoom))
+        elif cell >= 2 and not s.tip.all():       # along the edges of its pixels
             for y in range(k):
                 xs = np.nonzero(s.tip[y])[0]
                 path.addRect(int(xs[0]), y, len(xs), 1)

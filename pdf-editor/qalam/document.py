@@ -1086,7 +1086,9 @@ class Document(CellEdits):
             marks.sink(page, stroke)
             got = rub.rub(page, stroke)
             marks.clear(page, stroke, got.empty)
+            got.look = lambda window: rub.seen(page, got.grid, window)
             self._forget_words(page, got)
+        got.look = lambda window: rub.seen(self.pdf[n], got.grid, window)
         return got
 
     def _forget_words(self, page, got):

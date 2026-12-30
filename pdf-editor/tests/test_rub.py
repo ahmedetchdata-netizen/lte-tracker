@@ -340,6 +340,124 @@ def test_what_was_wiped_stays_wiped(tmp_path):
     assert look(d).min() == 255 and not rub.placed(d.pdf[0])        # no patches left hanging in the air
 
 
+# ---------------------------------------------------------------- parts of a pixel
+
+def free(g, cells, size):
+    """cells: places in pixels, 3.5 is the middle of the fourth"""
+    s = rub.Free(g, size)
+    for u, v in cells:
+        s.add((g.x + u * g.sx, g.y + v * g.sy))
+    return s
+
+
+def close(d, g, cells, k=64, n=0):
+    """Some pixels of the page, each drawn with k x k."""
+    m, (ox, oy) = g.zoomed(k)
+    px = d.pdf[n].get_pixmap(matrix=m, clip=g.rect(*cells), alpha=False, colorspace=pymupdf.csRGB)
+    a = np.frombuffer(px.samples, np.uint8).reshape(px.height, px.stride)[:, :px.width * 3].reshape(px.height, px.width, 3).astype(int)
+    x, y = ox + cells[0] * k - px.x, oy + cells[1] * k - px.y
+    return a[y:y + (cells[3] - cells[1]) * k, x:x + (cells[2] - cells[0]) * k]
+
+
+def test_a_dot_inside_a_pixel():
+    d = scan(paper(grain=0))
+    g = grid(d)
+    before = close(d, g, (302, 608, 308, 614))
+    d.rub(0, free(g, [(305.7, 610.3)], 0.4))
+    after = close(d, g, (302, 608, 308, 614))
+    y, x = np.mgrid[:384, :384] / 64 + 0.5 / 64
+    far = np.hypot(x - 3.7, y - 2.3)
+    assert np.abs(after - before)[far > 0.2 + 0.05].max() < 8             # the rest of this very pixel stays black
+    assert after[far < 0.2 - 0.05].min() > 215 and before.max() < 60
+
+
+def test_half_a_pixel():
+    d = scan(paper(grain=0))
+    g = grid(d)
+    for v in np.arange(610.05, 610.96, 0.05):       # row by row over its left half
+        d.rub(0, free(g, [(305.05, v), (305.45, v)], 0.1))
+    got = close(d, g, (304, 609, 307, 612)).mean(-1)
+    assert got[70:122, 68:92].min() > 190 and got[70:122, 100:190].max() < 60 and got[70:122, :60].max() < 60
+
+
+def test_a_free_line_over_many_pixels():
+    a = paper()
+    d = scan(a)
+    g = grid(d)
+    d.rub(0, free(g, [(290, 590), (700, 655), (1120, 600)], 24.5))
+    s = free(g, [(290, 590), (700, 655), (1120, 600)], 24.5)
+    w = (260, 560, 1150, 690)
+    cover = s.cover(w, 8).reshape(130, 8, 890, 8).mean((1, 3)) / 255
+    got = close(d, g, w, 8)[4::8, 4::8]
+    old = a[w[1]:w[3], w[0]:w[2]].astype(int)
+    assert np.abs(got - old)[cover == 0].max() <= 2
+    got = rub.seen(d.pdf[0], g, w).astype(int)
+    assert got[cover == 1].min() > 195 and np.abs(got[cover == 1].mean(0) - (232, 228, 220)).max() < 3
+    assert np.abs(got - look(d, dpi=200)[w[1]:w[3], w[0]:w[2]]).mean() < 3
+
+
+def test_a_free_stroke_across_the_page_has_no_gaps():
+    import time
+    d = scan(np.full((H, W, 3), 60, np.uint8))
+    g = grid(d)
+    a = np.full((H, W, 3), 60, np.uint8)
+    a[100:200, 100:1500] = 230
+    d = scan(a)
+    t = time.time()
+    d.rub(0, free(g, [(100, 150), (1500, 150)], 40))
+    d.rub(0, free(g, [(50, 1000), (1600, 1900)], 7.5))
+    assert time.time() - t < 12
+    far = look(d, dpi=300)
+    line = [far[round((1000 + 900 * t) * 1.5), round((50 + 1550 * t) * 1.5)] for t in np.linspace(0.01, 0.99, 900)]
+    assert np.ptp(np.array(line), 0).max() < 12
+
+
+def test_dots_in_a_signature():
+    d = scan()
+    r = pymupdf.Rect(105, 200, 265, 260)
+    d.add_image(0, r, to_png(signature()))
+    g = grid(d, (110, 230))
+    old, below = close(d, g, (40, 28, 44, 32)), close(scan(), g, (40, 28, 44, 32))
+    d.rub(0, free(g, [(42.5, 30.5)], 0.5))
+    got = close(d, g, (40, 28, 44, 32))
+    y, x = np.mgrid[:256, :256] / 64 + 0.5 / 64
+    far = np.hypot(x - 2.5, y - 2.5)
+    assert np.abs(got - old)[far > 0.32].max() < 12 and np.abs(got - below)[far < 0.2].max() < 6        # the scan below looks through
+    assert len(rub.placed(d.pdf[0])) == 2
+    im = d.images(0)[-1]
+    d.move_image(0, im, r + (0, 200, 0, 200))
+    assert np.abs(look(d)[200:260, 105:265] - look(scan())[200:260, 105:265]).max() == 0
+
+
+def test_a_letter_goes_bit_by_bit():
+    d = coloured()
+    r = d.pdf[0].search_for("part")[0]
+    g = grid(d)
+    before = close(d, g, tuple(int(v) for v in (*g.cell(r.tl), *g.cell(r.br))), 4)
+    (u0, v0), (u1, v1) = g.cell(r.tl), g.cell(r.br)
+    d.rub(0, free(g, [(u0 + 6.2, v0), (u0 + 6.2, v1)], 0.6))
+    assert "part" in d.pdf[0].get_text()
+    after = close(d, g, tuple(int(v) for v in (u0, v0, u1, v1)), 4)
+    assert 0 < (np.abs(after - before).max(-1) > 30).mean() < 0.03
+    for v in np.arange(v0 + 4, v1, 9.5):
+        d.rub(0, free(g, [(u0 - 4, v), (u1 - 4, v)], 10))
+    assert "part" not in d.pdf[0].get_text() and "101" in d.pdf[0].get_text()
+
+
+def test_equal_patches_are_told_apart():
+    a = paper(grain=0)
+    d = scan(a)
+    g = grid(d)
+    for p in ((305.5, 610.5), (345.53, 612.5), (250.5, 435.5)):       # two on paper, one on blue: all of them one pixel
+        d.rub(0, free(g, [p], 0.9))
+    assert len({i["xref"] for i in rub.placed(d.pdf[0]) if i["own"]}) == 3
+    from qalam.scan import to_array
+    d.rub(0, stroke(g, [(425, 615)]))
+    got = to_array(d.seen_image(0, d.images(0)[0]))[..., :3].astype(int)
+    assert got[610, 305].min() > 150 and got[612, 345].min() > 140 and got[615, 425].min() > 215
+    assert np.abs(got[435, 250] - a[435, 250]).max() < 4 and (np.abs(got - a).max(-1) > 3).sum() == 3
+
+
 # ---------------------------------------------------------------- pages without pixels
 
 def test_a_written_page():
@@ -468,12 +586,12 @@ def test_down_to_the_pixels(win, page):  # noqa: F811
     assert not win.problems
 
 
-@pytest.mark.parametrize("zoom", [64, 256])
+@pytest.mark.parametrize("zoom", [64, 256, 1024])
 def test_as_close_as_it_gets(win, page, zoom):  # noqa: F811
     c = page
     win.use_tool("eraser")
-    c.set_zoom(1000)
-    assert c.zoom == 256
+    c.set_zoom(5000)
+    assert c.zoom == 1024
     c.set_zoom(zoom)
     last = 300 + 40 * 19 + 29, 639     # the lower right corner of the last letter
     g = c.pixels_at(0, (100, 100))
@@ -516,6 +634,41 @@ def test_keys_and_straight_lines(win, page):  # noqa: F811
     QTest.mouseRelease(vp, LEFT, NONE, QPoint(300, 200))
     QTest.keyRelease(c, Qt.Key.Key_Space)
     assert c.verticalScrollBar().value() == y + 100 and len(c.doc.history()[0]) == 2 and not c.gliding
+    assert not win.problems
+
+
+def test_the_free_eraser(win, page):  # noqa: F811
+    c = page
+    win.use_tool("eraser")
+    c.set_eraser(1)
+    assert c.b_squares.isChecked() and not c.b_free.isChecked()
+    c.b_free.click()
+    assert c.rub_free and c.b_free.isChecked() and not c.b_squares.isChecked() and c.rub_size == 0.3 and "0.3" in c.size_label.text()
+    c.b_free.click()
+    assert c.b_free.isChecked()
+    c.b_pixels.click()
+    QTest.mouseClick(c.viewport(), LEFT, NONE, at(c, 306, 610))
+    g = c.pixels_at(0, (100, 100))
+    assert c.zoom * g.sx >= 59 and c.rub_size == 0.3
+    spin(lambda: c._fresh(0), 5)
+    v = c.to_view(0, g.rect(306, 610, 307, 611))
+    a, b = (v.topLeft() + type(v.topLeft())(v.width() * k, v.height() / 2) for k in (0.3, 0.7))
+    vp = c.viewport()
+    QTest.mousePress(vp, LEFT, NONE, a.toPoint())
+    QTest.mouseMove(vp, b.toPoint())
+    QTest.mouseRelease(vp, LEFT, NONE, b.toPoint())
+    spin(lambda: c._fresh(0), 5)
+    shot = vp.grab().toImage()
+    k = shot.devicePixelRatio()
+
+    def light(x, y):
+        return shot.pixelColor(int((v.x() + x * v.width()) * k), int((v.y() + y * v.height()) * k)).lightness()
+    assert light(0.5, 0.5) > 200 and light(0.5, 0.15) < 70 and light(0.5, 0.85) < 70 and light(-0.3, 0.5) < 70
+    assert c.doc.undo() and not c.doc.undo_label
+    QTest.keyClicks(c, "f")
+    assert not c.rub_free and c.rub_size == 1
+    QTest.keyClicks(c, "f[[")
+    assert c.rub_free and c.rub_size == 0.15
     assert not win.problems
 
 

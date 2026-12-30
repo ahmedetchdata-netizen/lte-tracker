@@ -789,8 +789,8 @@ class Window(QMainWindow):
             ("arrow-up-right", L("سهم", "Arrow"), lambda: u("arrow")), ("minus", L("خط", "Line"), lambda: u("line")), None,
             ("droplet", L("لون القلم والأشكال وسمكها…", "Pen and shape colour, width…"), self.pen_options)]))
         row.addWidget(t("sticky-note", L("ملاحظة", "Note"), L("دوس على المكان", "Click a spot"), tool="note"))
-        row.addWidget(t("eraser", L("ممحاة", "Eraser"), L("بتمسح اللي تحتها بس، ولحد بيكسل واحد: في الاسكان والصور والكلام والرسم",
-                                                                          "Rubs out just what is under it, down to a single pixel: scans, pictures, text, drawings"), tool="eraser"))
+        row.addWidget(t("eraser", L("ممحاة", "Eraser"), L("بتمسح اللي تحتها بس، ولحد نقطة جوه البيكسل: في الاسكان والصور والكلام والرسم",
+                                                                          "Rubs out just what is under it, down to a dot inside a pixel: scans, pictures, text, drawings"), tool="eraser"))
         sep()
         row.addWidget(t("eye-off", L("إخفاء", "Hide"), "", menu=[
             ("shield-check", L("دوّر على بيانات حساسة واخفيها…", "Find and hide private data…"), self.privacy),
@@ -876,7 +876,7 @@ class Window(QMainWindow):
         m = QMenu(self.zoom_label)
         m.addAction(L("بعرض الشاشة", "Fit width"), lambda: self.go(lambda v: v.canvas.set_fit("width")))
         m.addAction(L("الصفحة كلها", "Whole page"), lambda: self.go(lambda v: v.canvas.set_fit("page")))
-        for z in (50, 100, 150, 200, 400, 800, 1600, 3200, 6400, 12800, 25600):
+        for z in (50, 100, 150, 200, 400, 800, 1600, 3200, 6400, 12800, 25600, 51200, 102400):
             m.addAction(f"{z}%", lambda z=z: self.go(lambda v: v.canvas.set_zoom(z / 100)))
         self.zoom_label.setMenu(m)
         self.zoom_label.setPopupMode(QToolButton.ToolButtonPopupMode.InstantPopup)
@@ -1225,8 +1225,8 @@ class Window(QMainWindow):
         hints = {"text": L("دوس أو ارسم مربع في مكان الكتابة", "Click, or drag a box, where you want to write"),
                  "redact": L("ارسم مربع على اللي عايز تخفيه. Esc للخروج", "Drag over what should disappear. Esc to finish"),
                  "whiteout": L("ارسم مربع على اللي عايز تغطيه. Esc للخروج", "Drag over what to cover. Esc to finish"),
-                 "eraser": L("امسح باللي قدامك. كبّر بـ Ctrl وبكرة الماوس، أو «البيكسلز» فوق. Esc للخروج",
-                             "Rub over it. Ctrl and the wheel go closer, or “Pixels” above. Esc to finish"),
+                 "eraser": L("امسح باللي قدامك. كبّر بـ Ctrl وبكرة الماوس، أو «البيكسلز» فوق. «حر» بيمسح حتى جوه البيكسل. Esc للخروج",
+                             "Rub over it. Ctrl and the wheel go closer, or “Pixels” above. “Free” goes even inside a pixel. Esc to finish"),
                  "highlight": L("اسحب على الكلام. Esc للخروج", "Drag over text. Esc to finish"), "pen": L("ارسم. Esc للخروج", "Draw. Esc to finish"),
                  "snip": L("ارسم مربع حوالين الكلام", "Drag a box around the text"), "table": L("ارسم مربع حوالين الجدول", "Drag a box around the table"),
                  "new_table": L("ارسم مكان الجدول على الصفحة", "Drag where the table goes"),
