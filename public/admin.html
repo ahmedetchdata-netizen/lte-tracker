@@ -677,7 +677,7 @@ function prep(kind) {
   const d = day, now = live.plan.day, next = d === dayAfter(cairoDay()), todays = planName(now), sum = (f) => { const m = new Map(); for (const s of S) for (const k of [f(s)].flat()) m.set(k, (m.get(k) || 0) + 1); return [...m].sort((x, y) => y[1] - x[1]); };
   const jobs = S.map(jobOf).filter(Boolean), said = (f) => jobs.filter((j) => !j.skip && !j.need && f(j)).length, need = jobs.filter((j) => j.need && !j.skip).length, wait = said((j) => !j.tcr), later = said((j) => j.tcr === 'later'), went = said((j) => ['asked', 'open', 'problem'].includes(j.tcr));
   const lost = S.filter((s) => !owner(s)), none = S.filter((s) => !s.supplier), odd = S.filter((s) => s.supplier && s.flags.length), both = S.filter(twin), asks = openReqs().filter((r) => r.day === d && (!kind || r.kind === kind)).length;
-  const moves = boss ? both.filter((s) => !s.set_owner && ownerIn(s.data) && ownerIn(s.data) !== owner(s)) : [], ids = (L) => L.slice(0, 3).map((s) => s.site_id).join(', ') + (L.length > 3 ? ` and ${L.length - 3} more` : '');
+  const moves = boss && !ov.plan.chief ? both.filter((s) => !s.set_owner && ownerIn(s.data) && ownerIn(s.data) !== owner(s)) : [], ids = (L) => L.slice(0, 3).map((s) => s.site_id).join(', ') + (L.length > 3 ? ` and ${L.length - 3} more` : '');
   const it = (n, one, many) => (n === 1 ? one : many), OK = ['✓', 'var(--good)'], FIX = ['!', 'var(--s3)'], INFO = ['i', 'var(--main)'];
   const list = [
     ...(boss && lost.length ? [[FIX, `${plural(lost.length, 'site')} with no owner`, `Only you see ${it(lost.length, 'it', 'them')}, and the e-mail loop leaves ${it(lost.length, 'it', 'them')} out.`, 'Choose an owner', 'own']] : []),
@@ -1095,7 +1095,7 @@ async function loadReqs() {
 $('shade').onclick = closeOver;
 
 // ---------- the e-mail loop ----------
-const loops = loopPage({ $, here: () => view === 'loop', look: whose, boss: () => boss && !looking.of, owners: () => (live?.users ? owners() : []), supName, sidHtml, dayLabel, plural, newPassword, openSite,
+const loops = loopPage({ $, here: () => view === 'loop', look: whose, boss: () => boss && !looking.of && !live?.chief, owners: () => (live?.users ? owners() : []), supName, sidHtml, dayLabel, plural, newPassword, openSite,
   day: () => (isAhead() ? day : ''), now: () => live?.plan?.day || '', go: (d) => go('loop', d), dayName, fullDay }); // '' = today and what is still open from before
 
 // ---------- the e-mails that ask for a CR ----------
@@ -1116,7 +1116,7 @@ function supView() {
   $('view').innerHTML = `<div class="sec" style="margin-top:0"><b>Owners</b> · implementation managers</div>
     <div class="muted" style="margin-bottom:12px;font-size:13px">Each one logs in with the name in the Owner column (any capital letters) and password <b>1234</b> until they change it, and sees only the sites under that name, of any company.
     <b>Somebody who uploads a plan of their own</b> gets a panel of their own with it: their sites, their history, their e-mail loop and their Excel key. Your plans stay yours, and you can look into theirs under Plans of, on top.
-    New names in a plan get an account on upload. A site with no owner in the sheet follows the only owner its company has; if it has several, you choose (inside the site, or below).</div>${lone.length ? `<div class="flag" style="margin-bottom:12px">⚠ No login for ${lone.map(esc).join(', ')}: a supplier has the same name. Give those sites to another owner name.</div>` : ''}
+    ${live.chief ? `Every site you upload is <b>${esc(live.chief)}</b>'s, whatever the Owner column says (Settings).` : 'New names in a plan get an account on upload.'} A site with no owner in the sheet follows the only owner its company has; if it has several, you choose (inside the site, or below).</div>${lone.length ? `<div class="flag" style="margin-bottom:12px">⚠ No login for ${lone.map(esc).join(', ')}: a supplier has the same name. Give those sites to another owner name.</div>` : ''}
     <div class="sup-grid">${team.map((u, i) => { const S = ov.plan ? ov.sites.filter((s) => owns(owner(s), u.display)) : [], cos = {}, n = wait(u.display); for (const s of S) cos[supName(s.supplier)] = (cos[supName(s.supplier)] || 0) + 1;
       const line = ME.lines.some((x) => x.username === u.username); return `<div class="card" style="--c:${SERIES[(i + 3) % SERIES.length]}"><div class="card-head"><span class="card-title" style="color:var(--c)">${esc(u.display)}</span><span class="card-sub">${u.active ? (u.last_login ? 'last login ' + esc(when(u.last_login)) : 'never logged in') : '<b style="color:var(--bad)">disabled</b>'}</span></div>
       <div style="font-size:13px;line-height:1.7">${S.length ? `<b>${plural(S.length, 'site')}</b> ${onDay}<br>${Object.entries(cos).sort((a, b) => b[1] - a[1]).map(([c, k]) => `${esc(c)} ${k}`).join(' · ')}` : `<span class="muted">${line && !looking.of ? 'Has plans of their own' : `No sites in ${day ? 'this' : "today's"} plan`}</span>`}${n ? `<br><span class="flag" style="color:var(--bad)">🔔 ${n} to do</span>` : ''}</div>
@@ -1240,12 +1240,12 @@ function showPreview() {
   const n = used.reduce((a, t) => a + t.sites.length, 0), role = Object.fromEntries(live.users.map((u) => [u.username, u.role])), log = (x) => x.toLowerCase().replace(/\s+/g, ' ').trim();
   const sups = [...new Map(used.flatMap((t) => t.sites.map((s) => s.supplier)).filter(Boolean).map((x) => [log(x), x])).values()], own = {};
   for (const x of used.flatMap((t) => t.sites)) { const who = people(ownerIn(x.data)); for (const o of who.length ? who : ['']) own[o] = (own[o] || 0) + 1; }
-  const solo = !!looking.of || (!boss && !!ME.to), first = !boss && !!ME.to && !ME.line; // first: the first plan of their own; what is on the page until then comes from the office's
+  const solo = !!looking.of || (!boss && !!ME.to) ? whose() || ME.display : live.chief, first = !boss && !!ME.to && !ME.line; // first: the first plan of their own; what is on the page until then comes from the office's
   for (const c of live.companies || []) role[log(c)] ||= 'supplier';
   const fresh = (x, r) => { if (role[log(x)]) return ''; const like = live.users.find((u) => u.role === r && almost(u.display, x)); return like ? ` <span class="flag">new - is it ${esc(like.display)}?</span>` : ' <span class="muted">(new login)</span>'; };
   $('preview').innerHTML = `<div class="card"><div class="card-head"><span class="card-title">${esc(file.name)}</span><span class="card-sub">${plural(n, 'site')} · ${plural(sups.length, 'supplier')}</span></div>
     ${parsed.tabs.map(tabCard).join('') || '<div class="flag" style="font-size:13px">No site was found in this file. A site is a code like LCAIE20001, or any text under a header called Site.</div>'}
-    <div class="muted" style="font-size:12.5px;line-height:1.7">Suppliers: ${sups.map((x) => esc(x) + fresh(x, 'supplier')).join(', ') || '-'}<br>${solo ? `Every site goes under <b>${esc(whose() || ME.display)}</b>, whatever the Owner column says.` : `Owners: ${Object.entries(own).filter(([o]) => o).sort((a, b) => b[1] - a[1]).map(([o, k]) => `${esc(o)} (${k})${fresh(o, 'owner')}`).join(', ') || '-'}${own[''] ? ` · ${plural(own[''], 'site')} with no owner in the sheet` : ''}`}</div>
+    <div class="muted" style="font-size:12.5px;line-height:1.7">Suppliers: ${sups.map((x) => esc(x) + fresh(x, 'supplier')).join(', ') || '-'}<br>${solo ? `Every site goes under <b>${esc(solo)}</b>, whatever the Owner column says.` : `Owners: ${Object.entries(own).filter(([o]) => o).sort((a, b) => b[1] - a[1]).map(([o, k]) => `${esc(o)} (${k})${fresh(o, 'owner')}`).join(', ') || '-'}${own[''] ? ` · ${plural(own[''], 'site')} with no owner in the sheet` : ''}`}</div>
     ${old ? '<div class="flag" style="margin-top:8px">This is not a new Excel file (.xlsx): the export will be one, without the colours. Save the plan as .xlsx to keep them.</div>' : ''}
     <label class="who" style="margin:14px 0 6px"><span>Plan date</span><input class="input" type="date" id="pday" style="width:auto" value="${pending.day}" max="${cairoDay(Date.now() + 30 * 864e5)}"></label>
     <div id="pnote" style="font-size:13px"></div>
@@ -1360,10 +1360,18 @@ function setView() {
     ${!boss ? '' : `<div class="card"><div class="card-head"><span class="card-title">Columns the supplier sees</span><span class="card-sub">untick to hide in the app</span></div>
       ${heads.length ? `<div class="cols-grid">${heads.map((h) => `<label><input type="checkbox" data-h="${esc(h)}" ${hidden(h) ? '' : 'checked'}> ${esc(h)}</label>`).join('')}</div>
       <button class="btn primary" id="saveCols" style="margin-top:14px">Save columns</button>` : '<div class="muted">Upload a plan to choose its columns.</div>'}</div>`}
+    ${boss && !looking.of ? `<div class="card"><div class="card-head"><span class="card-title">Whose are the plans I upload?</span></div>
+      <select class="input" id="chief"><option value="">As the Owner column of the sheet says</option>${[...new Set([...owners(), ...(ov.chief ? [ov.chief] : [])])].filter((o) => !ME.lines.some((l) => l.display === o)).map((o) => `<option value="${esc(o)}" ${o === ov.chief ? 'selected' : ''}>All of them are ${esc(o)}'s</option>`).join('')}</select>
+      <div class="muted" style="margin-top:12px;font-size:12.5px;line-height:1.6">With a name here nobody reads the Owner column. Everybody else uploads their plans from their own login, and those are theirs. A change counts from the next upload.</div></div>` : ''}
     <div class="card"><div class="card-head"><span class="card-title">My password</span></div>
       <input class="input" id="op" type="password" placeholder="Current password"><input class="input" id="np" type="password" placeholder="New password" style="margin-top:8px">
       <button class="btn primary" id="savePw" style="margin-top:12px">Change password</button>
       <div class="muted" style="margin-top:18px;font-size:12.5px;line-height:1.6">${boss ? 'Sign-in names: <b>admin</b> for the whole job, the name in the Owner column for each implementation manager, the name in the SBC column for each supplier. Default password <b>1234</b>.' : `You are signed in as <b>${esc(ME.display)}</b>. ${ME.line ? 'This panel shows the plans you upload: nobody else\'s sites are in it.' : 'You see the sites under your name in the plan, of any company.'}`}</div></div></div>`;
+  if ($('chief')) $('chief').onchange = async () => {
+    const chief = $('chief').value; $('chief').blur();
+    try { await api('/api/admin/settings', { method: 'POST', body: { chief } }); toast(chief ? `Every plan you upload is ${chief}'s ✓` : 'The Owner column counts again ✓'); loops.reset(); } catch (e) { toast(e.message, true); }
+    await load(); render();
+  };
   if ($('saveCols')) $('saveCols').onclick = async () => {
     const boxes = [...$('view').querySelectorAll('[data-h]')], off = boxes.filter((c) => !c.checked).map((c) => c.dataset.h), shown = boxes.filter((c) => c.checked).map((c) => c.dataset.h);
     // columns of other plans stay as they were, unless one just ticked is the same thing under another name

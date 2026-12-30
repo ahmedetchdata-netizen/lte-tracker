@@ -2,7 +2,7 @@
 import STATIC from './static.js';
 import { keepPhoto, servePhoto, takeWaiting, withLinks } from './photos.js';
 import { cairoDay, fromDay, gateOf, guessDay, guessStatus, headRank, isDay, isHidden, ownerIn, people, SHEET } from '../public/js/shared.js';
-import { loopAdmin, ROWS, sync, wait } from './loop.js';
+import { loopAdmin, ROWS, sync, takeMails, wait } from './loop.js';
 import { removedOf, removePlan, takeOver } from './remove.js';
 import { clashes, GUARD, heldOf, numbers } from './held.js';
 import { addresses, CASES, phoneOf, showAddresses } from '../public/js/mail.js';
@@ -166,7 +166,13 @@ async function planOf(env, day, line = '') {
   if (p) { p.summary = JSON.parse(p.summary); p.base = p.summary.baseId || p.id; p.day = p.summary.day; p.line = line; }
   return p;
 }
-const ownerRows = async (env, id) => realOwners((await env.DB.prepare('SELECT kind, site_id, supplier, data FROM sites WHERE plan_id=?').bind(id).all()).results.map((r) => ({ j: `${r.kind}:${r.site_id}`, u: r.supplier, o: ownerIn(JSON.parse(r.data)) }))); // who the sheet of a plan names for its sites
+// The office's plans can all belong to one person too, the one behind the admin's account (setting `chief`, a name). A plan that is uploaded meanwhile says so
+// (summary.chief), and then its Owner column counts for nothing
+const chiefOf = (env) => setting(env, 'chief', '');
+const ownerRows = async (env, id) => { // who a plan names for its sites
+  const chief = await env.DB.prepare("SELECT json_extract(summary, '$.chief') c FROM plans WHERE id=?").bind(id).first('c'), { results } = await env.DB.prepare('SELECT kind, site_id, supplier, data FROM sites WHERE plan_id=?').bind(id).all(), row = (r, o) => ({ j: `${r.kind}:${r.site_id}`, u: r.supplier, o });
+  return chief ? results.map((r) => row(r, chief)) : realOwners(results.map((r) => row(r, ownerIn(JSON.parse(r.data)))));
+};
 async function currentPlan(env, line = '') {
   const p = await planOf(env, null, line);
   if (p?.summary.wait) { // its day has started: what it says about the owners of sites that were in the plan before it too counts from now on
@@ -450,7 +456,7 @@ async function handle(req, env) {
     const same = await planOf(env, day, to), cur = await currentPlan(env, to); // same: this day was uploaded before, so this sheet corrects it
     // a day to come is prepared next to the current plan, which goes on as it is: also who follows its sites
     const ahead = !!cur && day > cur.day && day > cairoDay(), held = new Set(ahead && !to ? (await env.DB.prepare("SELECT kind || ':' || site_id k FROM sites WHERE plan_id=?").bind(cur.id).all()).results.map((r) => r.k) : []);
-    const summary = { day, ...(to ? { who: to } : {}), ...(same ? { baseId: same.base } : {}), ...(ahead && body.tabs.some((t) => t.sites.some((s) => held.has(`${t.kind}:${s.siteId}`))) ? { wait: 1 } : {}),
+    const chief = to ? '' : await chiefOf(env), summary = { day, ...(to ? { who: to } : chief ? { chief } : {}), ...(same ? { baseId: same.base } : {}), ...(ahead && body.tabs.some((t) => t.sites.some((s) => held.has(`${t.kind}:${s.siteId}`))) ? { wait: 1 } : {}),
       tabs: body.tabs.map((t) => ({ key: t.key, sheet: t.sheet, kind: t.kind, label: t.label, headerRow: t.headerRow,
         headers: t.headers, progressCol: t.progressCol, progressAdded: t.progressAdded, skipped: t.skipped, notes: t.notes, count: t.sites.length,
         ...(t.across ? { across: true } : {}), ...(t.cells ? { cells: t.cells } : {}), ...(t.head ? { head: t.head } : {}) })) };
@@ -468,7 +474,7 @@ async function handle(req, env) {
       }
     }
     if (!rows.size) return fail('No sites were found in this file');
-    const follow = realOwners(owned);
+    const follow = chief ? owned.map((r) => ({ ...r, o: chief })) : realOwners(owned);
     const ins = await env.DB.prepare('INSERT INTO plans (filename, uploaded_at, uploaded_by, summary) VALUES (?,?,?,?)')
       .bind(cleanText(body.filename || 'plan.xlsx', 200), now(), me.username, JSON.stringify(summary)).run();
     const planId = ins.meta.last_row_id;
@@ -522,7 +528,8 @@ async function handle(req, env) {
     // the companies whose names a plan can hold, to read one that is being uploaded
     const companies = me.role === 'admin' ? undefined : (await env.DB.prepare("SELECT display FROM users WHERE role='supplier' ORDER BY display").all()).results.map((r) => r.display);
     const hidden = await hiddenColumns(env), managers = me.role === 'admin' ? await setting(env, 'managers', {}) : {};
-    if (!plan) return json({ plan: null, sites: [], log: [], users, companies, hidden, managers });
+    const chief = line ? '' : await chiefOf(env);
+    if (!plan) return json({ plan: null, sites: [], log: [], users, companies, hidden, managers, chief });
     const soon = await nextPlan(env, plan); // an open page learns from it that the plan of a day to come was uploaded or corrected
     const { results: sites } = await env.DB.prepare(`SELECT s.site_key, s.tab_key, s.sheet, s.kind, s.excel_row, s.site_id, s.last4, s.supplier, s.data, s.progress, s.flags, ${OWNER('?3')} owner, IIF(?3 = '', o.set_owner, NULL) set_owner
       FROM sites s LEFT JOIN site_owner o ON o.site_key = s.kind || ':' || s.site_id WHERE s.plan_id = ?1 AND (?2 IS NULL OR o.owner IN (SELECT value FROM json_each(?2)))`).bind(plan.id, here, line && as.display).all();
@@ -532,7 +539,7 @@ async function handle(req, env) {
     return json({
       plan: { id: plan.id, filename: plan.filename, uploadedAt: plan.uploaded_at, uploadedBy: plan.uploaded_by, ...plan.summary, baseId: plan.base },
       sites: sites.map((s) => ({ ...s, data: JSON.parse(s.data), flags: s.flags ? s.flags.split(',') : [], last: last[s.site_key] || null })),
-      log, users, companies, hidden, managers, next: soon && { id: soon.id, day: soon.day },
+      log, users, companies, hidden, managers, chief, next: soon && { id: soon.id, day: soon.day },
     });
   }
 
@@ -661,7 +668,7 @@ async function handle(req, env) {
       WHERE (?4 IS NULL OR NOT EXISTS (SELECT 1 FROM site_owner o WHERE o.site_key = value->>'k' AND o.owner NOT IN (SELECT value FROM json_each(?4))) OR value->>'k' IN (SELECT value FROM json_each(?5)))
       AND NOT EXISTS (SELECT 1 FROM json_each(?1) j WHERE j.value->>'p' <> '' AND NOT (${GUARD("j.value->>'p'", '?6', '?7')}))`).bind(JSON.stringify(list), at, me.username, own, await myKeys(), known, last).run();
     if (!r.meta.changes) { const late = clashes(list, (await heldOf(env, LEND)).list); if (late.length) return taken(late); } // taken in this very moment
-    return json({ ok: true, n: r.meta.changes, at, who: me.display });
+    return json({ ok: true, n: r.meta.changes, at, who: me.display, loop: await takeMails(env, LEND, me, own, list) });
   }
 
   // status of a site that was never in a daily plan
@@ -701,7 +708,14 @@ async function handle(req, env) {
   }
 
   if (path === '/api/admin/settings' && method === 'POST') {
-    const { hidden, manager } = await req.json().catch(() => ({}));
+    const { hidden, manager, chief } = await req.json().catch(() => ({}));
+    if (typeof chief === 'string') { // whose the office's plans are from now on; '' = as the Owner column says. The admin's e-mail loop is that person's too
+      const u = chief && await env.DB.prepare("SELECT username, display FROM users WHERE username=? AND role='owner' AND active=1").bind(loginName(chief)).first();
+      if (chief && !u) return fail('There is no such owner', 404);
+      if (u && await env.DB.prepare(`SELECT 1 FROM plans WHERE ${LINE}=?1 UNION ALL SELECT 1 FROM removed_plans WHERE ${LINE}=?1 LIMIT 1`).bind(u.username).first()) return fail(`${u.display} has plans of their own already`, 409);
+      await putSetting(env, 'chief', u ? u.display : '');
+      if (u) await putSetting(env, 'loop:' + me.username, { ...await setting(env, 'loop:' + me.username, {}), owner: u.display });
+    }
     if (manager) { // who follows the sites of a supplier that have no owner in the plan ('' = nobody in particular)
       const all = await setting(env, 'managers', {}), u = loginName(manager.supplier), who = people(cleanText(manager.name, 160));
       if (who.length) all[u] = who.join(' / '); else delete all[u];

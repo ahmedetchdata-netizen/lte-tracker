@@ -70,7 +70,8 @@ export function loopPage(x) {
   const rowHtml = (j) => `<div class="card lpr${j.skip ? ' skip' : ''}${j.need && !j.skip ? ' need' : ''}"><div class="lph"><button class="lpsid" data-site="${esc(j.site_key)}" data-of="${esc(j.day)}">${x.sidHtml(j.site_id)}</button>${j.share ? `<span class="pill" style="--c:var(--s8)">Sharing ${esc(j.share === 'SHARING' ? '' : j.share)}</span>` : ''}
       <span class="muted">${esc([j.work, j.supplier && x.supName(j.supplier), D.owner === '*' && j.owner].filter(Boolean).join(' · '))}</span>${x.look() ? '' : `<button class="btn ghost" data-skip="${esc(j.day)}|${esc(j.site_key)}">${j.skip ? 'Put back' : 'Leave out'}</button>`}</div>
       <div class="lpt">${step(j, 'tcr', 'TCR')}${step(j, 'access', 'Access')}${step(j, 'close', 'Close')}</div>
-      ${j.skip ? '<div class="muted">Left out: no e-mail goes for it.</div>' : j.need ? `<div class="lpn" dir="auto">⚠ ${esc(j.need)}</div>` : j.gone ? '<div class="muted">Not in the plan any more.</div>' : ''}</div>`;
+      ${j.ask && !j.skip && !x.look() ? `<div class="lpk" style="margin:10px 0 0"><b>Normal or sharing?</b> <span class="muted">No plan has this site, so nobody is asked for access until you choose.</span><div><select class="input" data-type="${esc(j.day)}|${esc(j.site_key)}" aria-label="Type of ${esc(j.site_id)}"><option value="?">Choose…</option><option value="">Normal</option><option value="ETS">Sharing ETS</option><option value="ORG">Sharing ORG</option><option value="VDF">Sharing VDF</option></select></div></div>` : ''}
+      ${j.skip ? '<div class="muted">Left out: no e-mail goes for it.</div>' : j.wait ? `<div class="muted">You made this e-mail yourself. Excel looks for it in Outlook, and sends none of its own.${x.look() ? '' : ` <button class="btn ghost" data-send="${esc(j.day)}|${esc(j.site_key)}">I did not send it: Excel sends it</button>`}</div>` : j.need ? `<div class="lpn" dir="auto">⚠ ${esc(j.need)}</div>` : j.gone ? '<div class="muted">Not in the plan any more.</div>' : ''}</div>`;
 
   function listHtml() {
     const g = groups().find((y) => y[0] === show), L = D.jobs.filter((j) => (q ? j.site_id.includes(q.toUpperCase()) : inDay(j)) && (!g || g[3](j))); // what is typed is looked for in every day
@@ -112,8 +113,11 @@ export function loopPage(x) {
   function wireList() {
     $('lpList').querySelectorAll('[data-site]').forEach((b) => b.onclick = () => x.openSite(b.dataset.site, b.dataset.of));
     $('lpList').querySelectorAll('[data-next]').forEach((b) => b.onclick = () => openDay(b.dataset.next));
+    $('lpList').querySelectorAll('[data-type]').forEach((b) => b.onchange = () => act(async () => { if (b.value !== '?') await post({ type: { ...idOf(b.dataset.type), share: b.value } }); draw(); }));
+    $('lpList').querySelectorAll('[data-send]').forEach((b) => b.onclick = () => act(async () => { if (confirm('Excel makes and sends a TCR e-mail for this site. Delete the one you made, so that two do not go. Go on?')) await post({ send: idOf(b.dataset.send) }); draw(); }));
     $('lpList').querySelectorAll('[data-skip]').forEach((b) => b.onclick = () => act(async () => { const [d, ...k] = b.dataset.skip.split('|'), j = D.jobs.find((y) => y.day === d && y.site_key === k.join('|')); await post({ skip: { day: d, key: j.site_key, on: !j.skip } }); draw(); }));
   }
+  const idOf = (t) => { const [day, ...k] = t.split('|'); return { day, key: k.join('|') }; };
   function wire() {
     const v = $('view'), on = (s, f) => { const b = v.querySelector(s); if (b) b.onclick = () => act(() => f(b)); };
     v.querySelectorAll('[data-g]').forEach((b) => b.onclick = () => { show = show === b.dataset.g ? 'all' : b.dataset.g; draw(); });

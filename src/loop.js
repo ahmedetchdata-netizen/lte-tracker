@@ -19,6 +19,12 @@ export function shareOf(data) {
   const t = Object.values(data || {}).map(String).find((v) => /\bsharing\b/i.test(v) && v.length < 60); if (!t) return '';
   return /\b(ets|etisalat)\b/i.test(t) ? 'ETS' : /\b(org|orange)\b/i.test(t) ? 'ORG' : /\b(vdf|vod|voda\w*)\b/i.test(t) ? 'VDF' : 'SHARING';
 }
+// The type of a site that is written in by hand: what the last plan that had it says. '?' = no plan ever had it, so a person has to say it
+const SHARES = ['', 'ETS', 'ORG', 'VDF'];
+async function typesOf(env, keys) {
+  const { results } = await env.DB.prepare(`SELECT k.value k, (SELECT s.data FROM sites s WHERE s.site_id = substr(k.value, instr(k.value, ':') + 1) ORDER BY s.kind = substr(k.value, 1, instr(k.value, ':') - 1) DESC, s.plan_id DESC LIMIT 1) data FROM json_each(?) k`).bind(JSON.stringify(keys)).all();
+  return new Map(results.map((r) => { const d = r.data && JSON.parse(r.data); return [r.k, !d || riggers(d) ? '?' : shareOf(d)]; }));
+}
 const riggers = (data) => Object.entries(data || {}).some(([h, v]) => /access.*spoc/i.test(h) && /rigger/i.test(v));
 
 // x = what worker.js lends: { setting, putSetting, now, DAY, LINE, linesOf, clearanceStatement, currentPlan, loginName }. own: null = the admin, else the owner texts
@@ -28,14 +34,14 @@ const riggers = (data) => Object.entries(data || {}).some(([h, v]) => /access.*s
 export async function jobsOf(env, x, who, own, today = cairoDay()) {
   const set = await x.setting(env, 'loop:' + who, {}); if (!set.owner && own === null) return { set, jobs: [], taken: [], days: [] };
   const { line } = await x.linesOf(env, { username: who, role: own === null ? 'admin' : 'owner' }); await x.currentPlan(env, line); // a day that has just started settles its owners first
-  const { results: plans } = await env.DB.prepare(`SELECT MAX(id) id, ${x.DAY} day, COALESCE(json_extract(summary, '$.baseId'), id) base FROM plans WHERE ${x.LINE} = ? AND ${x.DAY} >= ? GROUP BY ${x.DAY} ORDER BY day`).bind(line, before(today, LATE)).all();
-  const { results: all } = await env.DB.prepare(`SELECT p.value->>'day' day, s.site_key, s.kind, s.site_id, s.supplier, s.data, COALESCE(o.owner, '') owner,
+  const { results: plans } = await env.DB.prepare(`SELECT MAX(id) id, ${x.DAY} day, COALESCE(json_extract(summary, '$.baseId'), id) base, json_extract(summary, '$.chief') chief FROM plans WHERE ${x.LINE} = ? AND ${x.DAY} >= ? GROUP BY ${x.DAY} ORDER BY day`).bind(line, before(today, LATE)).all();
+  const { results: all } = await env.DB.prepare(`SELECT p.value->>'day' day, s.site_key, s.kind, s.site_id, s.supplier, s.data, COALESCE(o.set_owner, p.value->>'chief', o.owner, '') owner, p.value->>'chief' chief,
       (SELECT f.status FROM feedback f WHERE f.site_key = s.site_key AND f.plan_id = p.value->>'base' ORDER BY f.id DESC LIMIT 1) said
     FROM json_each(?1) p JOIN sites s ON s.plan_id = p.value->>'id' LEFT JOIN site_owner o ON o.site_key = s.kind || ':' || s.site_id
     WHERE ?2 IS NULL OR o.owner IN (SELECT value FROM json_each(?2))`).bind(JSON.stringify(plans), line ? null : own).all();
   const mine = (o) => own !== null || set.owner === '*' || people(o).some((n) => n.toLowerCase() === set.owner.toLowerCase());
   // a site that is in today's plan too, and that the plan of the next day gives to somebody else: it stays out of that day until the day starts
-  const leaves = (s) => { const o = !line && s.day > today ? ownerIn(s.data) : ''; return !!o && o !== s.owner && !(own === null ? mine(o) : people(o).some((n) => x.loginName(n) === who)); };
+  const leaves = (s) => { const o = !line && !s.chief && s.day > today ? ownerIn(s.data) : ''; return !!o && o !== s.owner && !(own === null ? mine(o) : people(o).some((n) => x.loginName(n) === who)); };
   const plan = new Map(); for (const s of all) { const key = `${s.kind}:${s.site_id}`, k = `${s.day}|${key}`; if (!mine(s.owner)) continue; if (plan.has(k)) { if (s.said === 'done') plan.get(k).said = 'done'; } else plan.set(k, { ...s, key, data: JSON.parse(s.data) }); }
   const read = async () => (await env.DB.prepare(`SELECT * FROM loop l WHERE ${ROWS} ORDER BY day, site_id`).bind(who, today, before(today, LATE)).all()).results;
   let rows = await read();
@@ -73,11 +79,24 @@ export async function jobsOf(env, x, who, own, today = cairoDay()) {
     const crBy = c?.cr === 'approved' && c.cr_day === r.day && r.tcr !== 'open' ? 'hand' : '';
     const accessBy = c?.access === 'clear' && c.access_day === r.day && r.access !== 'clear' ? 'hand' : g.access === 'clear' ? 'plan' : '';
     return { ...r, kind, cr: r.tcr ? r.cr : r.cr || codeOf(kind, r.site_id, field(data, 'region')), supplier: like?.supplier || '', owner: like?.owner || '', action: field(data, 'action'), work: KINDS[kind] || '', region: REGION[reg] && reg !== 'other' ? REGION[reg] : field(data, 'region'),
-      share: s ? shareOf(data) || r.share : r.share, crBy, accessBy, closeBy: c?.cr === 'closed' && c.cr_day >= r.day && r.close !== 'closed' ? 'hand' : '', done: done(r), gone: !s && !r.added, hold: riggers(data) ? 'TE rigger plan' : '' };
+      share: s ? shareOf(data) || r.share.replace('?', '') : r.share.replace('?', ''), ask: !s && r.share === '?', wait: r.added === 2 && !r.tcr, crBy, accessBy, closeBy: c?.cr === 'closed' && c.cr_day >= r.day && r.close !== 'closed' ? 'hand' : '', done: done(r), gone: !s && !r.added, hold: riggers(data) ? 'TE rigger plan' : !s && r.share === '?' ? 'is it Normal or Sharing? Choose it on the website, E-mail loop page' : '' };
   });
   // the plan of today asks for it again: then the row of the day before is over
   const again = new Set(all_.filter((j) => j.day === today && !j.skip && !j.gone && (j.tcr || !(j.done || j.closeBy))).map((j) => j.site_key)), jobs = all_.filter((j) => j.day >= today || !again.has(j.site_key));
   return { set, jobs, taken, days: plans.map((p) => p.day).filter((d) => d >= today), mail };
+}
+
+// E-mails made on the CR e-mails page for sites that are in no plan of their day: they come into the loop too, so that Excel follows them like the others.
+// added = 2: the TCR e-mail is the person's own, so the loop never sends one. Until Excel finds it in Outlook nothing else goes for this site (wait, see jobsOf)
+export async function takeMails(env, x, me, own, items) {
+  const set = await x.setting(env, 'loop:' + me.username, {}), today = cairoDay(), L = items.filter((i) => i.d >= today && i.n && i.p); if (!L.length || !set.hash || (own === null && !set.owner)) return [];
+  const { line } = await x.linesOf(env, { username: me.username, role: own === null ? 'admin' : 'owner' }), keys = JSON.stringify(L.map((i) => `${i.d}|${i.k}`));
+  const { results: had } = await env.DB.prepare(`SELECT p.day || '|' || s.kind || ':' || s.site_id k FROM (SELECT MAX(id) id, ${x.DAY} day FROM plans WHERE ${x.LINE} = ?1 AND ${x.DAY} >= ?2 GROUP BY ${x.DAY}) p JOIN sites s ON s.plan_id = p.id WHERE p.day || '|' || s.kind || ':' || s.site_id IN (SELECT value FROM json_each(?3))`).bind(line, today, keys).all();
+  const plan = new Set(had.map((r) => r.k)), N = L.filter((i) => !plan.has(`${i.d}|${i.k}`)); if (!N.length) return [];
+  const types = await typesOf(env, N.map((i) => i.k));
+  const r = await env.DB.batch(N.map((i) => env.DB.prepare(`INSERT INTO loop (day, site_key, who, site_id, cr, name, phone, sbc, share, added, updated_at) VALUES (?,?,?,?,?,?,?,?,?,2,?)
+    ON CONFLICT (day, site_key) DO UPDATE SET added = 2, cr = excluded.cr, name = excluded.name, phone = excluded.phone, sbc = excluded.sbc, updated_at = excluded.updated_at WHERE loop.who = excluded.who AND loop.added > 0 AND loop.tcr = ''`).bind(i.d, i.k, me.username, i.s, i.c, i.n, i.p, i.u, types.get(i.k), x.now())));
+  return N.filter((_, n) => r[n].meta.changes).map((i) => ({ day: i.d, site: i.s, ask: types.get(i.k) === '?' }));
 }
 
 // What Excel found out. A step that moved on also shows where the panel and the supplier's app look: CR approved, access clear, CR closed
@@ -98,7 +117,7 @@ export async function takeStates(env, x, who, states) {
     // the panel knows one CR and one access for each site: a late answer about the day before does not take the place of what is known of a later day
     const k = clear.get(r.site_key); if (k?.cr_day > r.day) delete c.cr; if (k?.access_day > r.day) delete c.access;
     if (Object.keys(c).length) stmts.push(x.clearanceStatement(env, [{ k: r.site_key, ...c }], r.day, 'Outlook'));
-    if (!r.tcr && ['later', 'asked'].includes(next.tcr)) stmts.push(env.DB.prepare('INSERT INTO mails (site_key, site_id, supplier, cr, name, phone, day, created_at, created_by) VALUES (?,?,?,?,?,?,?,?,?)').bind(r.site_key, r.site_id, r.sbc, r.cr, r.name, r.phone, r.day, at, who));
+    if (!r.tcr && ['later', 'asked'].includes(next.tcr)) stmts.push(env.DB.prepare('INSERT INTO mails (site_key, site_id, supplier, cr, name, phone, day, created_at, created_by) SELECT ?1,?2,?3,?4,?5,?6,?7,?8,?9 WHERE NOT EXISTS (SELECT 1 FROM mails WHERE site_key=?1 AND phone=?6 AND day=?7 AND created_by=?9)').bind(r.site_key, r.site_id, r.sbc, r.cr, r.name, r.phone, r.day, at, who));
   }
   for (let i = 0; i < stmts.length; i += 100) await env.DB.batch(stmts.slice(i, i + 100));
 }
@@ -115,7 +134,7 @@ export function writeJobs({ set, jobs, mail }, me, whose = null) { // whose: nul
   const blank = Object.fromEntries(['site', 'cr', 'name', 'phone', 'sbc', 'region', 'work'].map((k) => [k, `@@${k.toUpperCase()}@@`])), list = (t) => addresses(t).list.map((a) => a.mail).join('; ');
   const out = [['LTE1', set.owner || whose !== null ? 'on' : 'off']];
   if (mail) out.push(['T', list(mail.to), list(me.cc || mail.cc), mailHtml(blank, mail, me, { bare: true }), signOf(mail, me, '')]);
-  for (const j of jobs) out.push(['J', j.day, j.site_key, j.site_id, j.work, j.share, j.action, j.cr, j.name, j.phone, j.sbc, subjectOf({ ...j, site: j.site_id }, mail || {}), j.region, j.crBy, j.accessBy, j.closeBy, j.done ? 1 : 0, j.skip, j.gone ? 1 : 0, j.hold]);
+  for (const j of jobs) out.push(['J', j.day, j.site_key, j.site_id, j.work, j.share, j.action, j.cr, j.name, j.phone, j.sbc, subjectOf({ ...j, site: j.site_id }, mail || {}), j.region, j.crBy, j.accessBy, j.closeBy, j.done ? 1 : 0, j.skip || j.wait ? 1 : 0, j.gone ? 1 : 0, j.hold]);
   return out.map((l) => l.map(oneLine).join('\t')).join('\n') + '\nEND\n'; // Excel looks for END: a page that a network puts in place of this answer has none
 }
 
@@ -132,7 +151,7 @@ export async function wait(req, env, x) {
   const user = await keyed(req, env, x); if (!user) return plain('KEY\n', 401);
   const m = /^LTE1\t(\d{1,2})\n/.exec(await req.text()); if (!m) return plain('WHAT\n', 400);
   const state = async () => JSON.stringify(await env.DB.prepare(`SELECT (SELECT COUNT(*) || '/' || MAX(id) FROM plans) p, (SELECT MAX(id) FROM feedback) f, (SELECT v FROM settings WHERE k = ?1) o,
-    (SELECT MAX(updated_at) FROM clearance WHERE updated_by <> 'Outlook') c, (SELECT SUM(skip) || '/' || SUM(added) FROM loop WHERE who = ?2) l`).bind('loop:' + user.username, user.username).first());
+    (SELECT MAX(updated_at) FROM clearance WHERE updated_by <> 'Outlook') c, (SELECT SUM(skip) || '/' || SUM(added) || '/' || SUM(share = '?') FROM loop WHERE who = ?2) l`).bind('loop:' + user.username, user.username).first());
   const was = await state(), STEP = 5;
   for (let s = Math.min(+m[1], 90); s > 0; s -= STEP) {
     await new Promise((go) => setTimeout(go, Math.min(s, STEP) * 1000));
@@ -171,7 +190,7 @@ export async function loopAdmin(method, req, env, x, me, own, reader = me) { // 
       jobs: jobs.map(({ who, updated_at, name, phone, ...j }) => (shut ? j : { ...j, name, phone })) });
   }
   const b = await req.json().catch(() => ({})), set = await x.setting(env, k, {});
-  if (typeof b.owner === 'string' && own === null) { set.owner = oneLine(b.owner).slice(0, 80); await x.putSetting(env, k, set); }
+  if (typeof b.owner === 'string' && own === null && !(await x.setting(env, 'chief', ''))) { set.owner = oneLine(b.owner).slice(0, 80); await x.putSetting(env, k, set); }
   if (b.link) { // a new key takes the place of the one before; it is shown once and only its print is kept
     if (await x.firstPassword(me)) return fail('Choose your own password first: this key opens the names and phones of the technicians', 403);
     const key = x.randHex(24); if (set.hash) await env.DB.prepare('DELETE FROM settings WHERE k=?').bind('loop_key:' + set.hash).run();
@@ -181,8 +200,14 @@ export async function loopAdmin(method, req, env, x, me, own, reader = me) { // 
   }
   if (b.unlink && set.hash) { await env.DB.prepare('DELETE FROM settings WHERE k=?').bind('loop_key:' + set.hash).run(); delete set.hash; await x.putSetting(env, k, set); }
   if (b.skip) await env.DB.prepare('UPDATE loop SET skip=?, updated_at=? WHERE day=? AND site_key=? AND who=?').bind(b.skip.on ? 1 : 0, x.now(), String(b.skip.day), String(b.skip.key), me.username).run();
+  if (b.type) { // a site that no plan has: normal, or shared with whom
+    if (!SHARES.includes(b.type.share)) return fail('Normal, or shared with whom?');
+    const r = await env.DB.prepare("UPDATE loop SET share=?, updated_at=? WHERE day=? AND site_key=? AND who=? AND share='?'").bind(b.type.share, x.now(), String(b.type.day), String(b.type.key), me.username).run();
+    return r.meta.changes ? json({ ok: true }) : fail('Its type is known already', 404);
+  }
+  if (b.send) await env.DB.prepare("UPDATE loop SET added=1, updated_at=? WHERE day=? AND site_key=? AND who=? AND added=2 AND tcr=''").bind(x.now(), String(b.send.day), String(b.send.key), me.username).run(); // the e-mail made by hand was never sent: the loop asks for it after all
   if (b.out && String(b.out) >= cairoDay()) { // the sites written in by hand leave the day again. One whose e-mail is in the Outbox stays, as a site that is not planned any more
-    const r = await env.DB.batch([env.DB.prepare("DELETE FROM loop WHERE who=?1 AND day=?2 AND added=1 AND tcr=''").bind(me.username, String(b.out)), env.DB.prepare('UPDATE loop SET added=0, updated_at=?3 WHERE who=?1 AND day=?2 AND added=1').bind(me.username, String(b.out), x.now())]);
+    const r = await env.DB.batch([env.DB.prepare("DELETE FROM loop WHERE who=?1 AND day=?2 AND added>0 AND tcr=''").bind(me.username, String(b.out)), env.DB.prepare('UPDATE loop SET added=0, updated_at=?3 WHERE who=?1 AND day=?2 AND added>0').bind(me.username, String(b.out), x.now())]);
     return json({ ok: true, n: r[0].meta.changes + r[1].meta.changes, later: r[1].meta.changes });
   }
   if (b.emptied) { // their e-mails were deleted from the Outbox: nothing was asked for, so they leave the loop and their technicians are free
@@ -209,8 +234,8 @@ export async function loopAdmin(method, req, env, x, me, own, reader = me) { // 
     const kind = KINDS[b.add.kind] ? b.add.kind : 'cband', sites = [...new Set(String(b.add.sites || '').toUpperCase().match(/\b[A-Z]{3,6}\d{4,6}\b/g) || [])].slice(0, 100);
     if (!sites.length) return fail('Write site codes, like LCAIW12345');
     if (own === null && !set.owner) return fail('Choose whose sites first');
-    const { set: _, days } = await jobsOf(env, x, me.username, own), day = days.includes(b.add.day) || b.add.day === cairoDay() ? b.add.day : days.at(-1) || cairoDay(), mail = await x.setting(env, 'mail', {});
-    const r = await env.DB.batch(sites.map((s) => env.DB.prepare('INSERT OR IGNORE INTO loop (day, site_key, who, site_id, cr, added, updated_at) VALUES (?,?,?,?,?,1,?)').bind(day, `${kind}:${s}`, me.username, s, mail.codes?.[caseOf(kind, regionOf(s))] || '', x.now())));
+    const { set: _, days } = await jobsOf(env, x, me.username, own), day = days.includes(b.add.day) || b.add.day === cairoDay() ? b.add.day : days.at(-1) || cairoDay(), mail = await x.setting(env, 'mail', {}), types = await typesOf(env, sites.map((s) => `${kind}:${s}`));
+    const r = await env.DB.batch(sites.map((s) => env.DB.prepare('INSERT OR IGNORE INTO loop (day, site_key, who, site_id, cr, share, added, updated_at) VALUES (?,?,?,?,?,?,1,?)').bind(day, `${kind}:${s}`, me.username, s, mail.codes?.[caseOf(kind, regionOf(s))] || '', types.get(`${kind}:${s}`), x.now())));
     return json({ ok: true, n: r.reduce((n, q) => n + q.meta.changes, 0), of: sites.length, day });
   }
   return json({ ok: true });

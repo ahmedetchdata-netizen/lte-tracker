@@ -52,13 +52,13 @@ export async function removePlan(env, x, me, line, b) {
   if (!b.sure) {
     const n = await env.DB.prepare('SELECT (SELECT COUNT(*) FROM sites WHERE plan_id = ?1) sites, (SELECT COUNT(DISTINCT site_key) FROM feedback WHERE plan_id = ?2 AND author <> ?3) reports').bind(plan.id, plan.base, SHEET).first();
     const cur = await x.planOf(env, null, line), before = cur?.id === plan.id ? await env.DB.prepare(`SELECT MAX(${x.DAY}) day FROM plans WHERE ${x.LINE} = ? AND ${x.DAY} < ?`).bind(line, day).first() : null;
-    return x.json({ id: plan.id, day, file: plan.filename, ...n, current: cur?.id === plan.id, before: before?.day || '', later: of((r) => r.tcr === 'later'), open: of((r) => ['asked', 'open'].includes(r.tcr) && r.close !== 'closed'), added: of((r) => r.added) });
+    return x.json({ id: plan.id, day, file: plan.filename, ...n, current: cur?.id === plan.id, before: before?.day || '', later: of((r) => r.tcr === 'later'), open: of((r) => ['asked', 'open'].includes(r.tcr) && r.close !== 'closed'), added: of((r) => r.added === 1) });
   }
   if (b.sure !== plan.id) return x.fail('Another sheet was uploaded for this day a moment ago. Look again', 409); // what was asked about is what goes
   const { results: ids } = await env.DB.prepare(`SELECT id FROM plans WHERE ${x.LINE} = ?1 AND ${x.DAY} = ?2`).bind(line, day).all();
   // sites that were written in by hand go with the day; one whose e-mail is in the Outbox or sent stays in the loop, which says that it is not planned any more
   await env.DB.batch([env.DB.prepare(`INSERT INTO removed_plans (id, filename, uploaded_at, uploaded_by, summary, removed_at, removed_by)
-      SELECT id, filename, uploaded_at, uploaded_by, json_set(summary, '$.added', json(?3)), ?4, ?5 FROM plans WHERE ${x.LINE} = ?1 AND ${x.DAY} = ?2`).bind(line, day, JSON.stringify(L.filter((r) => r.added).map((r) => r.site_key)), x.now(), me.username),
+      SELECT id, filename, uploaded_at, uploaded_by, json_set(summary, '$.added', json(?3)), ?4, ?5 FROM plans WHERE ${x.LINE} = ?1 AND ${x.DAY} = ?2`).bind(line, day, JSON.stringify(L.filter((r) => r.added === 1).map((r) => r.site_key)), x.now(), me.username),
     env.DB.prepare(`DELETE FROM plans WHERE ${x.LINE} = ?1 AND ${x.DAY} = ?2 AND id IN (SELECT id FROM removed_plans)`).bind(line, day),
     ...(day >= cairoDay() ? [env.DB.prepare(`UPDATE loop AS l SET added = 0 WHERE l.day = ?1 AND ${who} AND l.added = 1`).bind(...[day, line].slice(0, line ? 2 : 1))] : [])]);
   if (!line) await ownersBefore(env, x, day, ids.map((r) => r.id));

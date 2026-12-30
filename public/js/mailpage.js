@@ -295,21 +295,22 @@ export function mailPage(x) {
   const fileName = (v, twice) => `Open TCR - ${v.site}${twice ? ` ${v.work || v.sbc}` : ''}`.replace(/[\\/:*?"<>|\s]+/g, ' ').trim();
   async function download(L) {
     if (!L.length || !complete(L[0])) return; if (lateBad()) { toast(lateBad(), true); $('mat').scrollIntoView({ block: 'center', behavior: 'smooth' }); $('mat').focus({ preventScroll: true }); return; }
-    const at = due(), goes = at ? `${L.length > 1 ? '. They leave' : '. It leaves'} ${dueSay(at)}` : ''; if (!(await noted(L))) return; const used = new Map(), kind = asEml() ? '.eml' : '.msg', files = L.map((v) => { let n = fileName(v, L.some((w) => w !== v && w.site === v.site)); const k = (used.get(n) || 0) + 1; used.set(n, k); if (k > 1) n += ` (${k})`; return [n + kind, (kind === '.eml' ? mailFile : msgFile)(v, D.set, D.me, { due: at })]; });
+    const at = due(), goes = at ? `${L.length > 1 ? '. They leave' : '. It leaves'} ${dueSay(at)}` : ''; const said = await noted(L, at); if (!said) return; const used = new Map(), kind = asEml() ? '.eml' : '.msg', files = L.map((v) => { let n = fileName(v, L.some((w) => w !== v && w.site === v.site)); const k = (used.get(n) || 0) + 1; used.set(n, k); if (k > 1) n += ` (${k})`; return [n + kind, (kind === '.eml' ? mailFile : msgFile)(v, D.set, D.me, { due: at })]; });
     if (files.length === 1) keep(files[0][0], files[0][1], kind === '.eml' ? 'message/rfc822' : 'application/vnd.ms-outlook');
     else { const z = new window.JSZip(); for (const [n, t] of files) z.file(n, t); const d = toCome() ? dayOf() : cairoDay(); keep(`CR e-mails ${d.slice(8)}-${d.slice(5, 7)}.zip`, await z.generateAsync({ type: 'blob', compression: 'DEFLATE' }), 'application/zip'); }
-    toast((files.length === 1 ? 'Open the file: Outlook shows the e-mail, press Send' : `${files.length} e-mails in one ZIP ✓ Open each one and press Send`) + goes); if ($('mails')) draw();
+    toast((files.length === 1 ? 'Open the file: Outlook shows the e-mail, press Send' : `${files.length} e-mails in one ZIP ✓ Open each one and press Send`) + goes + said[1]); if ($('mails')) draw();
   }
   // a record of what was made, so nobody asks for the same site twice, or for a person who has a TCR open. False: it is not to be made
-  async function noted(L) {
+  async function noted(L, at = 0) { // at: when they leave, 0 = at once
     try {
-      const items = L.map((v) => ({ key: v.key, site: v.site, sbc: v.sbc, cr: v.cr, name: v.name, phone: v.phone, day: v.r.day || x.day() })), r = await api('/api/admin/mails', { method: 'POST', body: { items } });
-      for (const [i, v] of L.entries()) { const m = { ...items[i], at: r.at, who: r.who, day: items[i].day || cairoDay(Date.parse(r.at) + 16 * 36e5) }; D.made.set(v.key, [m, ...(D.made.get(v.key) || [])]); D.used[v.phone] = cairoDay(r.at); for (const n of v.phone.split(' / ')) ((D.held ||= {})[n] ||= []).push([v.key, v.site, r.who]); if (by[v.r.id]) delete by[v.r.id].on; }
+      const items = L.map((v) => ({ key: v.key, site: v.site, sbc: v.sbc, cr: v.cr, name: v.name, phone: v.phone, day: v.r.day || x.day() || cairoDay(at || Date.now()) })), r = await api('/api/admin/mails', { method: 'POST', body: { items } });
+      for (const [i, v] of L.entries()) { const m = { ...items[i], at: r.at, who: r.who, day: items[i].day }; D.made.set(v.key, [m, ...(D.made.get(v.key) || [])]); D.used[v.phone] = cairoDay(r.at); for (const n of v.phone.split(' / ')) ((D.held ||= {})[n] ||= []).push([v.key, v.site, r.who]); if (by[v.r.id]) delete by[v.r.id].on; }
+      if (r.loop?.length) return [true, ` · ${x.plural(r.loop.length, 'site')} added to Excel for ${[...new Set(r.loop.map((y) => y.day))].map((d) => (d === cairoDay() ? 'today' : dayText(Date.parse(d)))).join(', ')}${r.loop.some((y) => y.ask) ? '. Choose Normal or Sharing on the E-mail loop page' : ''}`];
     } catch (e) {
       if (e.status === 409) { await read().catch(() => {}); if ($('mails')) draw(); toast(e.message, true); return false; } // somebody of the team took this person a moment ago: other names are in now, and nothing was made
       toast(`The e-mail is made, but it could not be noted here: ${e.message}`, true);
     }
-    return true;
+    return [true, ''];
   }
   // the e-mail with its table on the clipboard; a new e-mail opens with the addresses and the subject, and Ctrl+V puts it in
   async function copy(v) {
@@ -334,7 +335,7 @@ export function mailPage(x) {
     const done = async () => { await noted([v]); if ($('mails')) draw(); };
     if ($('mgo')) $('mgo').onclick = () => { done(); };
     if ($('mdl')) $('mdl').onclick = () => download([v]).catch((e) => toast(e.message, true));
-    if ($('mcp')) $('mcp').onclick = async () => { try { if (!(await noted([v]))) return; await copy(v); toast('Copied ✓ Press Ctrl+V in the new e-mail'); location.href = mailLink(v, D.set, D.me, { text: false, sep: ';' }); if ($('mails')) draw(); } catch (e) { toast(e.message, true); } };
+    if ($('mcp')) $('mcp').onclick = async () => { try { if (!(await noted([v], due()))) return; await copy(v); toast('Copied ✓ Press Ctrl+V in the new e-mail'); location.href = mailLink(v, D.set, D.me, { text: false, sep: ';' }); if ($('mails')) draw(); } catch (e) { toast(e.message, true); } };
   }
 
   // ---------- what is the same in every e-mail, my signature, the names list ----------

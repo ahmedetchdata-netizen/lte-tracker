@@ -52,6 +52,9 @@ pressed. An open page notices the new day within half a minute.
 - A site that is in both plans keeps today's owner, CR and access until its new day starts. What its next sheet says about its owner is taken then.
 - CR e-mails are kept per day: one that was made for today's plan does not count for tomorrow's. Those of tomorrow leave at 8:00 of that morning, those of
   today at once when it is past 8:00.
+- A CR e-mail made by hand on the CR e-mails page for a site that is in no plan of its day brings the site into the loop (`takeMails` in `src/loop.js`,
+  `loop.added = 2`), so the Excel file follows it. Its TCR is never sent by the loop: Excel is told to leave the row out until it finds the e-mail in Outlook.
+  The type comes from the last plan that had the site; with no such plan a person chooses it on the loop page before anybody is asked for access.
 - The e-mail loop shows today, or the day in preparation. TCRs still open from earlier days are only named on top; "Ask again today" adds them to today.
 
 The day strip and the calendar on the dashboard open any day as it was. "Overall" puts all days together: sites done out of all
@@ -160,7 +163,8 @@ Rules worth knowing:
 **Several people side by side.** An owner who uploads a plan (with a password of their own, not 1234) gets a panel of their own: their plans, history, export,
 e-mail loop and Excel key. Such a plan has `summary.who` (the login); plans without it are the office's, the admin's. The two never mix: a day can have one plan
 in each line (`LINE`, `linesOf`, `planOf` in `src/worker.js`), and in a line of one's own every site is that person's, whatever the Owner column says. Until the
-first upload an owner sees their sites in the office's plans. The owner whose sites the admin runs in the loop is the same person as the admin and uploads to the
+first upload an owner sees their sites in the office's plans. The office's plans can all be one person's as well (Settings → "Whose are the plans I upload?", setting
+`chief`): then the Owner column counts for nothing there either, no logins are made from it, and the admin's loop is that person's. The owner whose sites the admin runs in the loop is the same person as the admin and uploads to the
 office's line. The admin looks into another panel with "Plans of" (`?of=<login>`); that person's loop can only be looked at. A company that works for both sees its
 sites of both in one list. CR and access are kept once per site, and a site is in one person's loop on a day, so one TCR goes out for it. Test: `npm run test:two`.
 

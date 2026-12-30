@@ -169,7 +169,7 @@ CREATE TABLE IF NOT EXISTS loop (
   name TEXT NOT NULL DEFAULT '',
   phone TEXT NOT NULL DEFAULT '',
   sbc TEXT NOT NULL DEFAULT '',
-  added INTEGER NOT NULL DEFAULT 0,   -- 1: written in by hand, in no plan
+  added INTEGER NOT NULL DEFAULT 0,   -- 1: written in by hand, in no plan. 2: and its TCR e-mail was made by hand too
   skip INTEGER NOT NULL DEFAULT 0,    -- 1: no e-mails for this site
   share TEXT NOT NULL DEFAULT '',     -- ETS | ORG | VDF: a sharing site
   tcr TEXT NOT NULL DEFAULT '',       -- '' | later (in the Outbox) | asked | open | problem
