@@ -17,6 +17,8 @@ _PICTURE = re.compile(rb"[\s\0]ID[\s\0].*?[\s\0]EI(?=[\s\0]|$)", re.S)
 
 PATH = {b"m", b"l", b"c", b"v", b"y", b"h", b"re"}
 PAINT = {b"S", b"s", b"f", b"F", b"f*", b"B", b"B*", b"b", b"b*", b"n"}
+STATE = {b"w", b"J", b"j", b"M", b"d", b"ri", b"i", b"gs", b"cm", b"CS", b"cs", b"SC", b"SCN", b"sc", b"scn", b"G", b"g", b"RG", b"rg", b"K", b"k",
+         b"Tc", b"Tw", b"Tz", b"TL", b"Tf", b"Tr", b"Ts"}
 SHOW = {b"Tj", b"TJ", b"'", b'"'}
 # operators whose operand is the name of a resource
 NAMED = {b"Tf": "Font", b"gs": "ExtGState", b"cs": "ColorSpace", b"CS": "ColorSpace", b"scn": "Pattern", b"SCN": "Pattern",
@@ -147,13 +149,13 @@ class Shape:
 
 class Job:
     """What becomes of the things on a page. This one keeps them all as they are."""
-    text = True
+    text = True         # False: what is written goes
 
     def shape(self, shape: Shape, paint: bytes, clip: bool):
         """None: stays. Otherwise what replaces it: boxes, or lists of points to put in place of its own."""
 
     def picture(self, box: tuple):
-        """None: stays. Otherwise the boxes it goes to."""
+        """None: stays. Otherwise the boxes it goes to, or (box, xref) for another picture in its place."""
 
     def frame(self, box: tuple) -> tuple:
         """The window a drawing is seen through."""
@@ -184,6 +186,7 @@ def rewrite(pdf, data: bytes, names: Names, ctm, job: Job, deep=0) -> tuple:
     stack, clips, path, raws, clip = [], [None], [], [], b""
     point = (0.0, 0.0)
     forms = names.forms()
+    state, view = [[]], [None]      # for each open q: what was set in it, and the box through which one sees
 
     def to_page(x, y):
         return (ctm.a * x + ctm.c * y + ctm.e, ctm.b * x + ctm.d * y + ctm.f)
@@ -231,11 +234,30 @@ def rewrite(pdf, data: bytes, names: Names, ctm, job: Job, deep=0) -> tuple:
         return [Shape(p, b"".join(r), shut) for p, r in groups]
 
     def placed(old: tuple, new: list, raw: bytes):
-        """A picture drawn at other places."""
-        for x0, y0, x1, y1 in new:
-            sx, sy = (x1 - x0) / max(1e-6, old[2] - old[0]), (y1 - y0) / max(1e-6, old[3] - old[1])
-            m = ctm * pymupdf.Matrix(sx, 0, 0, sy, x0 - sx * old[0], y0 - sy * old[1]) * ~ctm
-            out.append(b"\nq " + b" ".join(f"{v:.8f}".encode() for v in m) + b" cm" + raw.rstrip() + b" Q\n")
+        """A picture drawn at other places, or another one: still over and under the same things as before."""
+        for box in new:
+            if len(box) == 2:
+                box, xref = box
+                x0, y0, x1, y1 = box
+                m = pymupdf.Matrix(x1 - x0, 0, 0, y0 - y1, x0, y1) * ~ctm
+                raw = b" /" + names.add("XObject", mupdf.pdf_new_indirect(names.raw, xref, 0)).encode() + b" Do"
+            else:
+                x0, y0, x1, y1 = box
+                sx, sy = (x1 - x0) / max(1e-6, old[2] - old[0]), (y1 - y0) / max(1e-6, old[3] - old[1])
+                m = ctm * pymupdf.Matrix(sx, 0, 0, sy, x0 - sx * old[0], y0 - sy * old[1]) * ~ctm
+            what = b" ".join(f"{v:.8f}".encode() for v in m) + b" cm" + raw.rstrip() + b" Q\n"
+            v = view[-1]
+            if v and any(a > 0.5 for a in (v[0] - x0, v[1] - y0, x1 - v[2], y1 - v[3])) and len(state) > 1:
+                # it would be cut off by the window that is open here: draw it outside and open the window again
+                out.append(b"\n" + b"Q " * (len(state) - 1) + b"q\n")
+                out.extend(r for level in state[1:] for r, cuts in level if not cuts)
+                out.append(b"\n" + what)
+                for level in state[1:]:
+                    out.append(b"\nq\n")
+                    out.extend(r for r, _ in level)
+                    out.append(b"\n")
+            else:
+                out.append(b"\nq " + what)
 
     def square() -> tuple:
         pts = [to_page(*p) for p in ((0, 0), (1, 0), (0, 1), (1, 1))]
@@ -269,6 +291,12 @@ def rewrite(pdf, data: bytes, names: Names, ctm, job: Job, deep=0) -> tuple:
             got = shapes(op != b"S")        # a fill closes its shapes by itself
             new = [job.shape(s, op, bool(clip)) for s in got]
             if clip:
+                state[-1].append((b"".join(raws) + clip + b" n ", True))
+                all_ = [s.bounds for s in got]
+                if all_:
+                    now = min(b[0] for b in all_), min(b[1] for b in all_), max(b[2] for b in all_), max(b[3] for b in all_)
+                    v = view[-1]
+                    view[-1] = (max(v[0], now[0]), max(v[1], now[1]), min(v[2], now[2]), min(v[3], now[3])) if v else now
                 boxes = [b for s, n in zip(got, new) for b in ([s.bounds] if n is None else [x if isinstance(x, tuple) else s.bounds for x in n])]
                 box = (min(b[0] for b in boxes), min(b[1] for b in boxes), max(b[2] for b in boxes), max(b[3] for b in boxes)) if boxes else None
                 # as it was before the job: what is drawn next is still in its old place
@@ -298,13 +326,21 @@ def rewrite(pdf, data: bytes, names: Names, ctm, job: Job, deep=0) -> tuple:
         if op == b"q":
             stack.append(ctm)
             clips.append(clips[-1])
+            state.append([])
+            view.append(view[-1])
         elif op == b"Q":
             if stack:
                 ctm = stack.pop()
                 clips.pop()
-        elif op == b"cm" and len(args) >= 6:
+                state.pop()
+                view.pop()
+        elif op in STATE and len(state) > 1:
+            state[-1].append((raw, False))
+        if op == b"cm" and len(args) >= 6:
             ctm = pymupdf.Matrix(*[float(a) for a in args[-6:]]) * ctm
         elif op in SHOW:
+            if not job.text:
+                continue
             seen = True
         elif op == b"Do" and args and _name(args[-1]) in forms and deep < 60:
             name = _name(args[-1])

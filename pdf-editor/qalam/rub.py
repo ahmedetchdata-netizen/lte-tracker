@@ -71,6 +71,7 @@ def lay(page, rect, data, **how) -> int:
 
 def placed(page) -> list:
     """All pictures of a page from the lowest to the topmost. own: patches made here."""
+    page.__dict__.pop("_image_info", None)      # PyMuPDF would give the pictures from before a change
     pdf, info = page.parent, page.get_image_info()
     sizes: dict = {}
     for im in page.get_images(full=True) if info else ():
@@ -112,31 +113,105 @@ def own(pdf, those: dict | None = None) -> dict:
     return those
 
 
-class Lose(content.Job):
-    """Takes one placement of a picture off a page."""
+class Place(content.Job):
+    """Takes placements of pictures off a page, moves them, or puts other pictures there."""
 
-    def __init__(self, box, nth: int):
-        self.box, self.nth, self.found = box, nth, False
+    def __init__(self, wanted: list):
+        self.wanted = wanted        # [box, how many of the same place come before it, what it becomes]
+        self.found, self.reach = 0, None
 
     def picture(self, box):
-        if self.found or max(abs(a - b) for a, b in zip(box, self.box)) > 0.5:
-            return None
-        self.nth -= 1
-        if self.nth >= 0:
-            return None
-        self.found = True
-        return []
+        hit = None
+        for w in self.wanted:
+            if w[1] < 0 or max(abs(a - b) for a, b in zip(box, w[0])) > 0.5:
+                continue
+            w[1] -= 1
+            if w[1] < 0:
+                hit = w[2]
+                self.found += 1
+                for to in hit:
+                    r = pymupdf.Rect(to[0] if len(to) == 2 else to)
+                    self.reach = self.reach | r if self.reach else r
+        return hit
+
+    def frame(self, box):
+        return tuple(pymupdf.Rect(box) | self.reach) if self.reach else box
+
+
+def put(page, what: list, job=Place) -> bool:
+    """what: [(picture, [where it goes: a box, or (box, xref) for another picture there])]. Everything stays over and under what it was."""
+    def box(i):
+        return pymupdf.Rect(0, 0, 1, 1) * pymupdf.Matrix(i["transform"])
+    all_of, wanted = [(i["number"], box(i)) for i in placed(page)], []
+    for image, to in what:
+        mine = box(image)
+        wanted.append([tuple(mine), sum(k < image["number"] and max(abs(a - b) for a, b in zip(r, mine)) <= 0.5 for k, r in all_of), to])
+    job = job(wanted)
+    content.apply(page, job)
+    return job.found == len(what)
 
 
 def take_off(page, image: dict) -> bool:
     """Remove a picture from a page. What lies under it or over it stays."""
-    def box(i):
-        return pymupdf.Rect(0, 0, 1, 1) * pymupdf.Matrix(i["transform"])
-    mine = box(image)
-    same = [i["number"] for i in placed(page) if max(abs(a - b) for a, b in zip(box(i), mine)) <= 0.5]
-    job = Lose(tuple(mine), sum(k < image["number"] for k in same))
-    content.apply(page, job)
-    return job.found
+    return put(page, [(image, [])])
+
+
+class Alone(Place):
+    """Takes everything off a page but some of its pictures."""
+    text = False
+
+    def shape(self, shape, paint, clip):
+        return None if clip else []
+
+
+def under_something(page, image: dict) -> bool:
+    """Is anything drawn over a picture, apart from what was wiped in it?"""
+    wiped = [i["rect"] for i in placed(page) if i["own"]]
+    log, seen = page.get_bboxlog(), False
+    for what, box in log if not page.rotation else ():
+        box = pymupdf.Rect(box)
+        if what == "fill-image" and max(abs(a - b) for a, b in zip(box, image["rect"])) < 1:
+            seen = True
+        elif seen and what != "ignore-text" and not (box & image["rect"]).is_empty and \
+                not any(max(abs(a - b) for a, b in zip(box, r)) < 1 for r in wiped):
+            return True
+    return False
+
+
+def scan_layers(page, pictures=None) -> set:
+    """The pictures that are one scan together, by xref: many scanners put the paper in one and the letters, cut out, in others over it."""
+    pdf, all_of = page.parent, [i for i in pictures or placed(page) if i["xref"] and not i["own"]]
+    under = next((i for i in all_of if abs(i["rect"] & page.rect) > 0.45 * abs(page.rect)), None)
+    if not under:
+        return set()
+
+    def cut(i):
+        """Letters: there or not, nothing between. That is also how a signature may be put on a page, but it is no wide strip of it."""
+        if stencil(pdf, i["xref"]) or pdf.xref_get_key(i["xref"], "Mask")[0] == "xref":
+            return True
+        kind, ref = pdf.xref_get_key(i["xref"], "SMask")
+        return kind == "xref" and i["rect"].width > 0.4 * page.rect.width and pdf.xref_get_key(int(ref.split()[0]), "BitsPerComponent")[1] == "1"
+    found = {i["xref"] for i in all_of if i["number"] > under["number"] and cut(i)}
+    return found | {under["xref"]} if found else set()
+
+
+def stencil(pdf, xref: int) -> bool:
+    """A picture without colours of its own: the page says in which colour it is painted."""
+    return pdf.xref_get_key(xref, "ImageMask")[1] == "true"
+
+
+def seen_alone(page, image: dict, layers=()) -> pymupdf.Pixmap:
+    """A picture as the page shows it, without anything else that is there. layers: those that belong to it, with what was wiped in them."""
+    tmp = pymupdf.open()
+    tmp.insert_pdf(page.parent, from_page=page.number, to_page=page.number, annots=False, widgets=False, links=False)
+    q = tmp[0]
+    all_of = list(zip(placed(page), placed(q)))
+    kept = [new for old, new in all_of if old["number"] == image["number"] or layers and (old["xref"] in layers or old["own"])]
+    put(q, [(new, []) for _, new in all_of if new not in kept], Alone)
+    fine = min(8.0, max([2.0, *(i["width"] / max(1.0, i["rect"].width) for i in kept)]))
+    px = tmp[0].get_pixmap(matrix=pymupdf.Matrix(fine, fine), clip=image["rect"], alpha=not layers, colorspace=pymupdf.csRGB)
+    tmp.close()
+    return px
 
 
 def on_top(page, image: dict) -> list:
@@ -759,6 +834,8 @@ def _from_picture(page, g: Grid, window: tuple, todo: np.ndarray, fill: np.ndarr
         return
     im, pdf = all_of[-1], page.parent
     if abs(im["rect"] & page.rect) > 0.45 * abs(page.rect):     # the scan itself: written again it would grow many times over
+        return
+    if im["xref"] in scan_layers(page):       # under the letters of such a scan their shadow is left in the paper
         return
     if sum(p["xref"] == im["xref"] for p in placed(page)) > 1 or \
             any(x[0] == im["xref"] for p in pdf if p.number != page.number for x in p.get_images(full=True)):

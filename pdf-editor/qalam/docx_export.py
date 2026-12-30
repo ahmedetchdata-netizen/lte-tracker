@@ -83,6 +83,12 @@ def _rows(lines: list) -> list:
     return out + ([(row, True)] if row else [])
 
 
+def _pictures(all_of: list) -> list:
+    """A scan in layers counts as one picture: the first of them, which is given out with the others in it."""
+    layers = [im for im in all_of if im["layer"]]
+    return [im for im in all_of if not im["layer"] or im is layers[0]]
+
+
 def export(doc, pages: list, path: str):
     out = Docx()
     sec = out.sections[0]
@@ -100,7 +106,7 @@ def export(doc, pages: list, path: str):
         items += [(t.rect.y0, "table", t) for t in tables]
         scanned = any(ln.hidden for ln in lines)
         if not scanned:      # with OCR text the picture of the page is not wanted
-            items += [(im["rect"].y0, "image", im) for im in doc.images(n)]
+            items += [(im["rect"].y0, "image", im) for im in _pictures(doc.images(n))]
         items.sort(key=lambda t: t[0])
         for _, kind, it in items:
             if kind == "table":

@@ -813,8 +813,12 @@ class Document(CellEdits):
     # ------------------------------------------------------------ images
 
     def images(self, n: int) -> list:
-        """The pictures on a page that can be taken hold of."""
-        return [i for i in rub.placed(self.pdf[n]) if i["xref"] and not i["own"] and i["rect"].width > 3 and i["rect"].height > 3]
+        """The pictures on a page. ground: the page itself, or a part of it: a scan in one or several layers, a picture as large as the page."""
+        page = self.pdf[n]
+        out = [i for i in rub.placed(page) if i["xref"] and not i["own"] and i["rect"].width > 3 and i["rect"].height > 3]
+        layers = rub.scan_layers(page, out) if len(out) > 1 else ()
+        out = [{**i, "layer": self._whole_scan(page, i, layers)} for i in out]
+        return [{**i, "ground": i["layer"] or abs(i["rect"] & page.rect) > 0.75 * abs(page.rect)} for i in out]
 
     def image_bytes(self, xref: int):
         """-> (bytes, extension), transparency included"""
@@ -838,27 +842,47 @@ class Document(CellEdits):
             return to_png(np.dstack([a, m[..., 0]])), "png"
         return px.tobytes("png"), "png"
 
-    def _erase_image(self, page, image: dict):
-        """Drop one placement of an image; what lies under it or over it stays, but not what was wiped or changed in it."""
-        for i in reversed(rub.on_top(page, image)):
-            if i["rect"] in image["rect"] + (-0.5, -0.5, 0.5, 0.5):
-                rub.take_off(page, i)
-        if not rub.take_off(page, image):
+    @staticmethod
+    def _whole_scan(page, image: dict, layers: set) -> bool:
+        """Does this picture stand for a whole scan in layers? A small one of them, like a stamp, is a thing of its own."""
+        r = image["rect"] & page.rect
+        return image["xref"] in layers and (r.width > 0.4 * page.rect.width or abs(r) > 0.1 * abs(page.rect))
+
+    @staticmethod
+    def _goes_with(page, image: dict) -> list:
+        """What goes with a picture: the other layers of a scan, and what was wiped or changed in it."""
+        all_of, r = rub.placed(page), image["rect"] + (-0.5, -0.5, 0.5, 0.5)
+        layers = rub.scan_layers(page, all_of)
+        if Document._whole_scan(page, image, layers):
+            return [i for i in all_of if i["number"] != image["number"] and (i["xref"] in layers or i["own"] and i["rect"] in r)]
+        return [i for i in rub.on_top(page, image) if i["rect"] in r]
+
+    @staticmethod
+    def _settle(page, what: list):
+        if not rub.put(page, what):
             raise ValueError("this picture is drawn in a way that cannot be changed")
 
     def move_image(self, n: int, image: dict, rect):
+        """Move or resize a picture. It stays under what was over it: the letters of a page are often drawn over its paper."""
         with self.edit("image"):
-            page = self._page(n)
-            data = self.seen_image(n, image)
-            self._erase_image(page, image)
-            rub.show(page, pymupdf.Rect(rect), data)
+            page, a, b = self._page(n), image["rect"], pymupdf.Rect(rect)
+            if not (self._whole_scan(page, image, rub.scan_layers(page)) or rub.stencil(self.pdf, image["xref"]) or rub.under_something(page, image)):
+                data = self.seen_image(n, image)        # nothing lies over it, and so it stays wherever it goes
+                self._settle(page, [(i, []) for i in [image, *self._goes_with(page, image)]])
+                rub.show(page, b, data)
+                return
+            kx, ky = b.width / a.width, b.height / a.height
+            self._settle(page, [(i, [(b.x0 + (r.x0 - a.x0) * kx, b.y0 + (r.y0 - a.y0) * ky, b.x0 + (r.x1 - a.x0) * kx, b.y0 + (r.y1 - a.y0) * ky)])
+                             for i in [image, *self._goes_with(page, image)] for r in [i["rect"]]])
 
-    def swap_image(self, n: int, image: dict, data: bytes, rect=None):
+    def swap_image(self, n: int, image: dict, data: bytes, rect=None, **how):
         """Put other pixels in the place of an image."""
         with self.edit("image"):
             page = self._page(n)
-            self._erase_image(page, image)
-            rub.show(page, pymupdf.Rect(rect or image["rect"]), data)
+            gone = self._goes_with(page, image)
+            xref = rub.show(page, pymupdf.Rect(rect or image["rect"]), data, **how)
+            new = rub.placed(page)[-1]
+            self._settle(page, [(image, [(tuple(new["rect"]), xref)]), *((i, []) for i in gone), (new, [])])
 
     def seen_image(self, n: int, image: dict) -> bytes:
         """The picture upright, as it appears on the page: with what was wiped or changed in it."""
@@ -866,7 +890,13 @@ class Document(CellEdits):
             data = self.image_bytes(i["xref"])[0]
             a, b, c, d, _, _ = i["transform"]
             return data if abs(b) < 1e-3 and abs(c) < 1e-3 and a > 0 and d > 0 else _oriented(data, a, b, c, d)
-        data, patches = upright(image), rub.on_top(self.pdf[n], image)
+        page = self.pdf[n]
+        layers = rub.scan_layers(page)
+        whole = self._whole_scan(page, image, layers)
+        if whole or rub.stencil(self.pdf, image["xref"]):
+            px = rub.seen_alone(page, image, layers if whole else ())
+            return px.tobytes("jpeg", jpg_quality=95) if whole and px.width * px.height > 3_000_000 else px.tobytes("png")
+        data, patches = upright(image), rub.on_top(page, image)
         if not patches:
             return data
         from PySide6.QtCore import QRectF
@@ -937,13 +967,11 @@ class Document(CellEdits):
 
     def delete_image(self, n: int, image: dict):
         with self.edit("image"):
-            self._erase_image(self._page(n), image)
+            page = self._page(n)
+            self._settle(page, [(i, []) for i in [image, *self._goes_with(page, image)]])
 
     def replace_image(self, n: int, image: dict, path: str):
-        with self.edit("image"):
-            page = self._page(n)
-            self._erase_image(page, image)
-            rub.show(page, image["rect"], _image_stream(path), keep_proportion=True)
+        self.swap_image(n, image, _image_stream(path), keep_proportion=True)
 
     def add_image(self, n: int, rect, source):
         """source: a path or encoded image bytes"""

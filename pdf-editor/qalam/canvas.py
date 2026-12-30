@@ -648,6 +648,11 @@ class Canvas(Picking, Erasing, QAbstractScrollArea):
                     best = (d, ln)
         return best[1] if best else None
 
+    def _is_page(self, n, im) -> bool:
+        """Is this picture the page itself? Nobody means it by a click or a drag: `select_ground` is for that."""
+        page = self.doc.pdf[n].rect
+        return im["ground"] or self.is_scan(n) and abs(im["rect"] & page) > 0.45 * abs(page)
+
     def _object_at(self, n, pt):
         """What the pointer would grab, topmost first."""
         for w in self.widgets(n):
@@ -661,10 +666,8 @@ class Canvas(Picking, Erasing, QAbstractScrollArea):
         if ln:
             return {"kind": "line", "page": n, "rect": ln.rect, "line": ln}
         for im in reversed(self.images(n)):
-            r = im["rect"]
-            page = self.doc.pdf[n].rect
-            if pt in r and not (self.is_scan(n) and (r & page).get_area() > 0.45 * page.get_area()):
-                return {"kind": "image", "page": n, "rect": r, "image": im}
+            if pt in im["rect"] and not self._is_page(n, im):
+                return {"kind": "image", "page": n, "rect": im["rect"], "image": im}
         cell = self._cell_at(n, pt)
         if cell:
             return {"kind": "cell", "page": n, "rect": cell[1].rect, "cell": cell}
@@ -721,6 +724,19 @@ class Canvas(Picking, Erasing, QAbstractScrollArea):
             self._start_text(n, pt)
         else:
             self._smart_press(n, pt, pos, e.modifiers())
+        self.viewport().update()
+
+    def select_ground(self):
+        """Take hold of the picture that is the page."""
+        n = self.current
+        im = next((i for i in self.images(n) if self._is_page(n, i)), None)
+        self.set_tool("smart")
+        self.clear_selection()
+        if not im:
+            self.message.emit(L("الصفحة دي مش صورة", "This page is not a picture"))
+            return
+        self.sel = {"kind": "image", "page": n, "rect": im["rect"], "image": im}
+        self._show_bar()
         self.viewport().update()
 
     def _smart_press(self, n, pt, pos, mods):
@@ -924,7 +940,7 @@ class Canvas(Picking, Erasing, QAbstractScrollArea):
         n, r = s["page"], d["rect"]
         if s["kind"] == "image":
             if self.run(self.doc.move_image, n, s["image"], r):
-                self._select_image_at(n, r)
+                self._select_image_at(n, r, s["image"]["xref"])
         elif s["kind"] == "annot":
             self.run(self.doc.move_annot, n, s["annot"]["xref"], r)
         elif s["kind"] == "block":
@@ -935,8 +951,9 @@ class Canvas(Picking, Erasing, QAbstractScrollArea):
                     self.doc.move_words(n, self._real(n, s["spans"]), shift)
             self.run(go)
 
-    def _select_image_at(self, n, r):
+    def _select_image_at(self, n, r, xref=0):
         same = [i for i in self.images(n) if max(abs(a - b) for a, b in zip(i["rect"], r)) < 2]
+        same = [i for i in same if i["xref"] == xref] or same
         if same:
             self.sel = {"kind": "image", "page": n, "rect": same[-1]["rect"], "image": same[-1]}
             self._show_bar()

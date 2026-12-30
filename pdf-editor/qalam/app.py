@@ -1768,6 +1768,7 @@ class Window(QMainWindow):
             add("file-down", "احفظ باسم", "Save as", self.save_as, "حفظ نسخة")
             add("type", "اكتب نص", "Add text", lambda: u("text"), "كتابة اضافة كلام")
             add("image", "ضيف صورة", "Add picture", self.add_picture, "اضافة")
+            add("image", "امسك صورة الصفحة نفسها", "Select the page picture", v.canvas.select_ground, "خلفية اسكان background scan")
             add("signature", "امضِ على الملف", "Sign", self.sign, "توقيع امضاء signature")
             add("stamp", "ختم خاص", "Custom stamp", self.own_stamp)
             add("scan-text", "اقرأ النص OCR", "Recognise text (OCR)", self.ocr_document, "اسكان سكان scan قراءة")
