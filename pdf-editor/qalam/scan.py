@@ -262,11 +262,15 @@ class Lifted:
         return None if self._paper is None else -self._paper if self._light else self._paper
 
     @cached_property
-    def cover(self) -> bytes:
-        """Clean paper to put over the words."""
+    def clean_paper(self) -> np.ndarray:
+        """Clean paper to put over the words, with how much it covers."""
         fill = np.clip(self._ground + (0 if self._paper is None else self._paper), 0, 255)
         soft = _soften(_soften(_spread(self._words, 6))) * 255 * (1 - _soften(_spread(self._rule, 2)))
-        return to_png(np.dstack([255 - fill if self._light else fill, soft]))
+        return np.dstack([255 - fill if self._light else fill, soft])
+
+    @cached_property
+    def cover(self) -> bytes:
+        return to_png(self.clean_paper)
 
     @cached_property
     def ink(self) -> bytes:

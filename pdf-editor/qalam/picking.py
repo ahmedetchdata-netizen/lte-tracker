@@ -323,7 +323,8 @@ class Picking:
             def go():
                 with self.doc.edit("delete text"):
                     self.doc.delete_words(n, self._real(n, s["spans"]))
-            self.run(go)
+            if self.run(go) and not any(ln.hidden for ln in self.doc.lines(n)):
+                self._forget_live(n, None)      # that was the last of them: what was read before is not there any more
 
     def select_all(self):
         n = self.current

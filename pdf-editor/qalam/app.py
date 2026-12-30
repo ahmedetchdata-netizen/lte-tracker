@@ -46,7 +46,7 @@ STEP_NAMES = {
     "images": ("إضافة صور", "Add pictures"), "watermark": ("علامة مائية", "Watermark"), "header": ("رأس وتذييل", "Header and footer"),
     "background": ("خلفية", "Background"), "bookmarks": ("فهرس", "Bookmarks"), "metadata": ("بيانات الملف", "Properties"),
     "attachment": ("مرفق", "Attachment"), "sanitize": ("تنظيف البيانات المخفية", "Remove hidden data"), "protect": ("حماية", "Protection"),
-    "compress": ("ضغط", "Compress"), "OCR": ("قراءة النص OCR", "Recognise text"), "clean scan": ("تنظيف الاسكان", "Clean scan"),
+    "compress": ("ضغط", "Compress"), "OCR": ("قراءة النص OCR", "Recognise text"), "apart": ("فك الكلام عن الورقة", "Text taken apart"), "bare paper": ("الورقة من غير كلام", "Paper without text"), "clean scan": ("تنظيف الاسكان", "Clean scan"),
     "replace": ("استبدال", "Replace"), "delete text": ("مسح نص", "Delete text"), "flatten": ("تثبيت", "Flatten"),
 }
 
@@ -491,9 +491,9 @@ class DocView(QWidget):
                 QTimer.singleShot(0, lambda: step(i))
                 return
             if scans:
-                self.tip("scan", L("الملف ده اسكان، والكلام اللي فيه بيتقرا لوحده وإنت بتتصفح: حدد وانسخ وعدّل عادي.",
-                                   "This is a scan. Its text is read as you browse: select, copy and edit it normally."),
-                         L("اقرأ كل الصفحات واحفظ النص في الملف", "Read all pages into the file"), self.win.ocr_document)
+                self.tip("scan", L("الملف ده اسكان، والكلام اللي فيه بيتقرا لوحده وإنت بتتصفح: حدد وانسخ وعدّل عادي. وعشان تمسح وتحرك وتكتب براحتك، فك الكلام عن الورقة.",
+                                   "This is a scan. Its text is read as you browse: select, copy and edit it. To erase, move and write freely, take the text apart from the paper."),
+                         L("فك الكلام", "Take the text apart"), self.win.take_apart)
                 self.tip("clean", L("تحب أعدل ميل الصفحات وأشيل الضل وأبيّض الورق؟", "Straighten the pages, remove shadows and whiten the paper?"),
                          L("نضّف الاسكان", "Clean the scan"), self.win.clean_scan)
             if blanks and d.version == 0 and len(blanks) < len(d):
@@ -798,7 +798,10 @@ class Window(QMainWindow):
             ("paint-bucket", L("غطّي بلون الورقة", "Cover with the paper colour"), lambda: u("whiteout"))]))
         row.addWidget(t("scan-text", "OCR", "", menu=[
             ("scan-text", L("اقرأ الملف كله وخليه قابل للبحث…", "Read the whole document, make it searchable…"), self.ocr_document),
-            ("scan", L("اقرأ منطقة وانسخها", "Read an area"), lambda: u("snip")),
+            ("scan", L("اقرأ منطقة وانسخها", "Read an area"), lambda: u("snip")), None,
+            ("layers", L("فك الكلام عن الورقة: امسح وحرّك واكتب…", "Take the text apart: erase, move, write…"), self.take_apart),
+            ("file", L("سيب الورقة بس، من غير كلام…", "Keep the paper only, without text…"), lambda: self.take_apart(bare=True)),
+            ("square", L("أظهر أو اخفي مربعات الكلام", "Show or hide the frames of words"), lambda: self.go(lambda v: v.canvas.show_frames())), None,
             ("wand-sparkles", L("نضّف الاسكان: ميل وضل وورق أصفر", "Clean the scan: tilt, shadows, yellow paper"), self.clean_scan)]))
         row.addWidget(t("files", L("الصفحات", "Pages"), "", menu=[
             ("file-plus", L("صفحة فاضية", "Blank page"), lambda: self.go(lambda v: v.canvas.run(v.doc.insert_blank, v.canvas.current + 1))),
@@ -1578,6 +1581,91 @@ class Window(QMainWindow):
                 self._progress()
         self.go(f)
 
+    def take_apart(self, bare=False):
+        """Read a scan if need be, then part its words from the paper. bare: and take them away."""
+        def f(v):
+            c = v.canvas
+            if self.job:
+                self.toast.say(L("فيه قراءة شغالة دلوقتي", "Recognition is already running"))
+                return
+            c.commit_editor()
+            pages = [c.current]
+            if len(v.doc) > 1:
+                r = ask(self, L("الورقة بس", "The paper only") if bare else L("فك الكلام عن الورقة", "Take the text apart"),
+                        [("pages", L("الصفحات", "Pages"), "pages", str(c.current + 1))], L("ابدأ", "Start"),
+                        L("الكلام بيتقرا الأول لو لسه، وبعدين بيتشال من على الورقة. تقدر ترجع بـ Ctrl+Z.", "The text is read first if need be, then taken off the paper. Ctrl+Z undoes it.") if bare else
+                        L("الكلام بيتقرا الأول لو لسه. بعدها كل كلمة تتمسح أو تتحرك لوحدها، والورقة تحتها تفضل سليمة.",
+                          "The text is read first if need be. Each word can then be erased or moved by itself, and the paper under it stays whole."), self._bad_pages(v))
+                if not r:
+                    return
+                pages = parse_pages(r["pages"], len(v.doc))
+            pages = [n for n in pages if c.has_ground(n)]
+            if not pages:
+                self.toast.say(L("الصفحة دي مش اسكان: الكلام اللي فيها بيتعدل ويتمسح على طول", "This is no scan: its text can be edited and deleted as it is"), 4000)
+                return
+
+            go, after = self._parting(v, pages, bare)
+            unread = [n for n in pages if not any(ln.hidden for ln in v.doc.lines(n))]
+            if unread:
+                self._read(v, unread, "ara+eng", then=go, after=after)
+                return
+            with ui.busy():
+                ok = c.run(self._apart_step, v, go)
+            self._progress()
+            if ok:
+                after()
+        self.go(f)
+
+    def _parting(self, v, pages: list, bare: bool) -> tuple:
+        """(what parts words from their paper, what is said when that is done)"""
+        c = v.canvas
+        keys = {c.key(n) for n in pages}
+
+        def now() -> list:
+            """Pages may have been moved or deleted while they were read."""
+            return [n for n in range(len(v.doc)) if c.key(n) in keys]
+
+        def go():
+            """Inside the same step as the reading: one Ctrl+Z takes back both."""
+            for i, n in enumerate(now()):
+                def tick(k, of, i=i):
+                    self._progress(i * of + k, len(pages) * of, L(f"بفك الكلام في صفحة {i + 1} من {len(pages)}", f"Taking apart page {i + 1} of {len(pages)}"))
+                    QApplication.processEvents(QEXCLUDE)
+                (v.doc.bare_paper if bare else v.doc.take_apart)(n, tick)
+
+        def after():
+            self._progress()
+            done = [n for n in now() if c.is_apart(n)]
+            if bare:
+                v.untip("apart")
+                for n in now():
+                    c._forget_live(n, None)
+                self.toast.say(L("الكلام اتشال والورقة فضلت. Ctrl+Z يرجعه", "The text is off, the paper stays. Ctrl+Z brings it back"), 4000)
+            elif done:
+                for key in ("scan", "clean", "apart"):
+                    v.untip(key)
+                v.tip("apart", L("الكلام اتفك عن الورقة: دوس على كلمة وامسحها بـ Del أو اسحبها، أو دبل كليك واكتب مكانها. والممحاة بتمسح الكلام بس.",
+                                 "The text is apart from its paper: click a word and press Del or drag it, or double-click to write in its place. The eraser takes letters only."),
+                      L("امسح كل الكلام", "Erase all the text"), lambda: self._bare(v, now()))
+            else:
+                self.toast.say(L("مفيش كلام اتقرا في الصفحة دي", "No text could be read on this page"), 4000)
+        return go, after
+
+    @staticmethod
+    def _apart_step(v, go):
+        with v.doc.edit("apart"):
+            go()
+
+    @staticmethod
+    def _bare(v, pages):
+        def go():
+            with v.doc.edit("bare paper"):
+                for n in pages:
+                    v.doc.bare_paper(n)
+        if v.canvas.run(go):
+            for n in pages:
+                v.canvas._forget_live(n, None)
+
     def ocr_document(self):
         def f(v):
             if self.job:
@@ -1586,7 +1674,9 @@ class Window(QMainWindow):
             scans = [n for n in range(len(v.doc)) if v.canvas.is_scan(n)]
             r = self._ask_pages(v, L("قراءة النص OCR", "Recognise text"), [
                 ("lang", L("اللغة", "Language"), "choice", "ara+eng", [("ara+eng", L("عربي وإنجليزي", "Arabic and English")), ("ara", L("عربي بس", "Arabic only")), ("eng", L("إنجليزي بس", "English only"))]),
-                ("only", L("صفحات الاسكان بس", "Scanned pages only"), "check", bool(scans)), ("show", L("وريني النص في الآخر", "Show me the text afterwards"), "check", True)],
+                ("only", L("صفحات الاسكان بس", "Scanned pages only"), "check", bool(scans)),
+                ("apart", L("فك الكلام عن الورقة عشان تمسحه وتحركه", "Take the text apart, to erase and move it"), "check",
+                 settings().value("apart", "1") == "1" and 0 < len(scans) <= 10), ("show", L("وريني النص في الآخر", "Show me the text afterwards"), "check", True)],
                 L("ابدأ", "Start"), L("بعد القراءة تقدر تبحث وتنسخ وتعدّل، والنص بيتحفظ جوه الملف. كله على جهازك.",
                                      "You can then search, copy and edit, and the text is stored in the file. All on this computer."))
             if not r:
@@ -1596,15 +1686,23 @@ class Window(QMainWindow):
                 self.toast.say(L("مفيش صفحات اسكان في اللي اخترته", "No scanned pages in that range"))
                 return
             v.canvas.commit_editor()
-            v.untip("scan")
-            keys = {v.canvas.key(n): n for n in pages}
-            self.job = {"view": v, "keys": keys, "got": {}, "total": len(pages), "show": r["show"], "start": time.time(), "lang": r["lang"], "queue": list(keys.items()), "failed": 0}
-            for k in list(keys):
-                if v.canvas.live.get(k) and r["lang"] == "ara+eng":
-                    self.job["got"][k] = v.canvas.live[k]
-            self.job["queue"] = [(k, n) for k, n in self.job["queue"] if k not in self.job["got"]]
-            self._feed()
+            if 0 < len(scans) <= 10:
+                settings().setValue("apart", "1" if r["apart"] else "0")
+            parted = [n for n in pages if v.canvas.has_ground(n)] if r["apart"] else []
+            self._read(v, pages, r["lang"], r["show"], *(self._parting(v, parted, False) if parted else ()))
         self.go(f)
+
+    def _read(self, v, pages: list, lang: str, show=False, then=None, after=None):
+        """Recognise pages one after another. then: what else to do in the same step, after: when that is done."""
+        v.untip("scan")
+        keys = {v.canvas.key(n): n for n in pages}
+        self.job = {"view": v, "keys": keys, "got": {}, "total": len(pages), "show": show, "start": time.time(), "lang": lang, "queue": list(keys.items()),
+                    "failed": 0, "then": then, "after": after}
+        for k in list(keys):
+            if v.canvas.live.get(k) and lang == "ara+eng":
+                self.job["got"][k] = v.canvas.live[k]
+        self.job["queue"] = [(k, n) for k, n in self.job["queue"] if k not in self.job["got"]]
+        self._feed()
 
     def _feed(self):
         """Hand pages over one at a time: the interface stays responsive."""
@@ -1637,10 +1735,22 @@ class Window(QMainWindow):
         got = sorted((where[k], r) for k, r in j["got"].items() if k in where)
 
         def put():
-            with v.doc.edit("OCR"):
+            with v.doc.edit("apart" if j["then"] else "OCR"):
                 for n, r in got:
                     v.doc.apply_ocr(n, r)
-        if got and v.canvas.run(put):
+                if j["then"]:
+                    j["then"]()
+        if j["then"] and got:
+            with ui.busy():
+                ok = v.canvas.run(put)
+            self._progress()
+            if ok:
+                j["after"]()
+                if j["failed"]:
+                    self.toast.say(L(f"{j['failed']} صفحة متقرتش", f"{j['failed']} pages could not be read"), 5000)
+                if j["show"]:
+                    TextDialog(self, [r for _, r in got]).exec()
+        elif got and v.canvas.run(put):
             text = [r for _, r in got]
             if j["failed"]:
                 self.toast.say(L(f"{j['failed']} صفحة متقرتش", f"{j['failed']} pages could not be read"), 5000)
@@ -1773,6 +1883,9 @@ class Window(QMainWindow):
             add("stamp", "ختم خاص", "Custom stamp", self.own_stamp)
             add("scan-text", "اقرأ النص OCR", "Recognise text (OCR)", self.ocr_document, "اسكان سكان scan قراءة")
             add("scan", "اقرأ منطقة وانسخها", "Read an area", lambda: u("snip"), "ocr")
+            add("layers", "فك الكلام عن الورقة", "Take the text apart", self.take_apart, "تفكيك فصل مسح كتابة ocr اسكان scan separate")
+            add("file", "سيب الورقة بس من غير كلام", "Keep the paper only", lambda: self.take_apart(bare=True), "خلفية امسح كل الكلام فاضية blank erase text")
+            add("square", "أظهر أو اخفي مربعات الكلام", "Show or hide the frames of words", v.canvas.show_frames, "اطار حدود")
             add("table", "انسخ جدول لـ Excel", "Copy table to Excel", lambda: u("table"), "اكسل")
             add("grid-2x2-plus", "جدول جديد", "New table", lambda: u("new_table"), "صفوف اعمدة خانات جداول")
             for ic, ar, en in v.canvas.TABLE_EDITS:

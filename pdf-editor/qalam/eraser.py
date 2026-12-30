@@ -92,6 +92,9 @@ class Erasing:
             self.b_round.setChecked(self.rub_round)
             self.b_round.toggled.connect(self._set_round)
             bar.sep()
+            self.b_words = bar.add("type", L("بيمسح الكلام بس، والورقة والجداول اللي تحته بتفضل زي ما هي", "Takes letters only: the paper and the lines under them stay"),
+                                   None, L("الكلام بس", "Letters only"), checkable=True, size=16)
+            self.b_words.setChecked(True)
             self.b_pixels = bar.add("zoom-in", L("ادخل على البيكسلز: دوس هنا وبعدين دوس على المكان", "Down to the pixels: click here, then click the place"),
                                     self.to_pixels, L("البيكسلز", "Pixels"), size=16)
             bar.add("check", L("خلصت (Esc)", "Done (Esc)"), lambda: self.set_tool("smart"), color=C("accent"))
@@ -122,6 +125,7 @@ class Erasing:
 
     def _place_strip(self):
         if self.strip and self.tool == "eraser":
+            self.b_words.setVisible(self.is_apart(self.current))
             self.strip.adjustSize()
             self.strip.move(max(6, (self.viewport().width() - self.strip.width()) // 2), 10)
             self.strip.show()
@@ -238,7 +242,7 @@ class Erasing:
     def _finish_rub(self, d):
         n, stroke = d["page"], d["stroke"]
         self._rubbed_to = n, self._last_point(stroke)
-        got = self.run(self.doc.rub, n, stroke)
+        got = self.run(self.doc.rub, n, stroke, self.is_apart(n) and self.b_words.isChecked())
         if not got:
             return
         self._forget_live(n, got)
@@ -375,14 +379,14 @@ class Erasing:
     # ------------------------------------------------------------ recognised words that are gone
 
     def _forget_live(self, n, got):
-        """A word that was read from the picture and then rubbed out is not offered any more, until that is undone."""
+        """A word that was read from the picture and then rubbed out is not offered any more, until that is undone. got: None for all."""
         result = self.live.get(self.key(n))
         if not result:
             return
         w, h = self.doc.size(n)
         kx, ky = w / result.width, h / result.height
         gone = {id(x) for ln in result.lines for x in ln.words
-                if got.took(pymupdf.Rect(x.x * kx, x.y * ky, (x.x + x.w) * kx, (x.y + x.h) * ky), 0.08)}
+                if got is None or got.took(pymupdf.Rect(x.x * kx, x.y * ky, (x.x + x.w) * kx, (x.y + x.h) * ky), 0.08)}
         if gone:
             self.lost.append((self.doc.history()[1], self.key(n), gone))
             self.cache = {k: v for k, v in self.cache.items() if k[1] not in ("lines", "paras")}

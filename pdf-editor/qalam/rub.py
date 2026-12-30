@@ -69,14 +69,39 @@ def lay(page, rect, data, **how) -> int:
     return xref
 
 
+def word(pdf, alpha: np.ndarray, colour: np.ndarray) -> int:
+    """A picture of a word. It belongs to the page like a patch does, but can be taken off it by itself."""
+    h, w = alpha.shape
+    rgb = np.empty((h, w, 3), np.uint8)
+    rgb[:] = np.clip(colour, 0, 255)
+    xrefs = []
+    for data, space, more in ((alpha, "DeviceGray", ""), (rgb, "DeviceRGB", "/%s/Word" % OWN)):
+        x = pdf.get_new_xref()
+        pdf.update_object(x, f"<</Type/XObject/Subtype/Image/Width {w}/Height {h}/BitsPerComponent 8/ColorSpace/{space}{more}>>")
+        pdf.update_stream(x, data.tobytes(), new=True, compress=True)
+        xrefs.append(x)
+    pdf.xref_set_key(xrefs[1], "SMask", f"{xrefs[0]} 0 R")
+    return xrefs[1]
+
+
+def is_word(pdf, xref: int) -> bool:
+    return pdf.xref_get_key(xref, OWN)[1] == "/Word"
+
+
+def is_apart(page) -> bool:
+    """Are the words of this scan apart from their paper?"""
+    return any(is_word(page.parent, x[0]) for x in page.get_images(full=True))
+
+
 def placed(page) -> list:
-    """All pictures of a page from the lowest to the topmost. own: patches made here."""
+    """All pictures of a page from the lowest to the topmost. own: patches made here. word: those that are words of a scan taken apart."""
     page.__dict__.pop("_image_info", None)      # PyMuPDF would give the pictures from before a change
     pdf, info = page.parent, page.get_image_info()
     sizes: dict = {}
     for im in page.get_images(full=True) if info else ():
         sizes.setdefault((im[2], im[3]), set()).add(im[0])
-    ours = {x for xs in sizes.values() for x in xs if pdf.xref_get_key(x, OWN)[0] != "null"}
+    marks = {x: pdf.xref_get_key(x, OWN)[1] for xs in sizes.values() for x in xs}
+    ours = {x for x, m in marks.items() if m != "null"}
     order = _patches(page, sizes, info, ours) if any(len(xs) > 1 and xs <= ours for xs in sizes.values()) else {}
     # which picture is which is worked out from its pixels only where sizes do not tell: that takes long
     if any(len(xs) > 1 and not xs <= ours for xs in (sizes.get((i["width"], i["height"]), ()) for i in info)):
@@ -86,7 +111,7 @@ def placed(page) -> list:
         xs = sizes.get((i["width"], i["height"]), ())
         xref = order.get(k, 0) or i.get("xref", 0) or (min(xs) if xs and (len(xs) == 1 or xs <= ours) else 0)
         out.append({"xref": xref, "rect": pymupdf.Rect(i["bbox"]) * turn, "transform": tuple(pymupdf.Matrix(i["transform"]) * turn), "number": i["number"],
-                    "width": i["width"], "height": i["height"], "own": xref in ours})
+                    "width": i["width"], "height": i["height"], "own": xref in ours, "word": marks.get(xref) == "/Word"})
     return out
 
 
@@ -101,15 +126,15 @@ def _patches(page, sizes: dict, info: list, ours: set) -> dict:
 
 
 def own(pdf, those: dict | None = None) -> dict:
-    """Which pictures of a file are patches, as {page: places in the order of drawing}; or mark those as such."""
+    """Which pictures of a file are patches, as {page: {place in the order of drawing: is it a word}}; or mark those as such."""
     if those is None:
-        return {p.number: [k for k, i in enumerate(placed(p)) if i["own"]] for p in pdf
+        return {p.number: {k: i["word"] for k, i in enumerate(placed(p)) if i["own"]} for p in pdf
                 if any(pdf.xref_get_key(x[0], OWN)[0] != "null" for x in p.get_images(full=True))}
     for n, ks in those.items():
         now = placed(pdf[n])
-        for k in ks:
+        for k, is_one in ks.items():
             if k < len(now) and now[k]["xref"]:
-                pdf.xref_set_key(now[k]["xref"], OWN, "true")
+                pdf.xref_set_key(now[k]["xref"], OWN, "/Word" if is_one else "true")
     return those
 
 
@@ -200,14 +225,18 @@ def stencil(pdf, xref: int) -> bool:
     return pdf.xref_get_key(xref, "ImageMask")[1] == "true"
 
 
+def only(page, pictures: list) -> pymupdf.Document:
+    """A copy of a page with nothing on it but these pictures."""
+    tmp, keep = pymupdf.open(), {i["number"] for i in pictures}
+    tmp.insert_pdf(page.parent, from_page=page.number, to_page=page.number, annots=False, widgets=False, links=False)
+    put(tmp[0], [(new, []) for old, new in zip(placed(page), placed(tmp[0])) if old["number"] not in keep], Alone)
+    return tmp
+
+
 def seen_alone(page, image: dict, layers=()) -> pymupdf.Pixmap:
     """A picture as the page shows it, without anything else that is there. layers: those that belong to it, with what was wiped in them."""
-    tmp = pymupdf.open()
-    tmp.insert_pdf(page.parent, from_page=page.number, to_page=page.number, annots=False, widgets=False, links=False)
-    q = tmp[0]
-    all_of = list(zip(placed(page), placed(q)))
-    kept = [new for old, new in all_of if old["number"] == image["number"] or layers and (old["xref"] in layers or old["own"])]
-    put(q, [(new, []) for _, new in all_of if new not in kept], Alone)
+    kept = [i for i in placed(page) if i["number"] == image["number"] or layers and (i["xref"] in layers or i["own"])]
+    tmp = only(page, kept)
     fine = min(8.0, max([2.0, *(i["width"] / max(1.0, i["rect"].width) for i in kept)]))
     px = tmp[0].get_pixmap(matrix=pymupdf.Matrix(fine, fine), clip=image["rect"], alpha=not layers, colorspace=pymupdf.csRGB)
     tmp.close()
@@ -844,6 +873,14 @@ def _from_picture(page, g: Grid, window: tuple, todo: np.ndarray, fill: np.ndarr
     mine = [k for k, (what, box) in enumerate(log) if what == "fill-image" and max(abs(p - q) for p, q in zip(box, im["rect"])) < 1]
     if not mine or any(what != "ignore-text" and not (pymupdf.Rect(box) & area).is_empty for what, box in log[mine[-1] + 1:]):
         return      # something lies over it
+    done = _out_of(page, im, g, window, todo, fill, stroke, (x, y))
+    if done is not None:
+        todo[ys[done], xs[done]] = False
+
+
+def _out_of(page, im: dict, g: Grid, window: tuple, todo: np.ndarray, fill, stroke: Stroke, at: tuple):
+    """Take pixels out of one picture. at: where the pixels of `todo` lie on the page. -> which of them are done, or None."""
+    pdf, (x, y) = page.parent, at
     m = ~pymupdf.Matrix(im["transform"])
     u, v = x * m.a + y * m.c + m.e, x * m.b + y * m.d + m.f
     on = (u >= 0) & (u < 1) & (v >= 0) & (v < 1)
@@ -908,6 +945,47 @@ def _from_picture(page, g: Grid, window: tuple, todo: np.ndarray, fill: np.ndarr
         part[ok] = np.clip(fill[cj[ok], ci[ok]], 0, 255)
         photo = pdf.xref_get_key(im["xref"], "Filter")[1].find("DCT") >= 0 and W * H > 3_000_000
         page.replace_image(im["xref"], stream=to_png(pixels, "JPEG", 97) if photo else to_png(pixels))
-    done = np.zeros(len(xs), bool)
-    done[on] = True
-    todo[ys[done], xs[done]] = False
+    return on
+
+
+def rub_words(page, stroke: Stroke) -> Rubbed:
+    """Rub out what a stroke covers of words that are apart from their paper. The paper stays as it is."""
+    g, end = stroke.grid, stroke.grid.cells(page.rect)
+    b = stroke.bounds
+    window = max(b[0], end[0]), max(b[1], end[1]), min(b[2], end[2]), min(b[3], end[3])
+    none = np.zeros((0, 0), bool)
+    if window[0] >= window[2] or window[1] >= window[3]:
+        return Rubbed(g, (0, 0, 0, 0), none, none)
+    area = g.rect(*window)
+    hit = [i for i in placed(page) if i["word"] and not (i["rect"] & area).is_empty]
+    for i in hit:       # letters may reach further than the stroke
+        window = tuple(f(p, q) for f, p, q in zip((min, min, max, max), window, g.cells(i["rect"])))
+    window = max(window[0], end[0]), max(window[1], end[1]), min(window[2], end[2]), min(window[3], end[3])
+    before, todo = seen(page, g, window).astype(np.int16), stroke.mask(window)
+    left = only_paper(page, g, window)
+    ys, xs = np.nonzero(todo)
+    x, y = g.x + (xs + window[0] + 0.5) * g.sx, g.y + (ys + window[1] + 0.5) * g.sy
+    for i in hit:
+        _out_of(page, i, g, window, todo, None, stroke, (x, y))
+    after = seen(page, g, window).astype(np.int16)
+    ink, rest = np.abs(before - left).max(-1) > 28, np.abs(after - left).max(-1) > 28
+    return Rubbed(g, window, ink, todo & ~rest, todo)
+
+
+def only_paper(page, g: Grid, window: tuple) -> np.ndarray:
+    """A part of a page without the words that are apart from it."""
+    tmp = only(page, [i for i in placed(page) if not i["word"]])
+    try:
+        return seen(tmp[0], g, window).astype(np.int16)
+    finally:
+        tmp.close()
+
+
+def colour_of(pdf, xref: int) -> tuple:
+    """The colour of a word, 0 to 1."""
+    px, mask = pymupdf.Pixmap(pdf, xref), pdf.xref_get_key(xref, "SMask")
+    a = np.frombuffer(px.samples, np.uint8).reshape(-1, px.n)[:, :3].astype(np.float32)
+    if mask[0] == "xref":
+        m = np.frombuffer(pymupdf.Pixmap(pdf, int(mask[1].split()[0])).samples, np.uint8)
+        a = a[m >= m.max() * 0.8] if m.size == len(a) and m.max() else a
+    return tuple(float(v) / 255 for v in np.median(a, axis=0))

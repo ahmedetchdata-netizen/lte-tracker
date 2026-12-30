@@ -614,17 +614,31 @@ class Document(CellEdits):
             self._lift(page, [p for p in parts if p.hidden])
             self._erase_text(page, parts)
 
-    def _lift(self, page, lines: list) -> tuple:
-        """Cover scanned words with clean paper: (their tilt, [(clip, ink png, colour)])."""
+    def _lift(self, page, lines: list, shift=None) -> tuple:
+        """Cover scanned words with clean paper: (their tilt, [(clip, ink png, colour)]).
+
+        Words that are apart from their paper are only taken off it, or moved by `shift` if there is one: then without a png."""
         if not lines:
             return 0.0, []
-        tilt, out = self._tilt(page, lines[0]), []
+        from . import apart
+        tilt, out, gone = self._tilt(page, lines[0]), [], []
         for ln in lines:
+            own = [i for i in apart.words_in(page, ln) if i not in gone]
+            if own:
+                r = pymupdf.Rect(own[0]["rect"])
+                for i in own:
+                    r |= i["rect"]
+                out.append((r, None, rub.colour_of(self.pdf, own[0]["xref"])))
+                gone += own
+                continue
             got = self._ink(page, ln, self._tilt(page, ln))
             if got:
                 clip, _, lifted, _ = got
                 rub.lay(page, clip, lifted.cover)
                 out.append((clip, lifted.ink, lifted.colour))
+        if gone:
+            dx, dy = shift or (0, 0)
+            self._settle(page, [(i, [tuple(i["rect"] + (dx, dy, dx, dy))] if shift else []) for i in gone])
         return tilt, out
 
     def _tilt(self, page, ln) -> float:
@@ -649,15 +663,26 @@ class Document(CellEdits):
     def _ink(self, page, ln, slope: float):
         """(clip, the line's box in it, what lift_ink says, slope) for scanned words, at 250 dpi."""
         from .scan import lift_ink
+        clip, core, px, walls = self._ink_place(page, ln, slope)
+        got = lift_ink(px, core, slope, walls)
+        return (clip, core, got, slope) if got else None
+
+    def _ink_place(self, page, ln, slope: float, whole=None) -> tuple:
+        """(clip, the line's box in it, its pixels, the walls around it). whole: the page at 250 dpi, if it is at hand."""
         r, k = ln.level, 250 / 72
         pad = r.height * 0.8 + abs(math.tan(math.radians(slope))) * r.width / 2
         side = max(r.height, 40)        # far enough to tell the rules of a table from letters
         clip = (r + (-side, -pad, side, pad)) & page.rect
         core = ((r.x0 - clip.x0) * k, (r.y0 - clip.y0) * k, (r.x1 - clip.x0) * k, (r.y1 - clip.y0) * k)
-        px = page.get_pixmap(dpi=250, clip=clip, alpha=False, colorspace=pymupdf.csRGB)
-        px = np.frombuffer(px.samples, np.uint8).reshape(px.height, px.stride)[:, :px.width * 3].reshape(px.height, px.width, 3), (px.x, px.y)
-        got = lift_ink(px[0], core, slope, self._walls(page.number, ln, *px, k))
-        return (clip, core, got, slope) if got else None
+        if whole is None:
+            px = page.get_pixmap(dpi=250, clip=clip, alpha=False, colorspace=pymupdf.csRGB)
+            at = px.x, px.y
+            px = np.frombuffer(px.samples, np.uint8).reshape(px.height, px.stride)[:, :px.width * 3].reshape(px.height, px.width, 3)
+        else:
+            b = (clip * pymupdf.Matrix(k, k)).irect
+            at = b.x0, b.y0
+            px = whole[b.y0:b.y1, b.x0:b.x1]
+        return clip, core, px, self._walls(page.number, ln, px, at, k)
 
     def _walls(self, n: int, ln, pixels, corner, k: float) -> tuple | None:
         """Two masks for a picture of a part of the page: the inside of the cell around a line, and the borders of its table."""
@@ -749,10 +774,11 @@ class Document(CellEdits):
 
     def _move_scanned(self, page, lines, shift):
         """The picture of the words moves, and the text behind it moves along."""
-        _, ink = self._lift(page, lines)
+        _, ink = self._lift(page, lines, shift)
         self._erase_text(page, lines)
         for clip, png, _ in ink:
-            rub.lay(page, clip + (shift[0], shift[1], shift[0], shift[1]), png)
+            if png:
+                rub.lay(page, clip + (shift[0], shift[1], shift[0], shift[1]), png)
         o = Overlay(page, hidden=True)
         for ln in lines:
             st = TextStyle("Noto Sans Arabic", ln.size)
@@ -773,7 +799,7 @@ class Document(CellEdits):
             page = self._page(n)
             rect = pymupdf.Rect(rect)
             lay = layout(text, style, rect.width)
-            o = Overlay(page)
+            o = pen(page, style) if not angle else Overlay(page)
             if angle:
                 self._turned(o, lay, rect.x0 + rect.width / 2, rect.y0 + lay.height / 2, angle)
             else:
@@ -951,6 +977,22 @@ class Document(CellEdits):
         m = (r.tl + r.br) / 2
         self.swap_image(n, image, out, pymupdf.Rect(m.x - w / 2, m.y - h / 2, m.x + w / 2, m.y + h / 2))
 
+    def take_apart(self, n: int, tick=None) -> int:
+        """Part the words of a scan that was read from its paper: each can then be taken away or moved by itself."""
+        from . import apart
+        if rub.is_apart(self.pdf[n]) and all(apart.words_in(self.pdf[n], ln) for ln in self.lines(n) if ln.hidden and ln.text.strip()):
+            return 0        # nothing new, like a row that was added to a table
+        with self.edit("apart"):
+            return apart.take_apart(self, self._page(n), tick)
+
+    def bare_paper(self, n: int, tick=None):
+        """Take all recognised words off a scan. What is left is its paper, with its lines and pictures."""
+        with self.edit("bare paper"):
+            self.take_apart(n, tick)
+            page = self._page(n)
+            self._settle(page, [(i, []) for i in rub.placed(page) if i["word"]])
+            self._erase_text(page, [ln for ln in self.lines(n) if ln.hidden])
+
     def clean_scan(self, pages: list, gray=False, tick=None):
         """Replace scanned pages by straightened, shadow-free pictures of themselves."""
         from .scan import clean_page
@@ -1107,10 +1149,16 @@ class Document(CellEdits):
 
     # ------------------------------------------------------------ covering and redaction
 
-    def rub(self, n: int, stroke) -> "rub.Rubbed":
-        """Rub out the pixels a stroke of the eraser covers, and nothing else."""
+    def rub(self, n: int, stroke, words=False) -> "rub.Rubbed":
+        """Rub out the pixels a stroke of the eraser covers, and nothing else. words: only of words that are apart from their paper."""
         with self.edit("erase"):
             page = self._page(n)
+            if words:
+                got = rub.rub_words(page, stroke)
+                got.look = lambda window: rub.seen(page, got.grid, window)
+                self._forget_words(page, got)
+                got.look = lambda window: rub.seen(self.pdf[n], got.grid, window)
+                return got
             marks.sink(page, stroke)
             got = rub.rub(page, stroke)
             marks.clear(page, stroke, got.empty)

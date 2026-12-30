@@ -13,7 +13,7 @@ from dataclasses import replace
 import numpy as np
 import pymupdf
 
-from .rub import lay
+from .rub import OWN, is_apart, lay
 from .scan import blur
 from .textengine import Overlay, TextStyle, layout
 
@@ -203,8 +203,16 @@ class Printed(Overlay):
                 colour = colour + np.clip(under - ground, -45, 45)
             rim = depth < 0
             colour, depth = np.where(rim[..., None], 2 * ground - colour, colour), np.abs(depth)
-        lay(page, pymupdf.Rect(box.x0, box.y0, box.x0 + w * k, box.y0 + h * k),
-            np.dstack([np.clip(colour, 0, 255), depth * 255]).astype(np.uint8), overlay=overlay)
+        out = np.dstack([np.clip(colour, 0, 255), depth * 255]).astype(np.uint8)
+        apart = is_apart(page)
+        if apart and out[..., 3].any():     # one more word that can be taken off again: no larger than its letters
+            ys, xs = np.nonzero(out[..., 3].any(1))[0], np.nonzero(out[..., 3].any(0))[0]
+            box = pymupdf.Rect(box.x0 + xs[0] * k, box.y0 + ys[0] * k, box.x1, box.y1)
+            out = out[ys[0]:ys[-1] + 1, xs[0]:xs[-1] + 1]
+            h, w = out.shape[:2]
+        xref = lay(page, pymupdf.Rect(box.x0, box.y0, box.x0 + w * k, box.y0 + h * k), out, overlay=overlay)
+        if apart:
+            page.parent.xref_set_key(xref, OWN, "/Word")
         unseen.commit()
 
 

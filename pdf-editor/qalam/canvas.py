@@ -15,7 +15,7 @@ from PySide6.QtGui import (QColor, QCursor, QFont, QGuiApplication, QImage, QKey
 from PySide6.QtWidgets import (QAbstractScrollArea, QComboBox, QDoubleSpinBox, QLineEdit,
                                QTextEdit)
 
-from . import pagetext, smart, ui
+from . import pagetext, rub, smart, ui
 from .document import Document, Restricted
 from .eraser import MAX_ZOOM, Erasing
 from .picking import Picking
@@ -118,6 +118,8 @@ class Canvas(Picking, Erasing, QAbstractScrollArea):
         self.pen_color, self.pen_width = (0.14, 0.25, 0.56), 2.0
         self.mark_color = PENS["yellow"]
         self.text_style = TextStyle(size=16)
+        self.scan_styles: dict = {}     # how new text should look on a scan, where somebody has chosen that
+        self.frames = ui.settings().value("frames", "1") == "1"     # around the words of a scan taken apart
         self.pages: list = []            # (x, y, w, h) at the current zoom
         self.pix: OrderedDict = OrderedDict()
         self.cache: dict = {}
@@ -268,13 +270,15 @@ class Canvas(Picking, Erasing, QAbstractScrollArea):
         self._place_strip()
 
     def _scrolled(self):
-        vis = self.visible()
+        vis, old = self.visible(), self.current
         if vis:
             mid = self.viewport().height() * 0.4
             cur = min(vis, key=lambda n: max(0, self.page_rect(n).top() - mid, mid - self.page_rect(n).bottom()))
             if cur != self.current:
                 self.current = cur
                 self.pageChanged.emit(cur)
+        if self.current != old:
+            self._place_strip()
         if self.editor:
             self._place_editor()
         if self.bar and self.sel:
@@ -290,6 +294,7 @@ class Canvas(Picking, Erasing, QAbstractScrollArea):
             self._seen_version = self.doc.version
             self.lost = [x for x in self.lost if x[0] <= self.doc.history()[1]]
             self.cache.clear()
+            self._place_strip()
             self.sel = None
             self.hover = None
             self.hits, self.hit = [], -1
@@ -333,6 +338,15 @@ class Canvas(Picking, Erasing, QAbstractScrollArea):
 
     def is_scan(self, n) -> bool:
         return self._get(n, "scan", lambda: smart.scanned(self.doc.pdf[n]))
+
+    def is_apart(self, n) -> bool:
+        """Were the words of this scan taken apart from their paper?"""
+        return self._get(n, "apart", lambda: rub.is_apart(self.doc.pdf[n]))
+
+    def show_frames(self):
+        self.frames = not self.frames
+        ui.settings().setValue("frames", "1" if self.frames else "0")
+        self.viewport().update()
 
     def set_live(self, key, result):
         self.live[key] = result
@@ -508,6 +522,13 @@ class Canvas(Picking, Erasing, QAbstractScrollArea):
             p.setBrush(Qt.BrushStyle.NoBrush)
             p.drawRoundedRect(self.to_view(n, h["rect"]).adjusted(*(-3, -2, 3, 2) if h["kind"] != "cell" else (1, 1, -1, -1)), 4, 4)
         s = self.sel
+        if self.tool == "smart" and self.frames and not self.editor and self.is_apart(n):
+            p.setBrush(Qt.BrushStyle.NoBrush)
+            words = [self.to_view(n, i["rect"]) for i in self.pictures(n) if i["word"]]
+            for colour, by in ((QColor(255, 255, 255, 110), 3), (QColor(35, 64, 142, 70), 2)):     # one of them is seen on any ground
+                p.setPen(QPen(colour, 1))
+                for r in words:
+                    p.drawRoundedRect(r.adjusted(-by, -by, by, by), by, by)
         if s and s["page"] == n:
             if s["kind"] == "cells":
                 p.setPen(QPen(accent, 1.2))
@@ -703,7 +724,8 @@ class Canvas(Picking, Erasing, QAbstractScrollArea):
                     if (q - pos).manhattanLength() < 14:
                         self._begin_move("resize", name, pos)
                         return
-            if self._movable(self.sel) and self._grip(r).adjusted(-5, -5, 5, 5).contains(pos) or \
+            plain = not e.modifiers() & Qt.KeyboardModifier.ShiftModifier
+            if self._movable(self.sel) and (self._grip(r).adjusted(-5, -5, 5, 5).contains(pos) or plain and self.is_apart(n) and r.contains(pos)) or \
                     self.sel["kind"] in ("image", "annot") and r.contains(pos):
                 self._begin_move("move", None, pos)
                 return
@@ -725,6 +747,10 @@ class Canvas(Picking, Erasing, QAbstractScrollArea):
         else:
             self._smart_press(n, pt, pos, e.modifiers())
         self.viewport().update()
+
+    def has_ground(self, n) -> bool:
+        """Is this page a picture, a scan for instance?"""
+        return self.is_scan(n) or any(i["ground"] for i in self.images(n))
 
     def select_ground(self):
         """Take hold of the picture that is the page."""
@@ -1235,9 +1261,19 @@ class Canvas(Picking, Erasing, QAbstractScrollArea):
 
     # ------------------------------------------------------------ typing on the page
 
+    def _style_here(self, n, r) -> TextStyle:
+        """What to write with at a place of the page: on a scan, what the words next to it look like."""
+        near = [ln for ln in self.doc.lines(n) if ln.hidden and any(c.isalnum() for c in ln.text)]
+        if not near or self.key(n) in self.scan_styles:
+            return self.scan_styles.get(self.key(n), self.text_style)
+        ln = min(near, key=lambda x: max(0, x.rect.y0 - r.y1, r.y0 - x.rect.y1) + 0.3 * max(0, x.rect.x0 - r.x1, r.x0 - x.rect.x1))
+        with ui.busy():
+            return self.doc.style_of(ln, n)
+
     def edit_text_box(self, n, r, text=""):
         self.clear_selection()
-        self._open_editor(n, r, text, self.text_style, {"spans": None, "cell": None}, r.width, ui.lang() == "ar", None)
+        style = self._style_here(n, r)
+        self._open_editor(n, r, text, style, {"spans": None, "cell": None, "style": style}, r.width, ui.lang() == "ar", None)
 
     def _open_editor(self, n, r, text, style, info, wrap, rtl, caret, right=None, choose=False):
         """right: which side of the text stays put while typing. choose: start with everything selected."""
@@ -1348,8 +1384,10 @@ class Canvas(Picking, Erasing, QAbstractScrollArea):
         if info["spans"] or info["cell"]:
             self._commit_text(info, text, style)
         elif text.strip():
-            from dataclasses import replace
-            self.text_style = replace(style, align=style.align)
+            if not style.exact and not info["style"].exact:
+                self.text_style = style
+            elif style != info["style"]:        # a look that belongs to this scan
+                self.scan_styles[self.key(n)] = style
             r = info["rect"]
             self.run(self.doc.add_text, n, pymupdf.Rect(r.x0, r.y0, r.x0 + wrap, r.y1), text, style)
 
