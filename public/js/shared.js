@@ -100,6 +100,25 @@ export function field(data, role) {
   }
   return best;
 }
+// ---- what kind of site it is, where, and who to call there: the columns the office follows, shown beside the region and the supplier.
+// The names are those of the panel; a header may be written another way ("Gov.Name", "Acess Contact")
+export const INFO = { type: 'Type', gov: 'Gov. Name', place: 'Site Type', contact: 'Access contact', se: 'SE' };
+const INFO_HEADS = { type: /^type$/, gov: /^(gov(ernorate)?( name)?|(ال)?محافظه)$/, place: /^(site type|نوع (ال)?(موقع|سايت))$/, contact: /^(site )?acc?ess? (contacts?|person)( (names?|numbers?|no|phones?|details?))?$/, se: /^se( name)?$/,
+  spoc: /^((site )?access )?spoc( name)?$/, phone: /^contacts?( (no|numbers?|phone))?$/ }; // a sheet with the name in one column and the phone in the next
+const infoKinds = new Map();
+export function infoKind(h) {
+  if (!infoKinds.has(h)) { const n = plainHead(h); if (infoKinds.size > 5000) infoKinds.clear(); infoKinds.set(h, Object.keys(INFO_HEADS).find((k) => INFO_HEADS[k].test(n)) || ''); }
+  return infoKinds.get(h);
+}
+// { type: 'ETS', contact: 'Ali · 010...' }: only what is filled in
+export function infoOf(data) {
+  const got = {};
+  for (const [h, v] of Object.entries(data || {})) { const t = String(v ?? '').trim(), k = t && !/^[-–—.]+$/.test(t) && infoKind(h); if (k) got[k] ||= t; }
+  const { spoc, phone, ...out } = got;
+  if (!out.contact && spoc) out.contact = phone && phone !== spoc ? `${spoc} · ${phone}` : spoc;
+  return out;
+}
+
 // the columns kept from the supplier are remembered by name; owner, SBC, DU ID and Progress also under any other name they have in a later plan
 export function isHidden(hidden) {
   const names = new Set(hidden.map(plainHead)), roles = ['owner', 'sbc', 'du', 'progress'].filter((r) => hidden.some((h) => headRank(r, h) >= 0));

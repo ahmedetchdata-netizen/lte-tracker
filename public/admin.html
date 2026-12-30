@@ -84,7 +84,12 @@
   table.list th { text-align: left; color: var(--ink2); font-weight: 600; font-size: 11.5px; letter-spacing: .06em; text-transform: uppercase; padding: 10px 10px; border-bottom: 1px solid var(--line); white-space: nowrap; position: sticky; top: 0; background: var(--card); }
   table.list td { padding: 10px; border-bottom: 1px solid var(--grid); vertical-align: top; }
   table.list tr:hover td { background: color-mix(in srgb, var(--surface) 45%, transparent); cursor: pointer; }
+  table.list.wide td, table.list.wide th { padding-left: 8px; padding-right: 8px; } table.list .inf { overflow-wrap: break-word; min-width: 62px; }
+  table.list.wide td:first-child, table.list.wide th:first-child { position: sticky; left: 0; z-index: 1; background: var(--card); } table.list.wide th:first-child { z-index: 2; } table.list.wide tr:hover td:first-child { background: color-mix(in srgb, var(--surface) 45%, var(--card)); }
   .flag { color: var(--warn); font-size: 11.5px; font-weight: 600; }
+  /* what kind of site it is, where, and who to call */
+  .facts { display: flex; flex-wrap: wrap; gap: 3px 14px; font-size: 12.5px; margin-top: 5px; } .facts span { color: var(--ink2); } .facts b { font-weight: 600; color: var(--ink); overflow-wrap: anywhere; } .al .facts { grid-column: 1 / -1; margin-top: 0; }
+  .facts.big { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 7px; margin-top: 12px; } .facts.big div { padding: 8px 11px; border-radius: 11px; background: var(--card2); border: 1px solid var(--grid); min-width: 0; } .facts.big span { display: block; font-size: 11.5px; } .facts.big b { font-size: 14px; } .facts.big .w { grid-column: 1 / -1; }
   .sid em { font-style: normal; color: var(--main-l); } [data-tone="day"] .sid em { color: var(--main); }
   /* drawer */
   .shade { position: fixed; inset: 0; background: rgba(0,0,0,.5); z-index: 40; display: none; } .shade.open { display: block; }
@@ -295,7 +300,7 @@
 <script src="/vendor/xlsx.full.min.js"></script>
 <script src="/vendor/jszip.min.js"></script>
 <script type="module">
-import { api, looking, toast, esc, initTone, toggleTone, STATUS, NO_FB, ISSUE, REQ, CR, ACCESS, fromDay, gateOf, people, when, progressText, latinDigits, cairoDay, dayLabel, field, guessDay, guessStatus, headRank, isDay, isHidden, ownerIn, SHEET } from '/js/common.js';
+import { api, looking, toast, esc, initTone, toggleTone, STATUS, NO_FB, ISSUE, REQ, CR, ACCESS, fromDay, gateOf, people, when, progressText, latinDigits, cairoDay, dayLabel, field, guessDay, guessStatus, headRank, INFO, infoOf, isDay, isHidden, ownerIn, SHEET } from '/js/common.js';
 import { ring, donut, rankBars, capsules, area, radar, spark, CHART_CSS } from '/js/charts.js';
 import { colLetter, numbered, parseWorkbook } from '/js/parser.js';
 import { placesFor, writeProgress } from '/js/export.js';
@@ -343,6 +348,13 @@ const whose = () => (looking.of ? ME.lines.find((x) => x.username === looking.of
 const byWho = (f, sup) => (f.author === SHEET || f.author === sup ? '' : ` · by ${f.author === ME.username ? 'you' : supName(f.author)}`);
 const supName = (u) => (live.users.find((x) => x.username === u) || {}).display || u || '(no supplier)';
 const action = (s) => field(s.data, 'action');
+// type, governorate, site type, access contact and SE as the sheet has them. big: the tiles inside a site, with its region and company
+const facts = (s) => Object.entries(infoOf(s.data)).sort(([a], [b]) => INFO_KEYS.indexOf(a) - INFO_KEYS.indexOf(b)).map(([k, v]) => [INFO[k], v, k]);
+const INFO_KEYS = Object.keys(INFO);
+function factsHtml(s, big) {
+  const L = big ? [['Region', region(s)], ...facts(s), ['SBC', s.supplier && supName(s.supplier)]].filter(([, v]) => v) : facts(s);
+  return L.length ? `<div class="facts${big ? ' big' : ''}">${L.map(([l, v, k]) => `<div${k === 'contact' ? ' class="w"' : ''}><span>${esc(l)}</span> <b dir="auto">${esc(v)}</b></div>`).join('')}</div>` : '';
+}
 // the feedback that counts for a site: given on the day it is shown for (s.of: the plan of that day), or ever when all days are shown
 const today = (s) => (s.last && s.last.plan_id === s.of ? s.last : null);
 const stOf = (s) => (today(s) ? today(s).status : 'none');
@@ -395,13 +407,13 @@ async function load(quiet) {
     if (!quiet || !hist || fresh.plan?.id !== live?.plan?.id || fresh.next?.id !== live?.next?.id || fresh.sites.length !== live.sites.length) { const h = await api('/api/admin/history'); if (of !== looking.of) return; readHist(h, fresh.plan?.day); past = {}; }
     lastSeen = sig; live = fresh; for (const s of live.sites) s.of = live.plan.baseId;
     if (day && day === live.plan?.day) day = null; // the day that was being prepared has started
-    if (live.plan) hist.sites[live.plan.day] = live.sites.map((s) => ({ ...s, region: region(s), action: action(s), last: s.last && s.last.plan_id === live.plan.baseId ? s.last : null }));
+    if (live.plan) hist.sites[live.plan.day] = live.sites.map((s) => ({ ...s, region: region(s), action: action(s), last: s.last && s.last.plan_id === live.plan.baseId ? s.last : null })); // with its row of the sheet (data)
     if (quiet === 'data') { if (!day) ov = live; else if (day === 'all') ov = together(); else if (isAhead()) ov = await planOfDay(day); }
     else if (!quiet || !day || day === 'all' || isAhead()) await show();
   } catch (e) { if (!quiet) toast(e.message, true); }
 }
 function readHist(h, now) { // now = the day of the current plan
-  hist = { removed: h.removed || [], days: h.days.filter((d) => d.day === now || (d.day < now && h.sites[d.day])), scope: h.scope, sites: {} };
+  hist = { removed: h.removed || [], info: JSON.parse(h.info || '{}'), days: h.days.filter((d) => d.day === now || (d.day < now && h.sites[d.day])), scope: h.scope, sites: {} };
   ahead = h.days.filter((d) => d.day > now);
   for (const d of h.days) {
     hist.sites[d.day] = JSON.parse(h.sites[d.day] || '[]').map(([site_key, tab_key, kind, site_id, supplier, region, owner, action, status, text, created_at, author, id]) =>
@@ -415,7 +427,7 @@ const jobKey = (r) => `${r.kind}:${r.site_id}`; // one job = one site in one tab
 function together() {
   const m = new Map();
   const put = (r) => { const k = jobKey(r); let s = m.get(k);
-    if (!s) m.set(k, s = { site_key: k, of: 'all', site_id: r.site_id, last4: r.site_id.slice(-4), kind: r.kind, tab_key: r.kind, supplier: '', owner: '', data: {}, flags: [], days: [], reports: 0, last: null });
+    if (!s) m.set(k, s = { site_key: k, of: 'all', site_id: r.site_id, last4: r.site_id.slice(-4), kind: r.kind, tab_key: r.kind, supplier: '', owner: '', data: { ...hist.info[k] }, flags: [], days: [], reports: 0, last: null });
     s.supplier = r.supplier || s.supplier; s.owner = r.owner || s.owner; for (const [h, v] of [['Region', r.region], ['Owner', r.owner], ['Action', r.action]]) if (v) s.data[h] = v;
     return s; };
   for (const r of hist.scope) { const s = put(r); s.listed = r; if (r.status) s.last = { status: r.status, text: r.text, created_at: r.updated_at, plan_id: 'all' }; }
@@ -657,7 +669,7 @@ function overall(kind) {
   </div>
   <div class="card logc" style="margin-top:16px"><div class="card-head"><span class="card-title" style="color:var(--warn)">Not finished yet</span><span class="card-sub">${plural(open.length, 'site')} · issues first</span></div>
     <div class="alert-list">${open.slice(0, most).map((s) => `<div class="al" data-k="${esc(s.site_key)}">${sidHtml(s.site_id)}<span style="justify-self:end">${pillSt(stOf(s))}</span>
-      <div class="t">${[supName(s.supplier), region(s), s.days.length ? `${plural(s.days.length, 'day')} in the plan` : 'not planned yet', s.last?.text].filter(Boolean).map(esc).join(' · ')}</div></div>`).join('') || '<div class="muted">Everything is done ✓</div>'}</div>
+      <div class="t">${[supName(s.supplier), region(s), s.days.length ? `${plural(s.days.length, 'day')} in the plan` : 'not planned yet', s.last?.text].filter(Boolean).map(esc).join(' · ')}</div>${factsHtml(s)}</div>`).join('') || '<div class="muted">Everything is done ✓</div>'}</div>
     ${open.length > most ? `<button class="btn ghost more" id="allOpen">See all ${S.length} sites</button>` : ''}</div>`;
   $('chDone').innerHTML = hist.days.length < 2 ? `<div class="muted empty-chart">${P.done} of ${S.length} so far. The line starts from the second day.</div>` : area(hist.days.slice(-30).map(({ day: d }) => ({ label: dayLabel(d), value: P.byDay[d] })), { w: Math.max($('chDone').clientWidth, 240), h: phone.matches ? 190 : Math.min(320, 120 + days.length * 38), mean: false, color: 'var(--good)' });
   if ($('allOpen')) $('allOpen').onclick = () => go('sites');
@@ -708,7 +720,7 @@ function prep(kind) {
     <div class="card"><div class="card-head"><span class="card-title">By region</span></div>${bars(sum(region).slice(0, 7), (k) => k || 'No region')}</div></div>
   <div class="card logc" style="margin-top:16px"><div class="card-head"><span class="card-title">The sites</span><span class="card-sub">${plural(S.length, 'site')}</span></div>
     <div class="alert-list">${S.slice(0, most).map((s) => `<div class="al" data-k="${esc(s.site_key)}">${sidHtml(s.site_id)}<span style="justify-self:end">${prepPill(s)}</span>
-      <div class="t">${[tabLabel(s), supName(s.supplier), boss && (owner(s) || 'no owner'), region(s), action(s), twin(s) && `in ${todays} too`].filter(Boolean).map(esc).join(' · ')}</div></div>`).join('')}</div>
+      <div class="t">${[tabLabel(s), supName(s.supplier), boss && (owner(s) || 'no owner'), region(s), action(s), twin(s) && `in ${todays} too`].filter(Boolean).map(esc).join(' · ')}</div>${factsHtml(s)}</div>`).join('')}</div>
     ${S.length > most ? `<button class="btn ghost more" id="allSoon">See all ${S.length} sites</button>` : ''}</div>`;
   const to = { own: () => { F = { sup: '', reg: '', own: '-' }; siteFilter = { q: '', st: 'all' }; fillFilters(); go('sites'); }, flag: () => { siteFilter = { q: '', st: 'flag' }; go('sites'); }, both: () => { siteFilter = { q: '', st: 'both' }; go('sites'); },
     mail: () => go('mail'), loop: () => { loops.show(need ? 'need' : 'all'); go('loop'); }, req: () => { reqTab = 'req'; go('req'); } };
@@ -794,7 +806,7 @@ function dash(kind) {
   <div class="grid g-alerts" style="margin-top:16px">
     <div class="card"><div class="card-head"><span class="card-title" style="color:var(--bad)">Alerts</span><span class="card-sub">${plural(alerts.length, 'issue')} ${said}</span></div>
       <div class="alert-list">${alerts.map((s) => `<div class="al" data-k="${esc(s.site_key)}">${sidHtml(s.site_id)}<span style="justify-self:end">${pillSt(stOf(s))}</span>
-        <div class="t">${esc(supName(s.supplier))} · ${esc(stamp(today(s)))} · ${esc(today(s).text || '-')}</div></div>`).join('') || `<div class="muted">No issues reported ${esc(said)} ✓</div>`}</div></div>
+        <div class="t">${esc(supName(s.supplier))} · ${esc(stamp(today(s)))} · ${esc(today(s).text || '-')}</div>${factsHtml(s)}</div>`).join('') || `<div class="muted">No issues reported ${esc(said)} ✓</div>`}</div></div>
     <div class="card"><div class="card-head"><span class="card-title" style="color:var(--warn)">${isLive ? 'Waiting for feedback' : 'Not reported'}</span><span class="card-sub">by supplier</span></div>
       ${rankBars(waiting.map(([u, b], i) => ({ label: supName(u), value: b.n - b.rep, max: b.n, note: `${b.n - b.rep} of ${b.n} sites not reported`, color: 'var(--warn)', click: u })), { unit: 'n' })}</div>
     <div class="card"><div class="card-head"><span class="card-title">Rows to check</span><span class="card-sub">read from a shifted or broken row</span></div>
@@ -830,20 +842,21 @@ function sitesView() {
   const chips = [['all', 'All'], ...(soon ? [['both', `In ${planName(live.plan.day)} too`]] : [['none', 'No feedback'], ...Object.entries(STATUS).map(([k, v]) => [k, v.label])]), ['flag', 'Rows to check']];
   if (!chips.some(([k]) => k === siteFilter.st)) siteFilter.st = 'all';
   const is = (s, k) => k === 'all' || (k === 'flag' ? s.flags.length > 0 : k === 'both' ? !!twin(s) : stOf(s) === k);
-  const list = S.filter((s) => (!q || s.site_id.includes(q) || s.last4.includes(q) || supName(s.supplier).toUpperCase().includes(q)) && is(s, siteFilter.st));
-  $('view').innerHTML = `<div class="toolbar"><input class="input" id="sq" placeholder="Search site, last 4 or supplier" value="${esc(siteFilter.q)}">
+  const list = S.filter((s) => (!q || s.site_id.includes(q) || s.last4.includes(q) || [supName(s.supplier), region(s), ...facts(s).map(([, v]) => v)].some((v) => v.toUpperCase().includes(q))) && is(s, siteFilter.st));
+  const info = new Map(list.map((s) => [s, infoOf(s.data)])), cols = INFO_KEYS.filter((k) => list.some((s) => info.get(s)[k])); // a column nobody filled in is not shown
+  $('view').innerHTML = `<div class="toolbar"><input class="input" id="sq" placeholder="Site, supplier, contact…" value="${esc(siteFilter.q)}">
     <div class="chips" style="display:flex;gap:8px">${chips.filter(([k]) => k === 'all' || k === siteFilter.st || S.some((s) => is(s, k))).map(([k, l]) => `<button class="chip ${siteFilter.st === k ? 'on' : ''}" data-st="${k}">${esc(l)}</button>`).join('')}</div></div>
     ${boss && F.own === '-' && list.length ? `<div class="bulk"><select class="input" id="giveTo" style="width:auto;max-width:100%"><option value="">Give ${list.length === 1 ? 'this site' : `these ${list.length} sites`} to…</option>${owners().map((o) => `<option>${esc(o)}</option>`).join('')}</select></div>` : ''}
     <div class="cards">${list.map((s) => { const f = s.last;
       return `<div class="sc" data-k="${esc(s.site_key)}"><div class="r1">${sidHtml(s.site_id)}${soon ? prepPill(s) : pillSt(stOf(s))}</div>
-        <div class="r2">${siteLine(s)}${boss ? ` · ${esc(owner(s) || 'no owner')}` : ''}${s.flags.length ? ' · <span class="flag">⚠ check row</span>' : ''}${askMark(s)}</div>${gateMark(s)}
+        <div class="r2">${siteLine(s)}${boss ? ` · ${esc(owner(s) || 'no owner')}` : ''}${s.flags.length ? ' · <span class="flag">⚠ check row</span>' : ''}${askMark(s)}</div>${factsHtml(s)}${gateMark(s)}
         <div class="r3">${esc(action(s))}</div>
         ${f ? `<div class="r4">${soon ? '<span class="muted">Last report: </span>' : ''}${esc(f.text || STATUS[f.status]?.label)} <span class="muted">· ${esc(stamp(f))}</span></div>` : ''}${s.days ? `<div class="r2">${s.days.length ? plural(s.days.length, 'day') + ' in the plan · ' + plural(s.reports, 'report') : 'not planned yet'}</div>` : ''}</div>`; }).join('') || '<div class="muted" style="text-align:center;padding:26px">No site matches</div>'}</div>
-    <div class="card tablecard" style="padding:0;overflow:hidden"><div class="scroll-x" style="max-height:70vh;overflow-y:auto"><table class="list">
-    <tr><th>Site</th><th>Tab</th><th>Supplier</th><th>Region</th><th>Action</th><th>${soon ? 'TCR' : 'Status'}</th><th>${soon ? 'Last report before this day' : 'Feedback'}</th><th>When</th></tr>
+    <div class="card tablecard" style="padding:0;overflow:hidden"><div class="scroll-x" style="max-height:70vh;overflow-y:auto"><table class="list${cols.length ? ' wide' : ''}">
+    <tr><th>Site</th><th>Tab</th><th>Supplier</th><th>Region</th>${cols.map((k) => `<th>${INFO[k]}</th>`).join('')}<th>Action</th><th>${soon ? 'TCR' : 'Status'}</th><th>${soon ? 'Last report before this day' : 'Feedback'}</th><th>When</th></tr>
     ${list.map((s) => { const f = s.last;
       return `<tr data-k="${esc(s.site_key)}"><td>${sidHtml(s.site_id)}${s.flags.length ? '<div class="flag">⚠ check row</div>' : ''}${askMark(s, '<br>')}</td><td style="white-space:nowrap">${esc(tabLabel(s))}</td><td><b>${esc(supName(s.supplier))}</b>${boss ? `<div class="muted" style="font-size:12px;white-space:nowrap">${esc(owner(s) || 'no owner')}</div>` : ''}</td>
-      <td>${esc(region(s))}</td><td style="max-width:260px">${esc(action(s))}</td><td>${soon ? prepPill(s) : pillSt(stOf(s))}${gateMark(s)}</td>
+      <td>${esc(region(s))}</td>${cols.map((k) => `<td class="inf" dir="auto"${k === 'contact' ? ' style="min-width:130px"' : ''}>${esc(info.get(s)[k] || '')}</td>`).join('')}<td style="min-width:150px;max-width:260px">${esc(action(s))}</td><td>${soon ? prepPill(s) : pillSt(stOf(s))}${gateMark(s)}</td>
       <td style="max-width:280px">${f ? esc(f.text || STATUS[f.status]?.label) + (today(s) || soon ? '' : ' <span class="muted">(earlier day)</span>') : '<span class="muted">-</span>'}</td><td class="muted" style="white-space:nowrap">${f ? esc(stamp(f)) : ''}${s.days ? `<div>${plural(s.days.length, 'day')} in the plan</div>` : ''}</td></tr>`; }).join('')}
     </table></div></div><div class="muted" style="margin-top:10px;font-size:12.5px">${list.length} of ${S.length} sites</div>`;
   if ($('giveTo')) $('giveTo').onchange = async () => { const to = $('giveTo').value; $('giveTo').blur(); if (to && confirm(`Give ${plural(list.length, 'site')} to ${to}?`)) { F.own = ''; await giveOwner(list, to).catch((e) => toast(e.message, true)); } else sitesView(); };
@@ -863,7 +876,7 @@ async function openSite(key, d) {
   const mine = reqs.filter((r) => jobKey(r) === jobKey(s) && (!soon || r.day === soon));
   $('drawer').innerHTML = `<div class="dh" style="display:flex;align-items:center;gap:10px"><h2 style="margin:0;flex:1;font-size:22px">${sidHtml(s.site_id)}</h2><button class="btn ghost" id="dx" aria-label="Close">✕</button></div>
     <div style="margin-top:6px;display:flex;gap:8px;flex-wrap:wrap">${soon ? `<span class="pill" style="--c:var(--s3)"><span class="dot"></span>${esc(dayName(soon))} · ${fullDay(soon)}</span>${prepPill(s)}` : pillSt(stOf(s))}<span class="pill" style="--c:var(--ink2)">${esc(tabLabel(s))}</span><span class="pill co" style="--c:var(--s3)">${esc(supName(s.supplier))}</span>${boss ? '' : owner(s) && people(owner(s)).length > 1 ? `<span class="pill" style="--c:var(--ink2)">${esc(owner(s))}</span>` : ''}${s.excel_row ? `<span class="pill" style="--c:var(--ink2)">Row ${s.excel_row}</span>` : ''}</div>
-    ${s.flags.length ? `<div class="flag" style="margin-top:10px">⚠ ${esc(flagText(s.flags))}</div>` : ''}
+    ${s.flags.length ? `<div class="flag" style="margin-top:10px">⚠ ${esc(flagText(s.flags))}</div>` : ''}${factsHtml(s, true)}
     <div id="dtodo">${too ? `<div class="sec">In ${planName(live.plan.day)} too</div><div class="rq" style="--c:var(--main)"><div class="r1"><span>${fullDay(live.plan.day)}</span>${pillSt(stOf(too))}</div><div class="r2">That work goes on apart. What you see here is about ${fullDay(soon)} only.</div><div class="go one"><button class="btn ghost" id="dtwin">Open it</button></div></div>` : ''}</div>
     ${mine.length ? `<div class="sec">Requests</div><div class="rqs">${mine.map((r) => reqHtml(r, true)).join('')}</div>` : ''}
     <div id="down"></div><div class="sec">CR and access</div><div id="dg"></div><div id="dmail"></div>
