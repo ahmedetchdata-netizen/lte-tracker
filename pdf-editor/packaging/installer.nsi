@@ -73,7 +73,7 @@ Section
 
   WriteRegStr HKCU "${UNINST}" "DisplayName" "Qalam PDF"
   WriteRegStr HKCU "${UNINST}" "DisplayIcon" "$INSTDIR\Qalam.exe"
-  WriteRegStr HKCU "${UNINST}" "DisplayVersion" "1.3.0"
+  WriteRegStr HKCU "${UNINST}" "DisplayVersion" "1.4.0"
   WriteRegStr HKCU "${UNINST}" "UninstallString" '"$INSTDIR\Uninstall.exe"'
   WriteRegStr HKCU "${UNINST}" "QuietUninstallString" '"$INSTDIR\Uninstall.exe" /S'
   WriteRegDWORD HKCU "${UNINST}" "NoModify" 1

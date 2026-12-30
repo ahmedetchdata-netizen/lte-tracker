@@ -280,7 +280,7 @@ class Picking:
         if not s:
             return
         if s["kind"] == "image":
-            QGuiApplication.clipboard().setImage(QImage.fromData(self.doc.seen_image(s["image"])))
+            QGuiApplication.clipboard().setImage(QImage.fromData(self.doc.seen_image(s["page"], s["image"])))
         elif s["kind"] == "cells":
             self._copy_rows(self.doc.table_text(self.lines(s["page"]), s["table"], s["cells"]))
             return
@@ -463,7 +463,7 @@ class Picking:
 
     def _settle(self, n):
         """Make the recognised text of a scan part of the page, so that it moves along."""
-        got = self.live.get(self.key(n))
+        got = self.result(n)
         if got and not any(x.hidden for x in self.doc.lines(n)):
             self.doc.apply_ocr(n, got)
 

@@ -235,7 +235,7 @@ def rewrite(pdf, data: bytes, names: Names, ctm, job: Job, deep=0) -> tuple:
         for x0, y0, x1, y1 in new:
             sx, sy = (x1 - x0) / max(1e-6, old[2] - old[0]), (y1 - y0) / max(1e-6, old[3] - old[1])
             m = ctm * pymupdf.Matrix(sx, 0, 0, sy, x0 - sx * old[0], y0 - sy * old[1]) * ~ctm
-            out.append(b"\nq " + b" ".join(f"{v:.8g}".encode() for v in m) + b" cm" + raw.rstrip() + b" Q\n")
+            out.append(b"\nq " + b" ".join(f"{v:.8f}".encode() for v in m) + b" cm" + raw.rstrip() + b" Q\n")
 
     def square() -> tuple:
         pts = [to_page(*p) for p in ((0, 0), (1, 0), (0, 1), (1, 1))]

@@ -13,7 +13,8 @@ from dataclasses import replace
 import numpy as np
 import pymupdf
 
-from .scan import blur, to_png
+from .rub import lay
+from .scan import blur
 from .textengine import Overlay, TextStyle, layout
 
 DPI, FINE = 250, 3      # pixels of the lifted ink; how much finer letters are drawn before they are softened
@@ -202,8 +203,8 @@ class Printed(Overlay):
                 colour = colour + np.clip(under - ground, -45, 45)
             rim = depth < 0
             colour, depth = np.where(rim[..., None], 2 * ground - colour, colour), np.abs(depth)
-        page.insert_image(pymupdf.Rect(box.x0, box.y0, box.x0 + w * k, box.y0 + h * k), keep_proportion=False,
-                          stream=to_png(np.dstack([np.clip(colour, 0, 255), depth * 255])), overlay=overlay)
+        lay(page, pymupdf.Rect(box.x0, box.y0, box.x0 + w * k, box.y0 + h * k),
+            np.dstack([np.clip(colour, 0, 255), depth * 255]).astype(np.uint8), overlay=overlay)
         unseen.commit()
 
 

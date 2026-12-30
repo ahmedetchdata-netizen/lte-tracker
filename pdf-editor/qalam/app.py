@@ -111,7 +111,9 @@ class Thumbs(QListWidget):
                 q.setPen(QColor(C("line")))
                 q.drawRect(x, y, p.width - 1, p.height - 1)
                 q.end()
-                self.item(i).setIcon(QIcon(px))
+                icon = QIcon(px)
+                icon.addPixmap(px, QIcon.Mode.Selected)     # or the page at hand would look blue
+                self.item(i).setIcon(icon)
                 self.done.add(i)
                 self.timer.start()
                 return
@@ -787,7 +789,8 @@ class Window(QMainWindow):
             ("arrow-up-right", L("سهم", "Arrow"), lambda: u("arrow")), ("minus", L("خط", "Line"), lambda: u("line")), None,
             ("droplet", L("لون القلم والأشكال وسمكها…", "Pen and shape colour, width…"), self.pen_options)]))
         row.addWidget(t("sticky-note", L("ملاحظة", "Note"), L("دوس على المكان", "Click a spot"), tool="note"))
-        row.addWidget(t("eraser", L("ممحاة", "Eraser"), L("بتمسح الرسم والتظليل والملاحظات", "Removes drawings, highlights and notes"), tool="eraser"))
+        row.addWidget(t("eraser", L("ممحاة", "Eraser"), L("بتمسح اللي تحتها بس، ولحد بيكسل واحد: في الاسكان والصور والكلام والرسم",
+                                                                          "Rubs out just what is under it, down to a single pixel: scans, pictures, text, drawings"), tool="eraser"))
         sep()
         row.addWidget(t("eye-off", L("إخفاء", "Hide"), "", menu=[
             ("shield-check", L("دوّر على بيانات حساسة واخفيها…", "Find and hide private data…"), self.privacy),
@@ -867,18 +870,18 @@ class Window(QMainWindow):
         n.addWidget(self.page_total)
         n.addWidget(button(fwd, L("الصفحة التالية", "Next page"), lambda: self.go(lambda v: v.canvas.go(v.canvas.current + 1)), size=16))
         n.addSpacing(16)
-        n.addWidget(button("zoom-out", L("تصغير (Ctrl+-)", "Zoom out (Ctrl+-)"), lambda: self.go(lambda v: v.canvas.set_zoom(v.canvas.zoom / 1.2)), size=16))
+        n.addWidget(button("zoom-out", L("تصغير (Ctrl+-)", "Zoom out (Ctrl+-)"), lambda: self.go(lambda v: v.canvas.step_zoom(-1)), size=16))
         self.zoom_label = QToolButton()
         self.zoom_label.setToolTip(L("مقاس العرض", "Zoom"))
         m = QMenu(self.zoom_label)
         m.addAction(L("بعرض الشاشة", "Fit width"), lambda: self.go(lambda v: v.canvas.set_fit("width")))
         m.addAction(L("الصفحة كلها", "Whole page"), lambda: self.go(lambda v: v.canvas.set_fit("page")))
-        for z in (50, 100, 150, 200, 400):
+        for z in (50, 100, 150, 200, 400, 800, 1600, 3200, 6400, 12800, 25600):
             m.addAction(f"{z}%", lambda z=z: self.go(lambda v: v.canvas.set_zoom(z / 100)))
         self.zoom_label.setMenu(m)
         self.zoom_label.setPopupMode(QToolButton.ToolButtonPopupMode.InstantPopup)
         n.addWidget(self.zoom_label)
-        n.addWidget(button("zoom-in", L("تكبير (Ctrl++)", "Zoom in (Ctrl++)"), lambda: self.go(lambda v: v.canvas.set_zoom(v.canvas.zoom * 1.2)), size=16))
+        n.addWidget(button("zoom-in", L("تكبير (Ctrl++)", "Zoom in (Ctrl++)"), lambda: self.go(lambda v: v.canvas.step_zoom(1)), size=16))
         self.nav.setSizePolicy(QSizePolicy.Policy.Maximum, QSizePolicy.Policy.Preferred)
         row.addWidget(self.nav)
         w.setMinimumHeight(38)
@@ -892,9 +895,9 @@ class Window(QMainWindow):
                           ("Ctrl+Y", self.redo), ("Ctrl+Shift+Z", self.redo), ("Ctrl+P", self.print), ("Ctrl+K", self.palette_open),
                           ("Ctrl+F", self.find), ("Ctrl+H", self.find), ("Ctrl+N", self.new), ("Ctrl+W", lambda: self.view and self.close_tab(self.tabs.currentIndex())),
                           ("F3", lambda: self.view and self.view.next_hit(1)), ("Shift+F3", lambda: self.view and self.view.next_hit(-1)),
-                          ("Ctrl+=", lambda: self.view and self.view.canvas.set_zoom(self.view.canvas.zoom * 1.2)),
-                          ("Ctrl++", lambda: self.view and self.view.canvas.set_zoom(self.view.canvas.zoom * 1.2)),
-                          ("Ctrl+-", lambda: self.view and self.view.canvas.set_zoom(self.view.canvas.zoom / 1.2)),
+                          ("Ctrl+=", lambda: self.view and self.view.canvas.step_zoom(1)),
+                          ("Ctrl++", lambda: self.view and self.view.canvas.step_zoom(1)),
+                          ("Ctrl+-", lambda: self.view and self.view.canvas.step_zoom(-1)),
                           ("Ctrl+0", lambda: self.view and self.view.canvas.set_fit("width"))):
             key(seq, slot)
 
@@ -1222,6 +1225,8 @@ class Window(QMainWindow):
         hints = {"text": L("دوس أو ارسم مربع في مكان الكتابة", "Click, or drag a box, where you want to write"),
                  "redact": L("ارسم مربع على اللي عايز تخفيه. Esc للخروج", "Drag over what should disappear. Esc to finish"),
                  "whiteout": L("ارسم مربع على اللي عايز تغطيه. Esc للخروج", "Drag over what to cover. Esc to finish"),
+                 "eraser": L("امسح باللي قدامك. كبّر بـ Ctrl وبكرة الماوس، أو «البيكسلز» فوق. Esc للخروج",
+                             "Rub over it. Ctrl and the wheel go closer, or “Pixels” above. Esc to finish"),
                  "highlight": L("اسحب على الكلام. Esc للخروج", "Drag over text. Esc to finish"), "pen": L("ارسم. Esc للخروج", "Draw. Esc to finish"),
                  "snip": L("ارسم مربع حوالين الكلام", "Drag a box around the text"), "table": L("ارسم مربع حوالين الجدول", "Drag a box around the table"),
                  "new_table": L("ارسم مكان الجدول على الصفحة", "Drag where the table goes"),

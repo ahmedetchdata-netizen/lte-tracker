@@ -15,7 +15,7 @@ import pymupdf
 from PySide6.QtCore import QPointF
 from PySide6.QtGui import QTransform
 
-from . import content, pagetext, samefont
+from . import content, marks, pagetext, rub, samefont
 from .cells import CellEdits
 from .finish import pen
 from .textengine import Exact, Overlay, TextStyle, bearings, fonts, is_rtl, layout
@@ -623,7 +623,7 @@ class Document(CellEdits):
             got = self._ink(page, ln, self._tilt(page, ln))
             if got:
                 clip, _, lifted, _ = got
-                page.insert_image(clip, stream=lifted.cover, keep_proportion=False)
+                rub.lay(page, clip, lifted.cover)
                 out.append((clip, lifted.ink, lifted.colour))
         return tilt, out
 
@@ -752,7 +752,7 @@ class Document(CellEdits):
         _, ink = self._lift(page, lines)
         self._erase_text(page, lines)
         for clip, png, _ in ink:
-            page.insert_image(clip + (shift[0], shift[1], shift[0], shift[1]), stream=png, keep_proportion=False)
+            rub.lay(page, clip + (shift[0], shift[1], shift[0], shift[1]), png)
         o = Overlay(page, hidden=True)
         for ln in lines:
             st = TextStyle("Noto Sans Arabic", ln.size)
@@ -813,12 +813,8 @@ class Document(CellEdits):
     # ------------------------------------------------------------ images
 
     def images(self, n: int) -> list:
-        out = []
-        for im in self.pdf[n].get_image_info(xrefs=True):
-            r = pymupdf.Rect(im["bbox"])
-            if im["xref"] and r.width > 3 and r.height > 3:
-                out.append({"xref": im["xref"], "rect": r, "transform": im["transform"], "number": im["number"]})
-        return out
+        """The pictures on a page that can be taken hold of."""
+        return [i for i in rub.placed(self.pdf[n]) if i["xref"] and not i["own"] and i["rect"].width > 3 and i["rect"].height > 3]
 
     def image_bytes(self, xref: int):
         """-> (bytes, extension), transparency included"""
@@ -831,51 +827,70 @@ class Document(CellEdits):
         elif px.colorspace.n > 3:
             px = pymupdf.Pixmap(pymupdf.csRGB, px)
         if info and info.get("smask"):
+            from .scan import to_png
             mask = pymupdf.Pixmap(self.pdf, info["smask"])
             if px.alpha:
                 px = pymupdf.Pixmap(px, 0)
             if (mask.width, mask.height) != (px.width, px.height):
                 mask = pymupdf.Pixmap(mask, px.width, px.height, None)
-            px = pymupdf.Pixmap(px, mask)
+            px, h, w = pymupdf.Pixmap(pymupdf.csRGB, px), px.height, px.width
+            a, m = (np.frombuffer(p.samples, np.uint8).reshape(h, p.stride)[:, :w * p.n].reshape(h, w, p.n) for p in (px, mask))
+            return to_png(np.dstack([a, m[..., 0]])), "png"
         return px.tobytes("png"), "png"
 
     def _erase_image(self, page, image: dict):
-        """Drop one placement of an image; others that overlap it stay."""
-        r, others = image["rect"], [i["rect"] for i in self.images(page.number) if i["number"] != image["number"]]
-        spots = [pymupdf.Point(r.x0 + r.width * (i + 0.5) / 9, r.y0 + r.height * (j + 0.5) / 9)
-                 for i in range(9) for j in range(9)]
-        spots.sort(key=lambda p: sum(p in o for o in others))
-        p = spots[0]
-        page.add_redact_annot(pymupdf.Rect(p.x - 0.2, p.y - 0.2, p.x + 0.2, p.y + 0.2), fill=False, cross_out=False)
-        page.apply_redactions(images=pymupdf.PDF_REDACT_IMAGE_REMOVE, graphics=pymupdf.PDF_REDACT_LINE_ART_NONE,
-                              text=pymupdf.PDF_REDACT_TEXT_NONE)
+        """Drop one placement of an image; what lies under it or over it stays, but not what was wiped or changed in it."""
+        for i in reversed(rub.on_top(page, image)):
+            if i["rect"] in image["rect"] + (-0.5, -0.5, 0.5, 0.5):
+                rub.take_off(page, i)
+        if not rub.take_off(page, image):
+            raise ValueError("this picture is drawn in a way that cannot be changed")
 
     def move_image(self, n: int, image: dict, rect):
         with self.edit("image"):
             page = self._page(n)
-            data = self.seen_image(image)
+            data = self.seen_image(n, image)
             self._erase_image(page, image)
-            page.insert_image(pymupdf.Rect(rect), stream=data, keep_proportion=False)
+            rub.show(page, pymupdf.Rect(rect), data)
 
     def swap_image(self, n: int, image: dict, data: bytes, rect=None):
         """Put other pixels in the place of an image."""
         with self.edit("image"):
             page = self._page(n)
             self._erase_image(page, image)
-            page.insert_image(pymupdf.Rect(rect or image["rect"]), stream=data, keep_proportion=False)
+            rub.show(page, pymupdf.Rect(rect or image["rect"]), data)
 
-    def seen_image(self, image: dict) -> bytes:
-        """The picture upright, as it appears on the page."""
-        data = self.image_bytes(image["xref"])[0]
-        a, b, c, d, _, _ = image["transform"]
-        if abs(b) < 1e-3 and abs(c) < 1e-3 and a > 0 and d > 0:
+    def seen_image(self, n: int, image: dict) -> bytes:
+        """The picture upright, as it appears on the page: with what was wiped or changed in it."""
+        def upright(i):
+            data = self.image_bytes(i["xref"])[0]
+            a, b, c, d, _, _ = i["transform"]
+            return data if abs(b) < 1e-3 and abs(c) < 1e-3 and a > 0 and d > 0 else _oriented(data, a, b, c, d)
+        data, patches = upright(image), rub.on_top(self.pdf[n], image)
+        if not patches:
             return data
-        return _oriented(pymupdf.Pixmap(data), a, b, c, d)
+        from PySide6.QtCore import QRectF
+        from PySide6.QtGui import QImage, QPainter
+        from .scan import image_bytes
+        img = QImage.fromData(data).convertToFormat(QImage.Format.Format_RGB32)
+        r = image["rect"]
+        kx, ky = img.width() / r.width, img.height() / r.height
+        p = QPainter(img)
+        for i in patches:
+            q, patch = i["rect"], QImage.fromData(upright(i))
+            at = [(q.x0 - r.x0) * kx, (q.y0 - r.y0) * ky, (q.x1 - r.x0) * kx, (q.y1 - r.y0) * ky]
+            if abs(at[2] - at[0] - patch.width()) < 0.3 and abs(at[3] - at[1] - patch.height()) < 0.3:      # pixel on pixel
+                p.drawImage(round(at[0]), round(at[1]), patch)
+                continue
+            p.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform)
+            p.drawImage(QRectF(at[0], at[1], at[2] - at[0], at[3] - at[1]), patch)
+        p.end()
+        return image_bytes(img, "JPEG", 95) if data[:3] == b"\xff\xd8\xff" and img.width() * img.height() > 3_000_000 else image_bytes(img)
 
     def rotate_image(self, n: int, image: dict, by: int = 90):
         from .scan import image_bytes
         from PySide6.QtGui import QImage, QTransform
-        img = QImage.fromData(self.seen_image(image)).transformed(QTransform().rotate(by))
+        img = QImage.fromData(self.seen_image(n, image)).transformed(QTransform().rotate(by))
         r = image["rect"]
         if by % 180:
             m = (r.tl + r.br) / 2
@@ -885,7 +900,7 @@ class Document(CellEdits):
     def crop_image(self, n: int, image: dict, rect):
         from .scan import image_bytes
         from PySide6.QtGui import QImage
-        img, r, keep = QImage.fromData(self.seen_image(image)), image["rect"], pymupdf.Rect(rect) & image["rect"]
+        img, r, keep = QImage.fromData(self.seen_image(n, image)), image["rect"], pymupdf.Rect(rect) & image["rect"]
         if keep.is_empty or keep.width < 2 or keep.height < 2:
             return
         kx, ky = img.width() / r.width, img.height() / r.height
@@ -895,7 +910,7 @@ class Document(CellEdits):
 
     def cut_background(self, n: int, image: dict):
         from .scan import cut_background, to_array
-        data = self.seen_image(image)
+        data = self.seen_image(n, image)
         before = to_array(data)
         out = cut_background(data)
         after = to_array(out)
@@ -928,12 +943,12 @@ class Document(CellEdits):
         with self.edit("image"):
             page = self._page(n)
             self._erase_image(page, image)
-            page.insert_image(image["rect"], stream=_image_stream(path), keep_proportion=True)
+            rub.show(page, image["rect"], _image_stream(path), keep_proportion=True)
 
     def add_image(self, n: int, rect, source):
         """source: a path or encoded image bytes"""
         with self.edit("image"):
-            self._page(n).insert_image(pymupdf.Rect(rect), stream=_image_stream(source), keep_proportion=False)
+            rub.show(self._page(n), pymupdf.Rect(rect), _image_stream(source))
 
     # ------------------------------------------------------------ annotations
 
@@ -1064,22 +1079,69 @@ class Document(CellEdits):
 
     # ------------------------------------------------------------ covering and redaction
 
-    def whiteout(self, n: int, rect, color=None):
-        with self.edit("whiteout"):
+    def rub(self, n: int, stroke) -> "rub.Rubbed":
+        """Rub out the pixels a stroke of the eraser covers, and nothing else."""
+        with self.edit("erase"):
             page = self._page(n)
+            marks.sink(page, stroke)
+            got = rub.rub(page, stroke)
+            marks.clear(page, stroke, got.empty)
+            self._forget_words(page, got)
+        return got
+
+    def _forget_words(self, page, got):
+        """Words that are not to be seen any more cannot be found or copied either."""
+        i0, j0, i1, j1 = got.window
+        area, parts = got.grid.rect(i0, j0, i1, j1), []
+        for ln in pagetext.extract_lines(page):
+            if (ln.rect & area).is_empty:
+                continue
+            if ln.hidden:       # recognised: where a letter stands is not known exactly, where a word does is
+                parts += [pagetext.cut(ln, a, b) for a, b in pagetext.words(ln) if got.took(pagetext.area(ln, a, b), 0.08)]
+                continue
+            lost = [not c.isspace() and got.took(r, 0.004) for c, r in zip(ln.text, ln.spots)]
+            a = None
+            for i, gone in enumerate([*lost, False]):
+                if gone and a is None:
+                    a = i
+                elif not gone and a is not None and not (i < len(lost) and ln.text[i].isspace() and any(lost[i:])):
+                    parts.append(pagetext.cut(ln, a, i))
+                    a = None
+        if parts:
+            self._erase_text(page, parts)
+
+    def whiteout(self, n: int, rect, color=None):
+        """Cover an area with the paper around it."""
+        with self.edit("whiteout"):
+            page, r = self._page(n), pymupdf.Rect(rect)
+            if color is None:
+                g = rub.grid_at([i for i in rub.placed(page) if abs(i["rect"]) > abs(r)], (r.tl + r.br) / 2)
+                if g.sx == rub.FINE:        # nothing here has pixels: no need for more than the colour
+                    g = rub.Grid(0.0, 0.0, 0.5, 0.5)
+                stroke = rub.Stroke.over(g, r)
+                marks.sink(page, stroke, every=True)
+                got = rub.rub(page, stroke)
+                marks.clear(page, stroke, True)
+                self._forget_words(page, got)
+                return
             sh = page.new_shape()
-            sh.draw_rect(pymupdf.Rect(rect))
-            sh.finish(fill=color or self.background(page, rect), color=None, width=0)
+            sh.draw_rect(r)
+            sh.finish(fill=color, color=None, width=0)
             sh.commit()
 
     def redact(self, n: int, rects: list, fill=(0, 0, 0)):
         """Really remove what lies under the rectangles."""
         with self.edit("redact"):
             page = self._page(n)
+            for r in rects:         # marks lie above the page, and so above what hides it
+                stroke = rub.Stroke.over(rub.Grid(0.0, 0.0, 0.5, 0.5), r)
+                marks.sink(page, stroke, every=True)
+                marks.clear(page, stroke, True)
+            # a coloured ground or a border that only passes through keeps its shape: all of it would go otherwise
+            content.apply(page, rub.Hidden(rects))
             for r in rects:
                 page.add_redact_annot(pymupdf.Rect(r), fill=fill, cross_out=False)
-            page.apply_redactions(images=pymupdf.PDF_REDACT_IMAGE_PIXELS,
-                                  graphics=pymupdf.PDF_REDACT_LINE_ART_REMOVE_IF_TOUCHED,
+            page.apply_redactions(images=pymupdf.PDF_REDACT_IMAGE_PIXELS, graphics=pymupdf.PDF_REDACT_LINE_ART_NONE,
                                   text=pymupdf.PDF_REDACT_TEXT_REMOVE)
 
     # ------------------------------------------------------------ links
@@ -1314,12 +1376,10 @@ class Document(CellEdits):
                 page = self._page(n)
                 w, h = page.rect.width, page.rect.height
                 if image:
-                    data = _faded(image, opacity)
-                    px = pymupdf.Pixmap(data)
-                    k = min(w * scale / px.width, h * scale / px.height)
-                    iw, ih = px.width * k, px.height * k
-                    page.insert_image(pymupdf.Rect((w - iw) / 2, (h - ih) / 2, (w + iw) / 2, (h + ih) / 2),
-                                      stream=data, overlay=not behind)
+                    a = _faded(image, opacity)
+                    k = min(w * scale / a.shape[1], h * scale / a.shape[0])
+                    iw, ih = a.shape[1] * k, a.shape[0] * k
+                    rub.show(page, pymupdf.Rect((w - iw) / 2, (h - ih) / 2, (w + iw) / 2, (h + ih) / 2), a, overlay=not behind)
                 else:
                     st = replace(style or TextStyle(size=60, color=(.6, .6, .6)), opacity=opacity, align="center")
                     lay = layout(text, st)
@@ -1424,7 +1484,9 @@ class Document(CellEdits):
         with pymupdf.open("pdf", self.pdf.tobytes()) as copy:      # cleaning renumbers the objects of an open file
             before = len(copy.tobytes(garbage=3, deflate=True))
         with self.edit("compress"):
+            patches = rub.own(self.pdf)
             self.pdf.rewrite_images(dpi_threshold=dpi + 20, dpi_target=dpi, quality=quality, set_to_gray=gray)
+            rub.own(self.pdf, patches)      # written anew they have lost their mark
             with contextlib.suppress(Exception):
                 self.pdf.subset_fonts()
             data = self.pdf.tobytes(garbage=4, deflate=True, deflate_images=True, deflate_fonts=True, use_objstms=1)
@@ -1507,22 +1569,22 @@ def _image_stream(source) -> bytes:
         return bytes(buf.data())
 
 
-def _faded(source, opacity: float) -> bytes:
-    px = pymupdf.Pixmap(_image_stream(source))
-    if px.colorspace is None or px.colorspace.n != 3:
-        px = pymupdf.Pixmap(pymupdf.csRGB, px)
-    if not px.alpha:
-        px = pymupdf.Pixmap(px, 1)
-    a = px.samples_mv[3::4]
-    px.set_alpha(bytes(int(v * opacity) for v in a))
-    return px.tobytes("png")
+def _faded(source, opacity: float) -> np.ndarray:
+    from .scan import to_array
+    data = _image_stream(source)
+    try:
+        a = to_array(data)
+    except ValueError:      # one that only MuPDF can read
+        a = to_array(pymupdf.Pixmap(data).tobytes("png"))
+    a[..., 3] = a[..., 3] * opacity
+    return a
 
 
-def _oriented(px, a, b, c, d) -> bytes:
+def _oriented(data, a, b, c, d) -> bytes:
     """Bake the rotation / mirroring of a placement matrix into the pixels."""
     from PySide6.QtCore import QBuffer
     from PySide6.QtGui import QImage, QTransform
-    img = QImage.fromData(px.tobytes("png"))
+    img = QImage.fromData(data)
 
     def sign(v, w):
         return 0 if abs(v) < abs(w) else (1 if v > 0 else -1)

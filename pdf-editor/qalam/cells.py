@@ -9,7 +9,7 @@ import pymupdf
 from PySide6.QtCore import QPointF
 from PySide6.QtGui import QTransform
 
-from . import content, pagetext, regrid, tables
+from . import content, pagetext, regrid, rub, tables
 from .finish import pen
 from .textengine import TextStyle, layout, restyle
 
@@ -567,12 +567,11 @@ class CellEdits:
             a = turned(np.pad(pixels, ((4, 4), (4, 4), (0, 0)), mode="edge"), way, wide, high)
             show = np.pad(np.where(fresh, 255, 0).astype(np.uint8), 4)
             show = turned(np.dstack([show] * 4), way, wide, high)[..., 3]
-            page.insert_image(r, stream=_packed(a), keep_proportion=False,
-                              mask=pymupdf.Pixmap(pymupdf.csGRAY, wide, high, np.ascontiguousarray(show).tobytes(), False).tobytes("png"))
+            rub.lay(page, r, _packed(a), mask=pymupdf.Pixmap(pymupdf.csGRAY, wide, high, np.ascontiguousarray(show).tobytes(), False).tobytes("png"))
             return
         r = pymupdf.Rect(x / k, y / k, (x + pixels.shape[1]) / k, (y + pixels.shape[0]) / k)
         content.apply(page, content.Without(r))
-        page.insert_image(r, stream=_packed(pixels), keep_proportion=False)
+        rub.lay(page, r, _packed(pixels))
 
     def _follow(self, n: int, plan):
         """Comments, form fields and links go with what they are on."""

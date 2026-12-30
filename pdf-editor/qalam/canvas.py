@@ -17,6 +17,7 @@ from PySide6.QtWidgets import (QAbstractScrollArea, QComboBox, QDoubleSpinBox, Q
 
 from . import pagetext, smart, ui
 from .document import Document, Restricted
+from .eraser import MAX_ZOOM, Erasing
 from .picking import Picking
 from .textengine import TextStyle, fonts, restyle
 from .ui import C, FloatingBar, L
@@ -92,7 +93,7 @@ class InlineEditor(QTextEdit):
             super().keyPressEvent(e)
 
 
-class Canvas(Picking, QAbstractScrollArea):
+class Canvas(Picking, Erasing, QAbstractScrollArea):
     changed = Signal()               # the document was edited
     pageChanged = Signal(int)
     zoomChanged = Signal(float)
@@ -121,6 +122,7 @@ class Canvas(Picking, QAbstractScrollArea):
         self.pix: OrderedDict = OrderedDict()
         self.cache: dict = {}
         self.live: dict = {}             # page key -> OcrResult
+        self.lost: list = []             # words of it that were rubbed out: [(steps of history then, page key, their ids)]
         self.sel: dict | None = None
         self.hover = None
         self.drag: dict | None = None
@@ -158,13 +160,13 @@ class Canvas(Picking, QAbstractScrollArea):
             z = (vw - 2 * GAP) / w
             if self.fit == "page":
                 z = min(z, (vh - 2 * GAP) / sizes[min(self.current, len(sizes) - 1)][1])
-            self.zoom = max(0.1, min(8.0, z))
+            self.zoom = max(0.1, min(8.0, z))       # small pages are not blown up further by themselves
         z = self.zoom
         wide = max((s[0] for s in sizes), default=0) * z + 2 * GAP
         room = max(wide, vw)
         y, self.pages = GAP, []
         for w, h in sizes:
-            self.pages.append(((room - w * z) / 2, y, w * z, h * z))
+            self.pages.append((round((room - w * z) / 2), round(y), w * z, h * z))
             y += h * z + GAP
         self.horizontalScrollBar().setRange(0, int(max(0, wide - vw)))
         self.horizontalScrollBar().setPageStep(vw)
@@ -234,7 +236,7 @@ class Canvas(Picking, QAbstractScrollArea):
 
     def set_zoom(self, z: float, around=None):
         self.fit = None
-        z = max(0.1, min(8.0, z))
+        z = max(0.1, min(self.max_zoom(), z))
         pos = around or QPointF(self.viewport().width() / 2, self.viewport().height() / 2)
         hit = self.at(pos)
         keep = self.anchor()
@@ -246,6 +248,14 @@ class Canvas(Picking, QAbstractScrollArea):
             self.verticalScrollBar().setValue(int(self.verticalScrollBar().value() + r.y() - pos.y()))
             self.horizontalScrollBar().setValue(int(self.horizontalScrollBar().value() + r.x() - pos.x()))
 
+    def max_zoom(self) -> float:
+        """So far that single pixels fill a large part of the window; less for thousands of pages, a scroll bar has an end."""
+        return min(MAX_ZOOM, 2e9 / max(1.0, sum(self.doc.size(n)[1] for n in range(len(self.doc)))))
+
+    def step_zoom(self, way: int):
+        """One step in or out, larger ones far down: there is a long way to go."""
+        self.set_zoom(self.zoom * (1.2 if self.zoom < 4 or way < 0 and self.zoom < 5 else 1.5) ** way)
+
     def set_fit(self, mode):
         keep = self.anchor()
         self.fit = mode
@@ -255,6 +265,7 @@ class Canvas(Picking, QAbstractScrollArea):
         keep = self.anchor()
         super().resizeEvent(e)
         self.relayout(keep)
+        self._place_strip()
 
     def _scrolled(self):
         vis = self.visible()
@@ -277,6 +288,7 @@ class Canvas(Picking, QAbstractScrollArea):
         """After any change to the document."""
         if self._seen_version != self.doc.version:
             self._seen_version = self.doc.version
+            self.lost = [x for x in self.lost if x[0] <= self.doc.history()[1]]
             self.cache.clear()
             self.sel = None
             self.hover = None
@@ -297,7 +309,7 @@ class Canvas(Picking, QAbstractScrollArea):
     def lines(self, n) -> list:
         def make():
             real = self.doc.lines(n)
-            got = self.live.get(self.key(n))
+            got = self.result(n)
             if got and not any(x.hidden for x in real):
                 real = real + [v for v in pagetext.from_ocr(got, self.doc.pdf[n].rect)
                                if not any((v.rect & x.rect).get_area() > 0.4 * v.rect.get_area() for x in real)]
@@ -324,12 +336,13 @@ class Canvas(Picking, QAbstractScrollArea):
 
     def set_live(self, key, result):
         self.live[key] = result
+        self.lost = [x for x in self.lost if x[1] != key]
         self.cache = {k: v for k, v in self.cache.items() if k[1] not in ("lines", "paras")}
         self.viewport().update()
 
     def realize(self, n, lines) -> list:
         """Turn recognised-only lines into real (hidden) text before changing them."""
-        got = self.live.get(self.key(n))
+        got = self.result(n)
         if not got or not any(not ln.chars for ln in lines):
             return lines
         self.doc.apply_ocr(n, got)
@@ -364,7 +377,7 @@ class Canvas(Picking, QAbstractScrollArea):
             return scale, pymupdf.Rect(0, 0, w, h)
         # very large at this zoom: only the visible part, with some margin
         r, v = self.page_rect(n), QRectF(self.viewport().rect())
-        v.adjust(-200, -200, 200, 200)
+        v.adjust(-400, -400, 400, 400)
         c = r.intersected(v)
         return scale, pymupdf.Rect((c.x() - r.x()) / self.zoom, (c.y() - r.y()) / self.zoom,
                                    (c.right() - r.x()) / self.zoom, (c.bottom() - r.y()) / self.zoom)
@@ -378,8 +391,9 @@ class Canvas(Picking, QAbstractScrollArea):
             return False
         r, v = self.page_rect(n), QRectF(self.viewport().rect())
         c = r.intersected(v)
-        need = pymupdf.Rect((c.x() - r.x()) / self.zoom + 1, (c.y() - r.y()) / self.zoom + 1,
-                            (c.right() - r.x()) / self.zoom - 1, (c.bottom() - r.y()) / self.zoom - 1)
+        slack = min(1.0, 1 / self.zoom)
+        need = pymupdf.Rect((c.x() - r.x()) / self.zoom + slack, (c.y() - r.y()) / self.zoom + slack,
+                            (c.right() - r.x()) / self.zoom - slack, (c.bottom() - r.y()) / self.zoom - slack)
         return need.is_empty or need in it["clip"]
 
     def _render_one(self):
@@ -405,8 +419,15 @@ class Canvas(Picking, QAbstractScrollArea):
             px = QPixmap(1, 1)
             px.fill(QColor(C("canvas")))
         else:
-            m = pymupdf.Matrix(scale, scale)
-            p = pdf[n].get_pixmap(matrix=m, clip=clip, alpha=False)
+            exact = self._exact(n, scale, clip) if pdf is self.doc.pdf else None
+            if exact:
+                g, k = exact
+                m, (ox, oy) = g.zoomed(k)
+                p = pdf[n].get_pixmap(matrix=m, clip=clip, alpha=False)
+                clip = g.rect((p.x - ox) / k, (p.y - oy) / k, (p.x - ox + p.width) / k, (p.y - oy + p.height) / k)
+            else:
+                p = pdf[n].get_pixmap(matrix=pymupdf.Matrix(scale, scale), clip=clip, alpha=False)
+                clip = pymupdf.Rect(p.x, p.y, p.x + p.width, p.y + p.height) / scale
             if self.night:
                 p.invert_irect()
             img = QImage(p.samples_mv, p.width, p.height, p.stride, QImage.Format.Format_RGB888)
@@ -443,10 +464,14 @@ class Canvas(Picking, QAbstractScrollArea):
                 t = QRectF(r.x() + c.x0 * self.zoom, r.y() + c.y0 * self.zoom, c.width * self.zoom, c.height * self.zoom)
                 p.drawPixmap(t, it["pix"], QRectF(it["pix"].rect()))
             if not self.showing_original:
+                if self.tool == "eraser" and self.zoom > 4:
+                    self._draw_net(p, n)
                 self._overlays(p, n)
         if self.showing_original:
             self._badge(p, L("الأصل قبل التعديل", "Original, before your edits"))
         self._draw_drag(p)
+        if self.tool == "eraser" and not self.showing_original:
+            self._draw_tip(p)
         p.end()
 
     def _badge(self, p, text):
@@ -541,6 +566,9 @@ class Canvas(Picking, QAbstractScrollArea):
             p.setOpacity(1)
         if not d:
             return
+        if d["kind"] == "rub":
+            self._draw_rub(p, d)
+            return
         r, g, b = (int(v * 255) for v in self.pen_color)
         pen = QPen(QColor(r, g, b), max(1.0, self.pen_width * self.zoom), Qt.PenStyle.SolidLine,
                    Qt.PenCapStyle.RoundCap, Qt.PenJoinStyle.RoundJoin)
@@ -587,8 +615,11 @@ class Canvas(Picking, QAbstractScrollArea):
             self.cache.pop((-1, "pending"), None)
         self.tool = name
         self.drag = None
+        self._eraser_bar(name == "eraser")
+        if name == "eraser":
+            self.setFocus()     # its keys, the space bar among them, are for the page
         self.viewport().setCursor({"smart": Qt.CursorShape.ArrowCursor, "pen": Qt.CursorShape.CrossCursor,
-                                   "eraser": Qt.CursorShape.PointingHandCursor, "place": Qt.CursorShape.BlankCursor,
+                                   "place": Qt.CursorShape.BlankCursor,
                                    "note": Qt.CursorShape.PointingHandCursor}.get(
             name, Qt.CursorShape.IBeamCursor if name in MARK_TOOLS else Qt.CursorShape.CrossCursor))
         self.toolChanged.emit(name)
@@ -640,7 +671,7 @@ class Canvas(Picking, QAbstractScrollArea):
         return None
 
     def mousePressEvent(self, e):
-        if e.button() == Qt.MouseButton.MiddleButton:
+        if e.button() == Qt.MouseButton.MiddleButton or self.gliding and e.button() == Qt.MouseButton.LeftButton:
             self.drag = {"kind": "pan", "pos": e.position(), "h": self.horizontalScrollBar().value(),
                          "v": self.verticalScrollBar().value()}
             self.viewport().setCursor(Qt.CursorShape.ClosedHandCursor)
@@ -683,8 +714,7 @@ class Canvas(Picking, QAbstractScrollArea):
             self.set_tool("smart")
             self.edit_note(n, None, pt)
         elif self.tool == "eraser":
-            self._erase_at(n, pt)
-            self.drag = {"kind": "erase"}
+            self._start_rub(n, pt, pos, bool(e.modifiers() & Qt.KeyboardModifier.ShiftModifier))
         elif self.tool in RECT_TOOLS or self.tool in LINE_TOOLS:
             self.drag = {"kind": "rubber", "page": n, "a": pt, "b": pt}
         elif self.tool in MARK_TOOLS:
@@ -720,8 +750,10 @@ class Canvas(Picking, QAbstractScrollArea):
         it = self.pix.get(s["page"])
         ghost = None
         if it:
-            r, c, k = s["rect"], it["clip"], it["scale"]
-            ghost = it["pix"].copy(int((r.x0 - c.x0) * k), int((r.y0 - c.y0) * k), max(1, int(r.width * k)), max(1, int(r.height * k)))
+            r, c = s["rect"], it["clip"]
+            kx, ky = it["pix"].width() / max(1e-9, c.width), it["pix"].height() / max(1e-9, c.height)
+            if r.width * kx * r.height * ky < 20_000_000:       # far down in the pixels its frame is enough
+                ghost = it["pix"].copy(int((r.x0 - c.x0) * kx), int((r.y0 - c.y0) * ky), max(1, int(r.width * kx)), max(1, int(r.height * ky)))
         self.drag = {"kind": kind, "handle": handle, "pos": pos, "rect": pymupdf.Rect(s["rect"]), "ghost": ghost, "moved": False}
 
     def mouseMoveEvent(self, e):
@@ -731,7 +763,7 @@ class Canvas(Picking, QAbstractScrollArea):
         if not d:
             if self.tool == "smart" and not self.editor:
                 self._hover(pos)
-            elif self.tool == "place":
+            elif self.tool in ("place", "eraser"):
                 self.viewport().update()
             return
         if d["kind"] == "pan":
@@ -752,10 +784,8 @@ class Canvas(Picking, QAbstractScrollArea):
             else:
                 r = self._resized(r, d["handle"], dx, dy, not e.modifiers() & Qt.KeyboardModifier.ShiftModifier)
             d["rect"] = r
-        elif d["kind"] == "erase":
-            hit = self.at(pos)
-            if hit:
-                self._erase_at(*hit)
+        elif d["kind"] == "rub":
+            self._more_rub(d, pos, bool(e.modifiers() & Qt.KeyboardModifier.ShiftModifier))
         else:
             _, pt = self.at(pos, clamp=d["page"])
             if d["kind"] == "ink":
@@ -857,10 +887,15 @@ class Canvas(Picking, QAbstractScrollArea):
             self._finish_rubber(d)
         elif d["kind"] == "text":
             self._finish_text(d)
+        elif d["kind"] == "rub":
+            self._finish_rub(d)
         self.viewport().update()
 
     def set_cursor_for_tool(self):
         t = self.tool
+        if t == "eraser":
+            self._eraser_cursor()
+            return
         self.viewport().setCursor(Qt.CursorShape.ArrowCursor if t == "smart" else Qt.CursorShape.CrossCursor)
 
     def _follow(self, k):
@@ -967,12 +1002,6 @@ class Canvas(Picking, QAbstractScrollArea):
                 self.run(self.doc.add_field, n, r, kind, v["name"].strip(),
                          [c for c in v.get("choices", "").splitlines() if c.strip()], multiline=v.get("multi", False))
 
-    def _erase_at(self, n, pt):
-        for a in reversed(self.annots(n)):
-            if pt in a["rect"] + (-3, -3, 3, 3):
-                self.run(self.doc.delete_annot, n, a["xref"])
-                return
-
     def mouseDoubleClickEvent(self, e):
         if self.tool != "smart" or self.editor or self.showing_original:
             return self.mousePressEvent(e)
@@ -1000,6 +1029,9 @@ class Canvas(Picking, QAbstractScrollArea):
     def wheelEvent(self, e):
         if e.modifiers() & Qt.KeyboardModifier.ControlModifier:
             self.set_zoom(self.zoom * 1.0015 ** e.angleDelta().y(), e.position())
+            e.accept()
+        elif e.modifiers() & Qt.KeyboardModifier.AltModifier and self.tool == "eraser":
+            self.resize_eraser(1 if e.angleDelta().x() + e.angleDelta().y() > 0 else -1)
             e.accept()
         elif e.modifiers() & Qt.KeyboardModifier.ShiftModifier:
             h = self.horizontalScrollBar()
@@ -1110,7 +1142,8 @@ class Canvas(Picking, QAbstractScrollArea):
 
     def save_picture(self):
         from PySide6.QtWidgets import QFileDialog
-        data, ext = self.doc.image_bytes(self.sel["image"]["xref"])
+        data = self.doc.seen_image(self.sel["page"], self.sel["image"])
+        ext = "jpg" if data[:3] == b"\xff\xd8\xff" else "png"
         f = QFileDialog.getSaveFileName(self, "", f"picture.{ext}", f"*.{ext}")[0]
         if f:
             with open(f, "wb") as out:
@@ -1154,6 +1187,8 @@ class Canvas(Picking, QAbstractScrollArea):
             self.delete_selection()
         elif k == Qt.Key.Key_Escape:
             self.set_tool("smart")
+        elif self.tool == "eraser" and self._eraser_key(e):
+            pass
         elif self._pick_key(e):
             pass
         elif k in (Qt.Key.Key_Left, Qt.Key.Key_Right, Qt.Key.Key_Up, Qt.Key.Key_Down) and self.sel and \
@@ -1174,6 +1209,13 @@ class Canvas(Picking, QAbstractScrollArea):
         else:
             super().keyPressEvent(e)
 
+    def keyReleaseEvent(self, e):
+        if e.key() == Qt.Key.Key_Space and self.gliding and not e.isAutoRepeat():
+            self.gliding = False
+            self._eraser_cursor()
+            self.viewport().update()
+        super().keyReleaseEvent(e)
+
     # ------------------------------------------------------------ typing on the page
 
     def edit_text_box(self, n, r, text=""):
@@ -1183,6 +1225,7 @@ class Canvas(Picking, QAbstractScrollArea):
     def _open_editor(self, n, r, text, style, info, wrap, rtl, caret, right=None, choose=False):
         """right: which side of the text stays put while typing. choose: start with everything selected."""
         self.commit_editor()
+        self._not_too_close(n, r)
         paper = self.doc.background(self.doc.pdf[n], r)
         ed = InlineEditor(self.viewport(), self.zoom, style, wrap)
         ed.setLayoutDirection(Qt.LayoutDirection.RightToLeft if rtl else Qt.LayoutDirection.LeftToRight)
@@ -1202,6 +1245,11 @@ class Canvas(Picking, QAbstractScrollArea):
             cur.select(QTextCursor.SelectionType.Document)
         ed.setTextCursor(cur)
         self._style_bar()
+
+    def _not_too_close(self, n, r):
+        """Letters larger than the window cannot be typed: step back first."""
+        if self.zoom > 8:
+            self.set_zoom(8.0, self.to_view(n, r).center())
 
     def _place_editor(self):
         v = self.to_view(self.edit_info["page"], self.edit_info["rect"])
@@ -1301,6 +1349,7 @@ class Canvas(Picking, QAbstractScrollArea):
             self.run(self.doc.fill, n, w["xref"], not on)
             return
         if kind == "Text":
+            self._not_too_close(n, w["rect"])
             v = self.to_view(n, w["rect"]).toRect()
             multi = bool(w["flags"] & pymupdf.PDF_TX_FIELD_IS_MULTILINE)
             box = QTextEdit(self.viewport()) if multi else QLineEdit(self.viewport())

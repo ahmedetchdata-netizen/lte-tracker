@@ -1,0 +1,689 @@
+"""Rubbing out: single pixels of a scan or a picture, and of a page that has none.
+
+What a stroke covers goes and nothing else does. A picture that lies on the page loses the pixels
+themselves. On a scan, or on written pages, the same pixels get the colour, light and grain of the
+paper around them, so that the place does not show.
+"""
+from __future__ import annotations
+
+import math
+from collections import namedtuple
+
+import numpy as np
+import pymupdf
+
+from . import content
+from .scan import _soften, _weave, blur, luminance, to_array, to_png
+
+FINE = 72 / 600         # points: the pixels of a page that has no picture
+COARSE = 3.0            # a picture with larger pixels than this is a coloured ground, not something to work on in pixels
+NEAR = 12.0             # points: how far around a place its paper is looked for
+OWN = "QalamPatch"
+
+
+# ---------------------------------------------------------------- pictures on a page
+
+def show(page, rect, data, keep_proportion=False, **how) -> int:
+    """Put a picture on a page. data: a file, or pixels (rows x columns x 3 or 4).
+
+    Colours and transparency go in apart. Together, whatever is transparent would turn black on the way,
+    and where a picture is shown smaller than it is, that comes out as a dark rim around it."""
+    a = data if isinstance(data, np.ndarray) else None
+    if a is None and data[:4] == b"\x89PNG" and (data[25] in (4, 6) or b"tRNS" in data[:4096]):
+        a = _bled(to_array(data))
+    if a is None:
+        return page.insert_image(rect, stream=data, keep_proportion=keep_proportion, **how)
+    if a.shape[2] == 4 and a[..., 3].min() < 255:
+        how["mask"] = to_png(a[..., 3])
+    return page.insert_image(rect, stream=to_png(a[..., :3]), keep_proportion=keep_proportion, **how)
+
+
+def _bled(a: np.ndarray) -> np.ndarray:
+    """What is fully transparent gets the colour next to it: it shows a little where the picture is made smaller."""
+    clear = a[..., 3] == 0
+    if not clear.any() or clear.all():
+        return a
+    much = a[..., 3].astype(np.float32) / 255
+    out = a.copy()
+    out[clear, :3] = (a[..., :3] * much[..., None]).sum((0, 1)) / much.sum()
+    if a.size < 16_000_000:
+        n = blur(much, 1.5)
+        near = clear & (n > 1e-4)
+        for c in range(3):
+            out[..., c][near] = np.clip(blur(a[..., c] * much, 1.5)[near] / n[near], 0, 255)
+    return out
+
+
+def lay(page, rect, data, **how) -> int:
+    """Put a patch on a page: it belongs to the paper, so nobody takes hold of it as a picture."""
+    xref = show(page, rect, data, **how)
+    page.parent.xref_set_key(xref, OWN, "true")
+    return xref
+
+
+def placed(page) -> list:
+    """All pictures of a page from the lowest to the topmost. own: patches made here."""
+    pdf, info = page.parent, page.get_image_info()
+    sizes: dict = {}
+    for im in page.get_images(full=True) if info else ():
+        sizes.setdefault((im[2], im[3]), set()).add(im[0])
+    ours = {x for xs in sizes.values() for x in xs if pdf.xref_get_key(x, OWN)[0] != "null"}
+    # which picture is which is worked out from its pixels only where sizes do not tell: that takes long
+    if any(len(xs) > 1 and not xs <= ours for xs in (sizes.get((i["width"], i["height"]), ()) for i in info)):
+        info = page.get_image_info(xrefs=True)
+    out, turn = [], page.rotation_matrix        # MuPDF tells where they are before the page is turned
+    for i in info:
+        xs = sizes.get((i["width"], i["height"]), ())
+        xref = i.get("xref", 0) or (min(xs) if xs and (len(xs) == 1 or xs <= ours) else 0)
+        out.append({"xref": xref, "rect": pymupdf.Rect(i["bbox"]) * turn, "transform": tuple(pymupdf.Matrix(i["transform"]) * turn), "number": i["number"],
+                    "width": i["width"], "height": i["height"], "own": xref in ours})
+    return out
+
+
+def own(pdf, those: dict | None = None) -> dict:
+    """Which pictures of a file are patches, as {page: places in the order of drawing}; or mark those as such."""
+    if those is None:
+        return {p.number: [k for k, i in enumerate(placed(p)) if i["own"]] for p in pdf
+                if any(pdf.xref_get_key(x[0], OWN)[0] != "null" for x in p.get_images(full=True))}
+    for n, ks in those.items():
+        now = placed(pdf[n])
+        for k in ks:
+            if k < len(now) and now[k]["xref"]:
+                pdf.xref_set_key(now[k]["xref"], OWN, "true")
+    return those
+
+
+class Lose(content.Job):
+    """Takes one placement of a picture off a page."""
+
+    def __init__(self, box, nth: int):
+        self.box, self.nth, self.found = box, nth, False
+
+    def picture(self, box):
+        if self.found or max(abs(a - b) for a, b in zip(box, self.box)) > 0.5:
+            return None
+        self.nth -= 1
+        if self.nth >= 0:
+            return None
+        self.found = True
+        return []
+
+
+def take_off(page, image: dict) -> bool:
+    """Remove a picture from a page. What lies under it or over it stays."""
+    def box(i):
+        return pymupdf.Rect(0, 0, 1, 1) * pymupdf.Matrix(i["transform"])
+    mine = box(image)
+    same = [i["number"] for i in placed(page) if max(abs(a - b) for a, b in zip(box(i), mine)) <= 0.5]
+    job = Lose(tuple(mine), sum(k < image["number"] for k in same))
+    content.apply(page, job)
+    return job.found
+
+
+def on_top(page, image: dict) -> list:
+    """The patches that belong to a picture: put on it later, with no other picture between."""
+    pdf = page.parent
+    if not image["xref"] or pdf.xref_get_key(image["xref"], "SMask")[0] == "xref" or pdf.xref_get_key(image["xref"], "Mask")[0] != "null":
+        return []       # one that lets things through gives its own pixels away; a patch there is on what lies below
+    later = [i for i in placed(page) if i["number"] > image["number"]]
+    return [i for i in later if i["own"] and not (i["rect"] & image["rect"]).is_empty
+            and not any(o["number"] < i["number"] and i["rect"] in o["rect"] + (-1, -1, 1, 1) for o in later if not o["own"])]
+
+
+class Hidden(content.Job):
+    """Takes what is drawn inside some boxes off the page. Level shapes that only reach into one stay whole:
+    grounds, borders. Others - outlines of letters, a signature - lose the part that is inside."""
+
+    def __init__(self, rects: list):
+        self.rects = [pymupdf.Rect(r) + (-0.2, -0.2, 0.2, 0.2) for r in rects]
+
+    def shape(self, shape, paint, clip):
+        if clip or not shape.points:
+            return None
+        pts, x = shape.points, pymupdf.Rect(shape.bounds)
+        for r in self.rects:
+            if r.x0 <= x.x0 and r.y0 <= x.y0 and x.x1 <= r.x1 and x.y1 <= r.y1:
+                return []
+            if not shape.lines and x.x0 < r.x1 and x.x1 > r.x0 and x.y0 < r.y1 and x.y1 > r.y0:
+                pts = self._short(pts, r)
+        return None if pts is shape.points else [pts]
+
+    @staticmethod
+    def _short(pts: list, r) -> list:
+        """Points inside a box go to where the way from outside meets its edge."""
+        within = [r.x0 < x < r.x1 and r.y0 < y < r.y1 for x, y in pts]
+        if not any(within):
+            return pts
+
+        def edge(a, b):         # from b, which is inside, towards a
+            t = min([1.0] + [(e - v) / (u - v) for u, v, lo, hi in ((a[0], b[0], r.x0, r.x1), (a[1], b[1], r.y0, r.y1))
+                             for e in (lo, hi) if abs(u - v) > 1e-9 and (e - v) / (u - v) > 0])
+            return b[0] + (a[0] - b[0]) * t, b[1] + (a[1] - b[1]) * t
+        out, i = list(pts), 0
+        while i < len(pts):
+            if not within[i]:
+                i += 1
+                continue
+            j = i
+            while j < len(pts) and within[j]:
+                j += 1
+            first = edge(pts[i - 1], pts[i]) if i else None
+            last = edge(pts[j], pts[j - 1]) if j < len(pts) else first
+            out[i:j] = [first or last] * (j - i)
+            out[j - 1] = last or first
+            i = j
+        return out
+
+
+# ---------------------------------------------------------------- pixels
+
+class Grid(namedtuple("Grid", "x y sx sy w h", defaults=(9999, 9999))):
+    """Where the pixels of a page are: the corner of the first one, the size of each in points, and how many there are."""
+
+    def cell(self, p) -> tuple:
+        return (p[0] - self.x) / self.sx, (p[1] - self.y) / self.sy
+
+    def rect(self, i0, j0, i1, j1) -> pymupdf.Rect:
+        return pymupdf.Rect(self.x + i0 * self.sx, self.y + j0 * self.sy, self.x + i1 * self.sx, self.y + j1 * self.sy)
+
+    def cells(self, r) -> tuple:
+        """The pixels a box touches."""
+        (a, b), (c, d) = self.cell(r[:2]), self.cell(r[2:])
+        return math.floor(a + 0.01), math.floor(b + 0.01), math.ceil(c - 0.01), math.ceil(d - 0.01)
+
+    def zoomed(self, k: int) -> tuple:
+        """-> (a matrix that draws every pixel with exactly k x k, how far everything is moved by it).
+
+        MuPDF works with rounded steps, and over thousands of pixels the error adds up to whole ones.
+        With steps of 1/k, and the corner of the picture on a corner of the drawing, there is none."""
+        zx, zy = ((k - 0.02 / n) / s for s, n in ((self.sx, self.w), (self.sy, self.h)))
+        tx, ty = 0.01 - self.x * zx % 1, 0.01 - self.y * zy % 1
+        return pymupdf.Matrix(zx, 0, 0, zy, tx, ty), (round(self.x * zx + tx), round(self.y * zy + ty))
+
+
+def grid_of(im: dict) -> Grid | None:
+    a, b, c, d, e, f = im["transform"]
+    if abs(b) + abs(c) < 1e-3 * (abs(a) + abs(d)):
+        w, h = im["width"], im["height"]
+        sx, sy = abs(a) / w, abs(d) / h
+    elif abs(a) + abs(d) < 1e-3 * (abs(b) + abs(c)):        # on its side
+        w, h = im["height"], im["width"]
+        sx, sy = abs(c) / w, abs(b) / h
+    else:       # slanted: a level grid as fine as its pixels
+        w, h = im["width"], im["height"]
+        sx = sy = math.sqrt(abs(a * d - b * c) / (w * h))
+    if not 1e-3 < sx < COARSE or not 1e-3 < sy < COARSE:
+        return None
+    return Grid(min(e, e + a, e + c, e + a + c), min(f, f + b, f + d, f + b + d), sx, sy, w, h)
+
+
+def grid_at(pictures: list, p) -> Grid:
+    """The pixels at a point of the page: those of the topmost picture there, or fine ones."""
+    for im in reversed(pictures):
+        if not im["own"] and pymupdf.Point(p) in im["rect"]:
+            g = grid_of(im)
+            if g:
+                return g
+    return Grid(0.0, 0.0, FINE, FINE)
+
+
+class Stroke:
+    """The way of the eraser over the pixels of a grid. size: in pixels."""
+
+    def __init__(self, grid: Grid, size: int = 1, round_: bool = False):
+        self.grid, self.size, self.points = grid, max(1, int(size)), []
+        c = (np.arange(self.size) - (self.size - 1) / 2) ** 2
+        self.tip = c[:, None] + c[None, :] <= (self.size / 2) ** 2 if round_ and self.size > 2 else np.ones((self.size, self.size), bool)
+
+    def corner(self, u: float, v: float) -> tuple:
+        """The first pixel under the eraser when the pointer is here."""
+        return math.floor(u - self.size / 2 + 0.5), math.floor(v - self.size / 2 + 0.5)
+
+    def add(self, p):
+        self.points.append(self.grid.cell(p))
+
+    @classmethod
+    def over(cls, grid: Grid, r) -> "Stroke":
+        """Everything in a box."""
+        s = cls(grid)
+        s.box = grid.cells(r)
+        return s
+
+    box: tuple | None = None
+
+    @property
+    def bounds(self) -> tuple:
+        if self.box:
+            return self.box
+        at = [self.corner(*p) for p in self.points]
+        return min(i for i, _ in at), min(j for _, j in at), max(i for i, _ in at) + self.size, max(j for _, j in at) + self.size
+
+    def corners(self, since=0):
+        """Every place the eraser was at, without gaps."""
+        pts = self.points[max(0, since - 1):]
+        last = None
+        for (u0, v0), (u1, v1) in zip(pts, pts[1:] or pts[:1]):
+            n = max(1, math.ceil(max(abs(u1 - u0), abs(v1 - v0))))
+            for t in range(n + 1):
+                at = self.corner(u0 + (u1 - u0) * t / n, v0 + (v1 - v0) * t / n)
+                if at != last:
+                    last = at
+                    yield at
+
+    def mask(self, window: tuple, since=0) -> np.ndarray:
+        """Which pixels of a window (first column, first row, last ones + 1) it covers."""
+        i0, j0, i1, j1 = window
+        m, k = np.zeros((max(0, j1 - j0), max(0, i1 - i0)), bool), self.size
+        if self.box:
+            a, b, c, d = self.box
+            m[max(0, b - j0):max(0, d - j0), max(0, a - i0):max(0, c - i0)] = True
+            return m
+        for i, j in self.corners(since):
+            x0, y0, x1, y1 = max(i, i0), max(j, j0), min(i + k, i1), min(j + k, j1)
+            if x1 > x0 and y1 > y0:
+                m[y0 - j0:y1 - j0, x0 - i0:x1 - i0] |= self.tip[y0 - j:y1 - j, x0 - i:x1 - i]
+        return m
+
+
+def seen(page, grid: Grid, window: tuple, annots=False) -> np.ndarray:
+    """A part of the page, one pixel for each of the grid. What is outside the page is white."""
+    m, (ox, oy) = grid.zoomed(1)
+    i0, j0, i1, j1 = window
+    out = np.full((j1 - j0, i1 - i0, 3), 255, np.uint8)
+    r = grid.rect(i0 + 0.3, j0 + 0.3, i1 - 0.3, j1 - 0.3) & page.rect
+    if r.is_empty:
+        return out
+    px = page.get_pixmap(matrix=m, clip=r, colorspace=pymupdf.csRGB, alpha=False, annots=annots)
+    a = np.frombuffer(px.samples, np.uint8).reshape(px.height, px.stride)[:, :px.width * 3].reshape(px.height, px.width, 3)
+    x, y = px.x - ox - i0, px.y - oy - j0
+    a = a[max(0, -y):, max(0, -x):][:out.shape[0] - max(0, y), :out.shape[1] - max(0, x)]
+    out[max(0, y):max(0, y) + a.shape[0], max(0, x):max(0, x) + a.shape[1]] = a
+    return out
+
+
+# ---------------------------------------------------------------- paper
+
+def _colours(a: np.ndarray, most=8, exact=False) -> list:
+    """The colours that fill larger parts of a picture: the most frequent ones that differ clearly. exact: it has no grain."""
+    if exact:
+        c, n = np.unique(a[:, 0].astype(np.int32) << 16 | a[:, 1].astype(np.int32) << 8 | a[:, 2], return_counts=True)
+        out = []
+        for i in np.argsort(-n)[:40]:
+            one = np.array([c[i] >> 16, c[i] >> 8 & 255, c[i] & 255], np.float32)
+            if n[i] >= max(3, 0.02 * len(a)) and len(out) < most and all(np.abs(one - o).max() > 5 for o in out):
+                out.append(one)
+        return out
+    q = (a >> 3).astype(np.int32)
+    n = np.bincount(q[:, 0] << 10 | q[:, 1] << 5 | q[:, 2], minlength=1 << 15).reshape(32, 32, 32).astype(np.float32)
+    for ax in range(3):         # a colour with some grain is spread over its neighbours
+        n = np.pad(n, [(1, 1) if x == ax else (0, 0) for x in range(3)])
+        n = sum(np.take(n, range(s, s + 32), axis=ax) for s in range(3))
+    grid = np.stack(np.meshgrid(*[np.arange(32) * 8 + 4] * 3, indexing="ij"), -1)
+    out = []
+    for _ in range(most):
+        at = np.unravel_index(int(np.argmax(n)), n.shape)
+        if n[at] < max(3, 0.02 * len(a)):
+            break
+        c = grid[at].astype(np.float32)
+        near = a[np.abs(a - c).max(-1) <= 16]
+        out.append(near.mean(axis=0) if len(near) else c)
+        n[np.abs(grid - c).max(-1) <= 32] = 0
+    return out
+
+
+def _dark(c) -> bool:
+    return float(luminance(c)) < 95 and float(max(c) - min(c)) < 40
+
+
+def _box(a: np.ndarray, r: int) -> np.ndarray:
+    """Sums over (2r+1) x (2r+1) of the first two axes."""
+    for ax in (0, 1):
+        n, pad = a.shape[ax], [(0, 0)] * a.ndim
+        pad[ax] = (1, 0)
+        s = np.cumsum(np.pad(a, pad), axis=ax, dtype=np.float64)
+        at = np.arange(n)
+        a = np.take(s, np.minimum(at + r + 1, n), ax) - np.take(s, np.maximum(at - r, 0), ax)
+    return a
+
+
+def _wide(small: np.ndarray, h: int, w: int, b: int) -> np.ndarray:
+    """One value for every b x b pixels, spread smoothly over all of them."""
+    def along(n, m):
+        at = np.clip((np.arange(n) + 0.5) / b - 0.5, 0, max(0, m - 1))
+        lo = np.minimum(at.astype(int), max(0, m - 2))
+        return lo, np.minimum(lo + 1, m - 1), (at - lo).astype(np.float32)
+    y0, y1, fy = along(h, small.shape[0])
+    x0, x1, fx = along(w, small.shape[1])
+    small, fy, fx = small.astype(np.float32), fy[:, None, None], fx[None, :, None]
+    rows = small[y0] * (1 - fy) + small[y1] * fy
+    return rows[:, x0] * (1 - fx) + rows[:, x1] * fx
+
+
+def paper(a: np.ndarray, hole: np.ndarray, step: float, usual, edges=(False,) * 4) -> tuple:
+    """What a piece of a page looks like without its ink: -> (the ground everywhere, the same with its grain, how much grain).
+
+    a: the piece, hole: what is to be filled, step: the size of a pixel in points, usual: the colour of the page's paper,
+    edges: which sides of the piece (left, top, right, bottom) are the end of the page."""
+    h, w = hole.shape
+    a, known = a.astype(np.float32), ~hole
+    b = max(2, round(1.5 / step))
+    bh, bw = -(-h // b), -(-w // b)
+    block = (np.arange(h)[:, None] // b * bw + np.arange(w)[None, :] // b).ravel()
+
+    def per_block(v):
+        return np.bincount(block, v.ravel(), bh * bw).reshape(bh, bw)
+    flat = a.astype(np.uint8).reshape(-1, 3)
+    plain = known[:, 1:] & known[:, :-1]
+    steps = np.abs(a[:, 1:] - a[:, :-1]).max(-1)[plain]
+    exact = steps.size and float(np.median(steps)) < 0.5        # not a photograph and not a noisy scan
+    found = _colours(flat[known.ravel()], exact=exact) if known.any() else []
+    found = found or [np.array(usual, np.float32)]
+    if all(np.abs(c - usual).max() > 40 for c in found) and all(map(_dark, found)):
+        found.append(np.array(usual, np.float32))       # nothing but ink all around
+    far = np.stack([np.abs(a - c).max(-1) for c in found])
+    label = np.where(far.min(0) <= (5 if exact else 30), far.argmin(0), -1)
+    if not exact and len(found) > 1:
+        found, label = _shades(a, found, label, known, per_block, b)
+    # what most of the paper near every place is like
+    r = max(1, round(NEAR / step / b))
+    near = np.stack([_box(per_block(known & (label == k)), r) for k in range(len(found))])
+    under = np.stack([_box(per_block(hole & (label == k)), r) for k in range(len(found))])
+    every, holes = _box(per_block(known), r), _box(per_block(hole), r)
+    fills = (near + under) / np.maximum(1, every + holes)       # with what is wiped: a stroke as wide as a coloured row leaves little of it to be seen
+    near /= np.maximum(1, every)
+    under /= np.maximum(1, holes)
+    dark = np.array([_dark(c) for c in found])[:, None, None]
+    score = fills * np.where(dark, 0.3, 1.0) * (near > 0.01) + 1e-6 * near
+    if dark.any() and not dark.all():       # rubbing over nothing but black means the black itself: the shadow at the edge of a copy, a punched hole
+        end = np.zeros((bh, bw), bool)
+        for side, cut in zip(edges, (np.s_[:, :r + 1], np.s_[:r + 1], np.s_[:, -r - 1:], np.s_[-r - 1:])):
+            if side:
+                end[cut] = True
+        score = np.where(dark & (under > 0.9) & ((near < 0.6) | end), 0, score)
+    pick = score.argmax(0)
+    # the light on each of them, from pixels that are clearly bare
+    grounds, bare = [], []
+    for k in range(len(found)):
+        if not (pick == k).any():
+            grounds.append(None), bare.append(None)
+            continue
+        ok, g = known & (label == k), None
+        for tight in (False, True):
+            n = per_block(ok)
+            if n.sum() < 1:
+                g = np.broadcast_to(np.asarray(found[k], np.float32), a.shape)
+                break
+            sums = np.dstack([per_block(np.where(ok, a[..., c], 0)) for c in range(3)] + [n])
+            mean = sums.sum((0, 1))
+            total = 1e-5 * mean
+            for s, much in ((2, 1.0), (6, 0.01)):
+                total = total + much * np.dstack([blur(sums[..., c].astype(np.float32), s) for c in range(4)])
+            g = _wide(total[..., :3] / total[..., 3:], h, w, b)
+            if not tight:
+                off = np.abs(a - g).max(-1)
+                noise = float(np.median(off[ok]))
+                ok = known & (off <= np.clip(4 * noise, 4, 30))
+        grounds.append(g), bare.append(ok)
+    used = [k for k in range(len(found)) if grounds[k] is not None]
+    at = np.minimum(np.arange(h) // b, bh - 1)[:, None], np.minimum(np.arange(w) // b, bw - 1)[None, :]
+    if len(used) == 1:
+        which = np.zeros((h, w), int)
+    else:       # where two grounds meet, each pixel belongs to the one it is closer to
+        close = []
+        for k in used:
+            n = per_block(bare[k]).astype(np.float32) / (b * b)
+            far_off = _wide(sum(much * blur(n, s) for s, much in ((3, 0.02), (8, 0.0005)))[..., None], h, w, b)[..., 0]
+            much = np.where(_box((pick == k).astype(np.float32), 3) > 0, near[k], 0)[..., None]
+            close.append((blur(bare[k].astype(np.float32), min(8.0, 1.5 * b)) + far_off) * _wide(much, h, w, b)[..., 0] + 1e-9 * (pick == k)[at])
+        which = np.stack(close).argmax(0)
+        # and an edge between them goes straight on: what is the same on both sides of a hole is so in it
+        lies = np.full((h, w), -1)
+        for n, k in enumerate(used):
+            lies[bare[k] & (_box((pick == k).astype(np.float32), 1) > 0)[at]] = n
+        across, down = _between(lies, hole), _between(lies.T, hole.T)
+        for (one, long), (_, other) in ((across, tuple(v.T for v in down)), (tuple(v.T for v in down), across)):
+            m = hole & (one >= 0) & (long <= other)
+            which[m] = one[m]
+    ground = np.zeros_like(a)
+    clean = np.zeros((h, w), bool)
+    for n, k in enumerate(used):
+        m = which == n
+        ground[m] = grounds[k][m]
+        clean |= m & bare[k]
+    rest = a - ground
+    grain = float(rest[clean].std()) if clean.any() else 0.0
+    if grain < 1.0 or clean.sum() < 40:
+        return ground, np.round(ground), grain
+    out = ground.copy()
+    out[hole] += np.clip(_grain(rest, clean, hole), -45, 45)[hole]
+    return ground, np.clip(out, 0, 255), grain
+
+
+def _shades(a, found: list, label: np.ndarray, known: np.ndarray, per_block, b: int) -> tuple:
+    """One paper in light and in shadow is one: colours that pass into each other without an edge become the same."""
+    full = np.stack([per_block(known & (label == k)) for k in range(len(found))])
+    mean = [np.dstack([per_block(np.where(known & (label == k), a[..., c], 0)) for c in range(3)]) / np.maximum(1, full[k])[..., None] for k in range(len(found))]
+    pure = full > 0.7 * b * b
+    to = list(range(len(found)))
+    for i in range(len(found)):
+        for j in range(i):
+            if np.abs(found[i] - found[j]).max() > 60:
+                continue
+            steps = []
+            for one, other in ((i, j), (j, i)):
+                for p, q in ((np.s_[:, 1:], np.s_[:, :-1]), (np.s_[1:], np.s_[:-1])):
+                    m = pure[one][p] & pure[other][q]
+                    steps.append(np.abs(mean[one][p] - mean[other][q]).max(-1)[m])
+            steps = np.concatenate(steps)
+            if len(steps) >= 3 and np.median(steps) < 14:
+                old, new = to[i], to[j]
+                to = [new if t == old else t for t in to]
+    keep = sorted(set(to))
+    if len(keep) == len(found):
+        return found, label
+    size = full.sum((1, 2))
+    found = [np.sum([found[i] * size[i] for i in range(len(to)) if to[i] == k], axis=0) / max(1.0, sum(size[i] for i in range(len(to)) if to[i] == k)) for k in keep]
+    turn = np.array([keep.index(t) for t in to] + [-1])
+    return [np.asarray(c, np.float32) for c in found], turn[label]
+
+
+def _between(lies: np.ndarray, hole: np.ndarray) -> tuple:
+    """For every pixel: what is on the left and on the right of it if that is the same (or -1), and how far apart they are."""
+    h, w = lies.shape
+    at, rows = np.arange(w), np.arange(h)[:, None]
+    left = np.maximum.accumulate(np.where(lies >= 0, at, -1), axis=1)
+    right = np.minimum.accumulate(np.where(lies >= 0, at, w)[:, ::-1], axis=1)[:, ::-1]
+    ok = (left >= 0) & (right < w)
+    a, b = lies[rows, np.maximum(left, 0)], lies[rows, np.minimum(right, w - 1)]
+    ok &= a == b
+    return np.where(ok, a, -1), np.where(ok, right - left, 1 << 30)
+
+
+def _grain(rest: np.ndarray, clean: np.ndarray, hole: np.ndarray) -> np.ndarray:
+    """Texture of the paper for a hole in it, taken from next to it."""
+    h, w = hole.shape
+    if h * w <= 40_000:
+        return _weave(rest, clean, hole)
+    # a long stroke: piece by piece, each from the place that goes on best with what is around the piece
+    out, rng, side, rim = rest * clean[..., None], np.random.default_rng(0), 48, 4
+    have, g = clean.copy(), rest.mean(-1)
+    level = out.mean(-1)
+    for y in range(0, h, side):
+        for x in range(0, w, side):
+            left = hole[y:y + side, x:x + side].copy()
+            if not left.any():
+                continue
+            y0, x0, y1, x1 = max(0, y - rim), max(0, x - rim), min(h, y + side + rim), min(w, x + side + rim)
+            need = hole[y0:y1, x0:x1] & ~have[y0:y1, x0:x1]
+            ring, at = have[y0:y1, x0:x1], level[y0:y1, x0:x1]
+            ph, pw = need.shape
+            for _ in range(3):
+                best = None
+                for q, p in zip(rng.integers(max(0, y0 - 5 * side), min(h - ph, y0 + 5 * side) + 1, 60),
+                                rng.integers(max(0, x0 - 5 * side), min(w - pw, x0 + 5 * side) + 1, 60)):
+                    c = clean[q:q + ph, p:p + pw]
+                    both = ring & c
+                    miss = 1 - np.count_nonzero(c & need) / max(1, np.count_nonzero(need))
+                    n = np.count_nonzero(both)
+                    cost = 3 * miss + (float((np.square(g[q:q + ph, p:p + pw] - at) * both).sum()) / n / (float(np.square(at * ring).sum()) / max(1, np.count_nonzero(ring)) + 1e-3) if n else 2)
+                    if best is None or cost < best[0]:
+                        best = cost, q, p
+                _, q, p = best
+                ok = clean[q:q + ph, p:p + pw] & need
+                out[y0:y1, x0:x1][ok] = rest[q:q + ph, p:p + pw][ok]
+                level[y0:y1, x0:x1][ok] = g[q:q + ph, p:p + pw][ok]
+                need &= ~ok
+                if not need.any():
+                    break
+            if need.any():
+                noise = _soften(rng.normal(0, float(rest[clean].std()) * 1.6, need.shape))
+                out[y0:y1, x0:x1][need] = noise[need][:, None]
+            have[y0:y1, x0:x1] |= hole[y0:y1, x0:x1]
+    return out
+
+
+def usual_paper(page) -> np.ndarray:
+    """The colour of most of the paper of a page."""
+    px = page.get_pixmap(dpi=40, colorspace=pymupdf.csRGB, alpha=False, annots=False)
+    a = np.frombuffer(px.samples, np.uint8).reshape(px.height, px.stride)[:, :px.width * 3].reshape(-1, 3)
+    for c in _colours(a):
+        if not _dark(c):
+            return c
+    return np.array([255.0] * 3, np.float32)
+
+
+# ---------------------------------------------------------------- rubbing out
+
+class Rubbed:
+    """What a stroke took. ink: where there was ink before, gone: the pixels it covered."""
+
+    def __init__(self, grid, window, ink, gone):
+        self.grid, self.window, self.ink, self.gone = grid, window, ink, gone
+
+    @property
+    def empty(self) -> bool:
+        """There was nothing but bare paper under it."""
+        return int((self.ink & self.gone).sum()) <= 0.01 * int(self.gone.sum())
+
+    def took(self, r, left: float) -> bool:
+        """Is nothing of what stood in this box to be seen any more? left: the part of it that may remain."""
+        i0, j0, i1, j1 = self.grid.cells(r)
+        x, y = self.window[:2]
+        if i0 < x or j0 < y or i1 > self.window[2] or j1 > self.window[3] or i1 <= i0 or j1 <= j0:
+            return False
+        cut = np.s_[j0 - y:j1 - y, i0 - x:i1 - x]
+        ink, gone = self.ink[cut], self.gone[cut]
+        if not gone.any():
+            return False
+        n = int(ink.sum())
+        return int((ink & ~gone).sum()) <= left * n if n else float(gone.mean()) > 0.6
+
+
+def rub(page, stroke: Stroke) -> Rubbed:
+    """Rub out what a stroke covers."""
+    g = stroke.grid
+    end = g.cells(page.rect)
+    b = stroke.bounds
+    b = max(b[0], end[0]), max(b[1], end[1]), min(b[2], end[2]), min(b[3], end[3])
+    if b[0] >= b[2] or b[1] >= b[3]:
+        return Rubbed(g, (0, 0, 0, 0), np.zeros((0, 0), bool), np.zeros((0, 0), bool))
+    mx, my = math.ceil(NEAR / g.sx), math.ceil(NEAR / g.sy)
+    window = max(b[0] - mx, end[0]), max(b[1] - my, end[1]), min(b[2] + mx, end[2]), min(b[3] + my, end[3])
+    a, gone = seen(page, g, window), stroke.mask(window)
+    ink, usual = np.zeros(gone.shape, bool), usual_paper(page)
+    fill = np.empty_like(a)
+    todo = gone.copy()
+    side, (h, w) = 512, gone.shape
+    parts = []
+    for y in range(0, h, side):
+        for x in range(0, w, side):
+            part = gone[y:y + side, x:x + side]
+            if not part.any():
+                continue
+            ys, xs = np.nonzero(part.any(1))[0], np.nonzero(part.any(0))[0]
+            box = int(x + xs[0]), int(y + ys[0]), int(x + xs[-1] + 1), int(y + ys[-1] + 1)
+            wide = max(0, box[0] - mx), max(0, box[1] - my), min(w, box[2] + mx), min(h, box[3] + my)
+            cut = np.s_[wide[1]:wide[3], wide[0]:wide[2]]
+            edges = (wide[0] + window[0] <= end[0], wide[1] + window[1] <= end[1], wide[2] + window[0] >= end[2], wide[3] + window[1] >= end[3])
+            ground, new, grain = paper(a[cut], gone[cut], (g.sx + g.sy) / 2, usual, edges)
+            ink[cut] |= np.abs(a[cut] - ground).max(-1) > max(28.0, 5 * grain)
+            mine = np.s_[box[1]:box[3], box[0]:box[2]]
+            fill[mine] = new[box[1] - wide[1]:box[3] - wide[1], box[0] - wide[0]:box[2] - wide[0]]
+            parts.append((mine, box))
+    _from_picture(page, g, window, todo, fill)
+    for mine, box in parts:
+        if todo[mine].any():
+            at = g.rect(box[0] + window[0] + 0.02, box[1] + window[1] + 0.02, box[2] + window[0] - 0.02, box[3] + window[1] - 0.02)
+            lay(page, at, np.dstack([fill[mine], np.where(todo[mine], 255, 0)]).astype(np.uint8))
+    return Rubbed(g, window, ink, gone)
+
+
+def _from_picture(page, g: Grid, window: tuple, todo: np.ndarray, fill: np.ndarray):
+    """Take the pixels out of a picture that lies on the page, if one is on top there. Clears in `todo` what it did."""
+    ys, xs = np.nonzero(todo)
+    i, j = xs + window[0] + 0.5, ys + window[1] + 0.5
+    x, y = g.x + i * g.sx, g.y + j * g.sy
+    area = pymupdf.Rect(x.min(), y.min(), x.max(), y.max()) + (-g.sx / 2, -g.sy / 2, g.sx / 2, g.sy / 2)
+    all_of = [im for im in placed(page) if not (im["rect"] & area).is_empty]
+    if not all_of or all_of[-1]["own"] or not all_of[-1]["xref"]:
+        return
+    im, pdf = all_of[-1], page.parent
+    if abs(im["rect"] & page.rect) > 0.45 * abs(page.rect):     # the scan itself: written again it would grow many times over
+        return
+    if sum(p["xref"] == im["xref"] for p in placed(page)) > 1 or \
+            any(x[0] == im["xref"] for p in pdf if p.number != page.number for x in p.get_images(full=True)):
+        return      # it is also elsewhere, and there it must stay whole
+    log = page.get_bboxlog()
+    mine = [k for k, (what, box) in enumerate(log) if what == "fill-image" and max(abs(p - q) for p, q in zip(box, im["rect"])) < 1]
+    if not mine or any(what != "ignore-text" and not (pymupdf.Rect(box) & area).is_empty for what, box in log[mine[-1] + 1:]):
+        return      # something lies over it
+    m = ~pymupdf.Matrix(im["transform"])
+    u, v = x * m.a + y * m.c + m.e, x * m.b + y * m.d + m.f
+    on = (u >= 0) & (u < 1) & (v >= 0) & (v < 1)
+    if not on.any():
+        return
+    # its pixels, by where the middle of each lies on the page
+    W, H = im["width"], im["height"]
+    c0, c1 = max(0, math.floor((u[on].min() * W) - 2)), min(W, math.ceil(u[on].max() * W + 2))
+    r0, r1 = max(0, math.floor((v[on].min() * H) - 2)), min(H, math.ceil(v[on].max() * H + 2))
+    fu, fv = np.meshgrid((np.arange(c0, c1) + 0.5) / W, (np.arange(r0, r1) + 0.5) / H)
+    a, b, c, d, e, f = im["transform"]
+    ci = np.floor((fu * a + fv * c + e - g.x) / g.sx + 1e-4).astype(int) - window[0]
+    cj = np.floor((fu * b + fv * d + f - g.y) / g.sy + 1e-4).astype(int) - window[1]
+    ok = (ci >= 0) & (cj >= 0) & (ci < todo.shape[1]) & (cj < todo.shape[0])
+    ok[ok] = todo[cj[ok], ci[ok]]
+    if not ok.any():
+        return
+    mask = pdf.xref_get_key(im["xref"], "SMask")
+    soft = mask[0] == "xref"
+    if not soft and pdf.xref_get_key(im["xref"], "Mask")[0] != "null" or pdf.xref_get_key(im["xref"], "ImageMask")[1] == "true":
+        return      # a stencil
+    if soft:        # its transparent parts grow
+        mask = int(mask[1].split()[0])
+        alpha = pymupdf.Pixmap(pdf, mask)
+        if (alpha.width, alpha.height) != (W, H):
+            alpha = pymupdf.Pixmap(alpha, W, H, None)
+        alpha = np.frombuffer(alpha.samples, np.uint8).reshape(H, alpha.stride)[:, :W * alpha.n:alpha.n].copy()
+        part = alpha[r0:r1, c0:c1]
+        if not (part[ok] > 8).any():
+            return      # nothing of it is to be seen there: what is meant lies below
+        part[ok] = 0
+        new = pdf.get_new_xref()        # one of its own: another picture may share the old one
+        matte = pdf.xref_get_key(mask, "Matte")
+        pdf.update_object(new, f"<</Type/XObject/Subtype/Image/Width {W}/Height {H}/BitsPerComponent 8/ColorSpace/DeviceGray"
+                               f"{'/Matte' + matte[1] if matte[0] == 'array' else ''}>>")
+        pdf.update_stream(new, alpha.tobytes(), new=True, compress=True)
+        pdf.xref_set_key(im["xref"], "SMask", f"{new} 0 R")
+    else:
+        px = pymupdf.Pixmap(pdf, im["xref"])
+        if px.alpha:
+            px = pymupdf.Pixmap(px, 0)
+        px = pymupdf.Pixmap(pymupdf.csRGB, px)
+        pixels = np.frombuffer(px.samples, np.uint8).reshape(H, px.stride)[:, :W * 3].reshape(H, W, 3).copy()
+        part = pixels[r0:r1, c0:c1]
+        part[ok] = np.clip(fill[cj[ok], ci[ok]], 0, 255)
+        photo = pdf.xref_get_key(im["xref"], "Filter")[1].find("DCT") >= 0 and W * H > 3_000_000
+        page.replace_image(im["xref"], stream=to_png(pixels, "JPEG", 97) if photo else to_png(pixels))
+    done = np.zeros(len(xs), bool)
+    done[on] = True
+    todo[ys[done], xs[done]] = False

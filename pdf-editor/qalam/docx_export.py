@@ -111,7 +111,7 @@ def export(doc, pages: list, path: str):
             par.paragraph_format.space_after = Pt(4)
             if kind == "image":
                 try:
-                    data = doc.image_bytes(it["xref"])[0]
+                    data = doc.seen_image(n, it)
                     par.add_run().add_picture(io.BytesIO(data), width=Pt(min(room, it["rect"].width)))
                 except Exception:   # an exotic picture must not stop the export
                     par._element.getparent().remove(par._element)
