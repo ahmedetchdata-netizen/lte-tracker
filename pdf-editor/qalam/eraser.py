@@ -1,12 +1,13 @@
 """The eraser on the page: how large it is, what it is about to take, and the way down to single pixels."""
 from __future__ import annotations
 
+import copy
 import math
 
 import numpy as np
 import pymupdf
 from PySide6.QtCore import QPointF, QRectF, Qt
-from PySide6.QtGui import QColor, QImage, QPainterPath, QPen, QTransform
+from PySide6.QtGui import QBrush, QColor, QImage, QPainter, QPainterPath, QPen, QTransform
 from PySide6.QtWidgets import QLabel, QSlider
 
 from . import rub, ui
@@ -21,6 +22,51 @@ NET = 7.0           # and from this one there are lines between them
 CLOSE = 18.0        # how large they become with the button
 INSIDE = 60.0       # and when the eraser goes inside them
 DOT = 0.3
+
+
+class Wiped:
+    """The paper a stroke leaves behind, worked out while it is drawn: what shows is what will be there, and not a colour laid over it.
+
+    a: the page as it is now, a pixel for each cell of `window` in a grid. bare: these are the words' page without its words, which
+    stays as it is (True), or does unless something is still to be seen there (None)."""
+
+    def __init__(self, page, grid: rub.Grid, window: tuple, a: np.ndarray, bare: bool | None = False):
+        self.grid, self.window, self.a, self.bare, self.done = grid, window, a, bare, 0
+        self.hole, self.out = np.zeros(a.shape[:2], bool), np.zeros((*a.shape[:2], 4), np.uint8)
+        found = [c for c in rub._colours(a[::4, ::4].reshape(-1, 3)) if not rub._dark(c)]
+        self.usual, self.lie = found[0] if found else rub.usual_paper(page), rub.Lie(page)
+        end = grid.cells(page.rect)
+        self.edges = window[0] <= end[0], window[1] <= end[1], window[2] >= end[2], window[3] >= end[3]
+
+    def add(self, new: np.ndarray):
+        """More cells that the stroke covers."""
+        new = new & ~self.hole
+        self.hole |= new
+        (h, w), side, m = new.shape, 128, min(40, math.ceil(rub.NEAR / self.grid.sx))
+        ys, xs = np.nonzero(new.any(1))[0], np.nonzero(new.any(0))[0]
+        if not len(ys):
+            return
+        self.out[new, :3], self.out[new, 3] = self.a[new], 255
+        if self.bare:
+            return
+        for y in range(int(ys[0]), int(ys[-1]) + 1, side):
+            for x in range(int(xs[0]), int(xs[-1]) + 1, side):
+                part = new[y:y + side, x:x + side]
+                if not part.any():
+                    continue
+                r, c = np.nonzero(part.any(1))[0], np.nonzero(part.any(0))[0]
+                y0, y1, x0, x1 = max(0, y + r[0] - m), min(h, y + r[-1] + 1 + m), max(0, x + c[0] - m), min(w, x + c[-1] + 1 + m)
+                edges = tuple(e and at for e, at in zip(self.edges, (x0 == 0, y0 == 0, x1 == w, y1 == h)))
+                mine = new[y0:y1, x0:x1].copy()         # those of this part
+                mine[:max(0, y - y0)] = mine[y + side - y0:] = False
+                mine[:, :max(0, x - x0)] = mine[:, x + side - x0:] = False
+                a = self.a[y0:y1, x0:x1]
+                left, top = self.window[:2]
+                far = self.lie.at(self.grid, (left + x0, top + y0, left + x1, top + y1))
+                ground, fill, grain = rub.paper(a, self.hole[y0:y1, x0:x1], self.grid.sx, self.usual, edges, far)
+                if self.bare is None and (np.abs(a.astype(np.int16) - ground).max(-1) > max(28.0, 5 * grain))[mine].mean() <= 0.002:
+                    continue
+                self.out[y0:y1, x0:x1, :3][mine] = fill[mine]
 
 
 class Erasing:
@@ -94,7 +140,6 @@ class Erasing:
             bar.sep()
             self.b_words = bar.add("type", L("بيمسح الكلام بس، والورقة والجداول اللي تحته بتفضل زي ما هي", "Takes letters only: the paper and the lines under them stay"),
                                    None, L("الكلام بس", "Letters only"), checkable=True, size=16)
-            self.b_words.setChecked(True)
             self.b_pixels = bar.add("zoom-in", L("ادخل على البيكسلز: دوس هنا وبعدين دوس على المكان", "Down to the pixels: click here, then click the place"),
                                     self.to_pixels, L("البيكسلز", "Pixels"), size=16)
             bar.add("check", L("خلصت (Esc)", "Done (Esc)"), lambda: self.set_tool("smart"), color=C("accent"))
@@ -226,7 +271,7 @@ class Erasing:
         if straight and last and last[0] == n:      # Shift: a straight line from where the last stroke ended
             stroke.add(last[1])
         stroke.add(pt)
-        self.drag = {"kind": "rub", "page": n, "stroke": stroke, "colours": [self._paper_here(pos)] * len(stroke.points), "from": pt}
+        self.drag = {"kind": "rub", "page": n, "stroke": stroke, "from": pt}
 
     def _stroke(self, grid):
         return rub.Free(grid, self.rub_size) if self.rub_free else rub.Stroke(grid, self.rub_size, self.rub_round)
@@ -237,14 +282,17 @@ class Erasing:
             a = d["from"]
             pt = pymupdf.Point(pt.x, a.y) if abs(pt.x - a.x) > abs(pt.y - a.y) else pymupdf.Point(a.x, pt.y)
         d["stroke"].add(pt)
-        d["colours"].append(self._paper_here(pos))
 
     def _finish_rub(self, d):
         n, stroke = d["page"], d["stroke"]
         self._rubbed_to = n, self._last_point(stroke)
-        got = self.run(self.doc.rub, n, stroke, self.is_apart(n) and self.b_words.isChecked())
+        letters = self._letters_only(n)
+        got = self.run(self.doc.rub, n, stroke, letters)
         if not got:
             return
+        if letters and not (got.ink & got.gone).any():
+            self.message.emit(L("مفيش حروف هنا. علشان تمسح أي حاجة تانية، اقفل «الكلام بس» من فوق",
+                                "No letters here. To rub out anything else, turn off “Letters only” above"))
         self._forget_live(n, got)
         if n in self.visible():
             self._render(n)         # at once: what was wiped must not flash up again
@@ -256,31 +304,8 @@ class Erasing:
         g = stroke.grid
         return pymupdf.Point(g.x + u * g.sx, g.y + v * g.sy)
 
-    def _paper_here(self, pos) -> QColor:
-        """What the paper around a place on the screen looks like: a stroke shows this until it is done."""
-        it = self.pix.get(self.current)
-        for n in self.visible():
-            if self.page_rect(n).contains(QPointF(pos)):
-                it = self.pix.get(n)
-                break
-        else:
-            return QColor("white")
-        if not it:
-            return QColor("white")
-        r = self.page_rect(n)
-        c, kx, ky = it["clip"], it["pix"].width() / max(1e-9, it["clip"].width), it["pix"].height() / max(1e-9, it["clip"].height)
-        x, y = ((pos.x() - r.x()) / self.zoom - c.x0) * kx, ((pos.y() - r.y()) / self.zoom - c.y0) * ky
-        half = max(24, int(rub.NEAR * kx))
-        img = it["pix"].copy(int(x - half), int(y - half), 2 * half, 2 * half).toImage()
-        if half > 60:
-            img = img.scaled(120, 120, Qt.AspectRatioMode.IgnoreAspectRatio, Qt.TransformationMode.FastTransformation)
-        img = img.convertToFormat(QImage.Format.Format_RGB888)
-        if img.isNull():
-            return QColor("white")
-        a = np.frombuffer(img.constBits(), np.uint8).reshape(img.height(), img.bytesPerLine())[:, :img.width() * 3].reshape(-1, 3)
-        found = rub._colours(a)
-        light = [f for f in found if not rub._dark(f)] if not self.night else found
-        return QColor(*(int(v) for v in (light or found or [(255, 255, 255)])[0]))
+    def _letters_only(self, n) -> bool:
+        return self.is_apart(n) and self.b_words.isChecked()
 
     # ------------------------------------------------------------ what shows of it
 
@@ -315,34 +340,98 @@ class Erasing:
         p.setPen(QPen(QColor(120, 130, 150, 70), 0))
         p.drawPath(path)
 
+    def _wiped(self, d, exact: bool) -> Wiped:
+        """The paper under the stroke that is being drawn, as far as it goes now."""
+        n, s = d["page"], d["stroke"]
+        page, r, near = self.doc.pdf[n], self.page_rect(n), rub.NEAR
+        v = r.intersected(QRectF(self.viewport().rect())).translated(-r.topLeft())
+        v = pymupdf.Rect(v.left(), v.top(), v.right(), v.bottom()) / self.zoom
+        if d.get("view") != v:
+            d["view"], d["wiped"] = v, None
+        got = d["wiped"]
+        if not got:
+            area, it, apart = (v + (-near, -near, near, near)) & page.rect, self.pix.get(n), self.is_apart(n)
+            step = max(1 / 3, 1 / (self.zoom * self.dpr))
+            if exact or apart or not it:
+                g = s.grid if exact else rub.Grid(0.0, 0.0, step, step)
+                w, look = g.cells(area), rub.without_words(page) if apart else None
+                a = rub.seen(look[0] if look else page, g, w)
+                if look:
+                    look.close()
+            else:       # what is on the screen already
+                c, img = it["clip"], it["pix"]
+                kx, ky = img.width() / c.width, img.height() / c.height
+                box = QRectF((area.x0 - c.x0) * kx, (area.y0 - c.y0) * ky, area.width * kx, area.height * ky).toAlignedRect().intersected(img.rect())
+                part = img.copy(box).toImage().convertToFormat(QImage.Format.Format_RGB888)
+                x, y, wide, high = c.x0 + box.x() / kx, c.y0 + box.y() / ky, box.width() / kx, box.height() / ky
+                part = part.scaled(max(1, round(wide / step)), max(1, round(high / step)), Qt.AspectRatioMode.IgnoreAspectRatio, Qt.TransformationMode.SmoothTransformation)
+                a = np.frombuffer(part.constBits(), np.uint8).reshape(part.height(), part.bytesPerLine())[:, :part.width() * 3].reshape(part.height(), part.width(), 3)
+                a = 255 - a if it["night"] else a.copy()
+                g, w = rub.Grid(x, y, wide / part.width(), high / part.height()), (0, 0, part.width(), part.height())
+            got = d["wiped"] = Wiped(page, g, w, a, self._letters_only(n) or None if apart else False)
+            got.lie = s.lie = s.lie or got.lie
+        if got.done < len(s.points):
+            if exact:
+                part = copy.copy(s)
+                part.points = s.points[max(0, got.done - 1):]
+                got.add(part.mask(got.window))
+            else:       # the shape is drawn: with less than three pixels of the screen for one of the page it need not be counted out
+                x, y, _, _ = got.window
+                g, on = got.grid, QImage(got.hole.shape[1], got.hole.shape[0], QImage.Format.Format_Grayscale8)
+                on.fill(0)
+                p = QPainter(on)
+                k = s.grid.sx / g.sx, s.grid.sy / g.sy
+                self._sweep(p, QColor("white"), s, got.done, (s.grid.x - g.x) / g.sx - x, (s.grid.y - g.y) / g.sy - y, *k, 1.5)
+                p.end()
+                got.add(np.frombuffer(on.constBits(), np.uint8).reshape(on.height(), on.bytesPerLine())[:, :on.width()] > 0)
+            got.done = len(s.points)
+        return got
+
+    @staticmethod
+    def _sweep(p, brush, s, since, x, y, kx, ky, more=0.0):
+        """Paint the way of the eraser from a point on. x, y, kx, ky: where the pixels of the page are for the painter, more: at its edges."""
+        for i in range(since, len(s.points)):
+            ends = [s.points[max(0, i - 1)], s.points[i]]
+            if not s.free:
+                ends = [s.corner(*q) for q in ends]
+            if s.free or not s.tip.all():
+                mid = 0 if s.free else s.size / 2
+                a, b = (QPointF(x + (u + mid) * kx, y + (v + mid) * ky) for u, v in ends)
+                p.setPen(QPen(QBrush(brush), max(0.5, s.size * min(kx, ky)) + 2 * more, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap, Qt.PenJoinStyle.RoundJoin))
+                p.drawLine(a, b + QPointF(0.01, 0))
+                continue
+            (l0, t0), (l1, t1) = sorted(ends)       # a square that is moved: all it goes over
+            boxes = [(x + u * kx - more, y + v * ky - more, x + (u + s.size) * kx + more, y + (v + s.size) * ky + more) for u, v in ((l0, t0), (l1, t1))]
+            a, b = boxes
+            shape = ((a[0], a[1]), (a[2], a[1]), (b[2], b[1]), (b[2], b[3]), (b[0], b[3]), (a[0], a[3])) if t1 >= t0 else \
+                ((a[0], a[1]), (b[0], b[1]), (b[2], b[1]), (b[2], b[3]), (a[2], a[3]), (a[0], a[3]))
+            p.setPen(Qt.PenStyle.NoPen)
+            p.setBrush(QBrush(brush))
+            p.drawPolygon([QPointF(*q) for q in shape])
+
     def _draw_rub(self, p, d):
         """A stroke that is not finished yet."""
         n, s = d["page"], d["stroke"]
         g = s.grid
-        cell = min(g.sx, g.sy) * self.zoom
-        if cell * self.dpr >= CLEAR and not s.free:        # exactly the pixels it has
-            w = self._window(n, g)
-            if d.get("window") != w:
-                d["window"], d["shown"], d["done"] = w, np.zeros((max(1, w[3] - w[1]), max(1, w[2] - w[0]), 4), np.uint8), 0
-            for i in range(d["done"], len(s.points)):
-                part = rub.Stroke(g, s.size)
-                part.tip, part.points = s.tip, s.points[max(0, i - 1):i + 1]
-                c = d["colours"][i]
-                d["shown"][part.mask(w)] = c.red(), c.green(), c.blue(), 255
-            d["done"] = len(s.points)
-            a = d["shown"]
-            img = QImage(a.data, a.shape[1], a.shape[0], a.shape[1] * 4, QImage.Format.Format_RGBA8888)
-            p.setRenderHint(p.RenderHint.SmoothPixmapTransform, False)
-            p.drawImage(self._cell_view(n, g, *w), img, QRectF(img.rect()))
-            p.setRenderHint(p.RenderHint.SmoothPixmapTransform, True)
-            return
-        r = self.page_rect(n)
-        at = [QPointF(r.x() + (g.x + u * g.sx) * self.zoom, r.y() + (g.y + v * g.sy) * self.zoom) for u, v in s.points]
-        round_ = s.free or self.rub_round
-        for i, q in enumerate(at):
-            p.setPen(QPen(d["colours"][i], max(0.5 if s.free else 1.0, s.size * cell), Qt.PenStyle.SolidLine,
-                          Qt.PenCapStyle.RoundCap if round_ else Qt.PenCapStyle.SquareCap, Qt.PenJoinStyle.RoundJoin if round_ else Qt.PenJoinStyle.BevelJoin))
-            p.drawLine(at[i - 1] if i else q, q + QPointF(0.01, 0))
+        exact = min(g.sx, g.sy) * self.zoom * self.dpr >= CLEAR        # its pixels are seen one by one
+        got = self._wiped(d, exact)
+        a = got.out
+        if self.night:
+            a = np.dstack([255 - a[..., :3], a[..., 3]])
+        a = np.ascontiguousarray(a)
+        img = QImage(a.data, a.shape[1], a.shape[0], a.shape[1] * 4, QImage.Format.Format_RGBA8888)
+        at = self._cell_view(n, got.grid, *got.window)
+        p.save()
+        p.setRenderHint(p.RenderHint.SmoothPixmapTransform, not exact)
+        if exact and not s.free:
+            p.drawImage(at, img, QRectF(img.rect()))
+        else:
+            brush = QBrush(img)
+            brush.setTransform(QTransform(at.width() / a.shape[1], 0, 0, at.height() / a.shape[0], at.x(), at.y()))
+            p.setRenderHint(p.RenderHint.Antialiasing, s.free or not s.tip.all())
+            r = self.page_rect(n)
+            self._sweep(p, brush, s, 0, r.x() + g.x * self.zoom, r.y() + g.y * self.zoom, g.sx * self.zoom, g.sy * self.zoom)
+        p.restore()
 
     def _draw_tip(self, p):
         """The outline of what a click would take."""

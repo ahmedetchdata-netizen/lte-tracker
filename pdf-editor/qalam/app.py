@@ -1644,8 +1644,8 @@ class Window(QMainWindow):
             elif done:
                 for key in ("scan", "clean", "apart"):
                     v.untip(key)
-                v.tip("apart", L("الكلام اتفك عن الورقة: دوس على كلمة وامسحها بـ Del أو اسحبها، أو دبل كليك واكتب مكانها. والممحاة بتمسح الكلام بس.",
-                                 "The text is apart from its paper: click a word and press Del or drag it, or double-click to write in its place. The eraser takes letters only."),
+                v.tip("apart", L("الكلام اتفك عن الورقة: دوس على كلمة وامسحها بـ Del أو اسحبها، أو دبل كليك واكتب مكانها. والممحاة بتشيل الكلام والورقة تحته بتفضل زي ما هي.",
+                                 "The text is apart from its paper: click a word and press Del or drag it, or double-click to write in its place. The eraser lifts the letters off, and the paper under them stays."),
                       L("امسح كل الكلام", "Erase all the text"), lambda: self._bare(v, now()))
             else:
                 self.toast.say(L("مفيش كلام اتقرا في الصفحة دي", "No text could be read on this page"), 4000)

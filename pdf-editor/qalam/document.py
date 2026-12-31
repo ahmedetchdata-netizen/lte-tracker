@@ -1160,11 +1160,16 @@ class Document(CellEdits):
                 got.look = lambda window: rub.seen(self.pdf[n], got.grid, window)
                 return got
             marks.sink(page, stroke)
-            got = rub.rub(page, stroke)
+            # words that are apart first: under them the paper is whole, and only what is left then has to be covered
+            first = rub.rub_words(page, stroke) if rub.is_apart(page) else None
+            got = rub.rub(page, stroke, only_ink=bool(first))
+            got.first = first
             marks.clear(page, stroke, got.empty)
-            got.look = lambda window: rub.seen(page, got.grid, window)
+            for x in filter(None, (first, got)):
+                x.look = lambda window: rub.seen(page, got.grid, window)
             self._forget_words(page, got)
-        got.look = lambda window: rub.seen(self.pdf[n], got.grid, window)
+        for x in filter(None, (first, got)):
+            x.look = lambda window: rub.seen(self.pdf[n], got.grid, window)
         return got
 
     def _forget_words(self, page, got):

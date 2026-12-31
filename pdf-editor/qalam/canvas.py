@@ -177,7 +177,7 @@ class Canvas(Picking, Erasing, QAbstractScrollArea):
         self.verticalScrollBar().setSingleStep(48)
         if keep and self.pages:
             n = min(keep[0], len(self.pages) - 1)
-            self.verticalScrollBar().setValue(int(self.pages[n][1] + keep[1] * self.pages[n][3]))
+            self.verticalScrollBar().setValue(round(self.pages[n][1] + keep[1] * self.pages[n][3]))
         self.zoomChanged.emit(self.zoom)
         if self.fit and not again and self.viewport().width() != vw:
             return self.relayout(keep, True)     # the page area settled only now, and Qt does not say so

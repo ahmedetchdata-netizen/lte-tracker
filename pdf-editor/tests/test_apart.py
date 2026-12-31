@@ -141,6 +141,30 @@ def test_the_eraser_takes_letters_only(pages, free):
     assert look(d)[510:530, 575:585].min() > 150
 
 
+def test_the_plain_eraser_takes_everything_and_spares_the_paper(pages):
+    """Letters come off their paper, which stays as it is; what is no letter goes like on any other scan."""
+    d = opened(pages)
+    d.take_apart(0)
+    _, _, _, r = find(d, "Please")
+    g = rub.grid_at(rub.placed(d.pdf[0]), r.tl)
+    under = rub.seen(rub.without_words(d.pdf[0])[0], g, g.cells(r)).astype(int)
+
+    def rubbed(a, b, size):
+        s = rub.Stroke(g, int(size / g.sx))
+        s.add(a), s.add(b)
+        return d.rub(0, s)
+    n = len(rub.placed(d.pdf[0]))
+    got = rubbed((r.x0, (r.y0 + r.y1) / 2), (r.x1, (r.y0 + r.y1) / 2), 24)
+    assert not got.empty and not any("Please" in x.text for x in d.lines(0))
+    assert np.abs(rub.seen(d.pdf[0], g, g.cells(r)).astype(int) - under).max() == 0 and len(rub.placed(d.pdf[0])) <= n       # no patch
+    before = look(d)
+    assert before[555:565, 300:380].min() < 130          # the line between two rows is no letter
+    rubbed((150, 280), (190, 280), 8)
+    after = look(d)
+    assert after[550:570, 300:380].min() > 170
+    assert changed(before, after, pymupdf.Rect(146, 274, 196, 286))[1] == 0
+
+
 def test_a_page_stored_sideways():
     s, q = a_scan(), pymupdf.open()
     im = s.pdf.extract_image(s.pdf[0].get_images()[0][0])["image"]
@@ -229,7 +253,16 @@ def test_in_the_window(win, pages, tmp_path):  # noqa: F811
     spin(limit=0.05)
     assert len(words(c.doc)) == n and find(c.doc, "Received")[0].hidden and c.text_style.exact is None
     c.set_tool("eraser")
-    assert c.b_words.isVisibleTo(c.strip) and c.b_words.isChecked()
+    assert c.b_words.isVisibleTo(c.strip) and not c.b_words.isChecked()       # an eraser erases, whatever there is
+    c.b_words.click()
+    said, line = [], c.to_view(0, pymupdf.Rect(150, 280, 170, 280))
+    c.message.connect(said.append)
+    n = look(c.doc)
+    QTest.mousePress(c.viewport(), LEFT, NONE, line.topLeft().toPoint())
+    QTest.mouseMove(c.viewport(), line.topRight().toPoint())
+    QTest.mouseRelease(c.viewport(), LEFT, NONE, line.topRight().toPoint())
+    assert len(said) == 1 and ("Letters only" in said[0] or "الكلام بس" in said[0]) and np.abs(look(c.doc) - n).max() == 0
+    c.b_words.click()
     c.set_tool("smart")
     win._bare(v, [0])
     assert not words(c.doc) and not c.lines(0)

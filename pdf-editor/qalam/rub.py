@@ -15,11 +15,14 @@ import numpy as np
 import pymupdf
 
 from . import content
-from .scan import _soften, _weave, blur, luminance, to_array, to_png
+from .scan import _soften, _spread, _weave, blur, luminance, to_array, to_png
 
 FINE = 72 / 600         # points: the pixels of a page that has no picture
 COARSE = 3.0            # a picture with larger pixels than this is a coloured ground, not something to work on in pixels
 NEAR = 12.0             # points: how far around a place its paper is looked for
+FAR, TILE = 0.9, 128   # points: the pixels of a look from further away, and how many of them are looked at together
+THICK = 9.0             # points: lines and letters are thinner than that, rows of a table are not
+PALE = {"apart": 16, "most": 12}       # without much grain also a pale row of a table can be told from white paper
 OWN = "QalamPatch"
 
 
@@ -353,6 +356,8 @@ def grid_at(pictures: list, p) -> Grid:
 class Stroke:
     """The way of the eraser over the pixels of a grid. size: in pixels."""
 
+    lie = None      # the grounds of the page when they were looked for already
+
     def __init__(self, grid: Grid, size: int = 1, round_: bool = False):
         self.grid, self.size, self.points = grid, max(1, int(size)), []
         c = (np.arange(self.size) - (self.size - 1) / 2) ** 2
@@ -485,8 +490,9 @@ def seen(page, grid: Grid, window: tuple, annots=False) -> np.ndarray:
 
 # ---------------------------------------------------------------- paper
 
-def _colours(a: np.ndarray, most=8, exact=False) -> list:
-    """The colours that fill larger parts of a picture: the most frequent ones that differ clearly. exact: it has no grain."""
+def _colours(a: np.ndarray, most=8, exact=False, apart=32, least=0.02) -> list:
+    """The colours that fill larger parts of a picture: the most frequent ones that differ clearly. exact: it has no grain,
+    apart: how much they differ at least, least: how much of it each of them fills."""
     if exact:
         c, n = np.unique(a[:, 0].astype(np.int32) << 16 | a[:, 1].astype(np.int32) << 8 | a[:, 2], return_counts=True)
         out = []
@@ -504,12 +510,12 @@ def _colours(a: np.ndarray, most=8, exact=False) -> list:
     out = []
     for _ in range(most):
         at = np.unravel_index(int(np.argmax(n)), n.shape)
-        if n[at] < max(3, 0.02 * len(a)):
+        if n[at] < max(3, least * len(a)):
             break
         c = grid[at].astype(np.float32)
-        near = a[np.abs(a - c).max(-1) <= 16]
+        near = a[np.abs(a - c).max(-1) <= apart / 2]
         out.append(near.mean(axis=0) if len(near) else c)
-        n[np.abs(grid - c).max(-1) <= 32] = 0
+        n[np.abs(grid - c).max(-1) <= apart] = 0
     return out
 
 
@@ -541,11 +547,137 @@ def _wide(small: np.ndarray, h: int, w: int, b: int) -> np.ndarray:
     return rows[:, x0] * (1 - fx) + rows[:, x1] * fx
 
 
-def paper(a: np.ndarray, hole: np.ndarray, step: float, usual, edges=(False,) * 4) -> tuple:
+class Lie:
+    """What is paper and what stands on it, looked at from further away than a stroke: a letter as thick as a finger fills all that is
+    to be seen near a small eraser, and a coloured row of a table does the same. Only their shapes tell which of them is a ground."""
+
+    def __init__(self, page):
+        self.page, self.tiles = page, {}
+        r = page.rect
+        self.grid = Grid(r.x0, r.y0, FAR, FAR, math.ceil(r.width / FAR), math.ceil(r.height / FAR))
+
+    def at(self, grid: Grid, window: tuple) -> np.ndarray:
+        """The colour of the ground for every pixel of a window. NaN: cannot be told."""
+        x0, y0 = grid.x + (window[0] + 0.5) * grid.sx, grid.y + (window[1] + 0.5) * grid.sy
+        g = self.grid
+        xs = np.clip(((x0 + np.arange(window[2] - window[0]) * grid.sx - g.x) / g.sx).astype(int), 0, g.w - 1)
+        ys = np.clip(((y0 + np.arange(window[3] - window[1]) * grid.sy - g.y) / g.sy).astype(int), 0, g.h - 1)
+        out = np.empty((len(ys), len(xs), 3), np.float32)
+        for ty in range(int(ys[0]) // TILE, int(ys[-1]) // TILE + 1):
+            for tx in range(int(xs[0]) // TILE, int(xs[-1]) // TILE + 1):
+                r, c = np.nonzero(ys // TILE == ty)[0], np.nonzero(xs // TILE == tx)[0]
+                if len(r) and len(c):
+                    out[r[0]:r[-1] + 1, c[0]:c[-1] + 1] = self._tile(tx, ty)[(ys[r] % TILE)[:, None], (xs[c] % TILE)[None]]
+        return out
+
+    def _tile(self, tx: int, ty: int) -> np.ndarray:
+        if (tx, ty) not in self.tiles:
+            g, m = self.grid, round(48 / FAR)
+            x, y = tx * TILE, ty * TILE
+            w = max(0, x - m), max(0, y - m), min(g.w, x + TILE + m), min(g.h, y + TILE + m)
+            got = _standing(seen(self.page, g, w).astype(np.float32), FAR, (w[0] == 0, w[1] == 0, w[2] == g.w, w[3] == g.h))
+            self.tiles[tx, ty] = got[y - w[1]:y - w[1] + TILE, x - w[0]:x - w[0] + TILE]
+        return self.tiles[tx, ty]
+
+
+def _standing(a: np.ndarray, step: float, ends=(False,) * 4) -> np.ndarray:
+    """The colour of the ground at every pixel: what is thick and goes on for long, letters on it and all. Letters, lines and blots do not.
+    ends: which sides (left, top, right, bottom) are the end of the page."""
+    size, b = a.shape[:2], 4
+    a = np.pad(a, ((0, -a.shape[0] % b), (0, -a.shape[1] % b), (0, 0)), mode="edge")
+    h, w = a.shape[:2]
+
+    def per_block(v):
+        v = v.astype(np.float32, copy=False)
+        v = sum(v[i::b] for i in range(b))
+        return sum(v[:, i::b] for i in range(b))
+
+    def every(v):
+        return v.repeat(b, 0).repeat(b, 1)
+
+    def between(v, length, most):       # what lies on unbroken lines of a colour or between two of them, and how far apart those are
+        run = _runs(v)
+        line = v & (np.bincount(run.ravel(), v.ravel()) >= length / step)[run]
+        rows = np.arange(len(v), dtype=np.int32)[:, None]
+        up = np.maximum.accumulate(np.where(line, rows, -(1 << 20)), axis=0)
+        down = np.minimum.accumulate(np.where(line, rows, 1 << 20)[::-1], axis=0)[::-1]
+        return line | (down - up <= most / step), down - up
+
+    def thick(m, least=THICK):
+        run = _runs(m.T)
+        return m & (np.bincount(run.ravel(), m.T.ravel()) >= least / step)[run].T
+
+    def full(m, v):     # how much of a shape has the colour
+        r = round(15 / step / b)
+        return every((_box(per_block(v & m), r) / np.maximum(1, _box(per_block(m), r))).astype(np.float32))
+    none = np.full((*size, 3), np.nan, np.float32)
+    rough = float(np.median(np.abs(a[:, 1:] - a[:, :-1]).max(-1)))
+    found = _colours(a[::2, ::2].astype(np.uint8).reshape(-1, 3), least=0.01, **PALE if rough <= 3 else {})
+    if len(found) < 2:
+        return np.broadcast_to(np.asarray(found[0], np.float32), none.shape) if found else none
+    far = np.stack([np.max(np.abs(a - c).transpose(2, 0, 1), axis=0) for c in found])
+    nearest = far.argmin(0)
+    found, label, nearest = _shades(a, found, np.where(far.min(0) <= 30, nearest, -1), nearest, np.ones((h, w), bool), per_block, b)
+    inside, least, on = np.full((h, w), -1), np.full((h, w), 1 << 30), []
+    for k in range(len(found)):
+        m = label == k
+        on.append(per_block(m))
+        if not on[k].max():
+            continue
+        (rows, gap), (cols, wide) = between(m, 50, 20), between(m.T, 50, 20)
+        rows, cols = thick(rows), thick(cols).T
+        rows, cols = (v & (full(v, m) >= 0.5) for v in (rows, cols))
+        cell, small = between(m, 20, 20)
+        cell = thick(cell & between(m.T, THICK, 45)[0].T)       # a small one has a frame around what is written in it
+        if cell.any():
+            many, sides = full(cell, m), np.ones((h, w), bool)
+            for turn in (False, True):          # with four straight sides: the rows of it are equally long, and so are its columns
+                v = cell.T if turn else cell
+                run, across = _runs(v), _runs(v.T)
+                long = np.bincount(run.ravel(), v.ravel())[run].T
+                first = np.nonzero(np.diff(across.ravel(), prepend=-1))[0]
+                even = np.minimum.reduceat(long.ravel(), first) >= 0.85 * np.maximum.reduceat(long.ravel(), first)
+                even = np.repeat(even, np.diff(np.append(first, across.size))).reshape(across.shape)
+                sides &= even if turn else even.T
+            cell &= sides & (many >= 0.62) & ((many < 0.97) | (not _dark(found[k])) & thick(cell, 12))      # and a small black thing without letters is a blot
+            cell = thick(cell & thick(cell.T, 20).T)
+        if float(max(found[k])) < 45:           # nor does the shadow at the edge of a copy: narrow, black, and nothing is written in it
+            shadow, body = np.zeros((h, w), bool), rows | cols | cell
+            for side, turn in zip(ends, (lambda v: v.T, lambda v: v, lambda v: v.T[::-1], lambda v: v[::-1])):
+                v = turn(body)[2:]
+                deep = np.where(v.all(0), len(v), v.argmin(0))
+                strip = (np.arange(len(v))[:, None] < deep) & (deep <= 30 / step)
+                if side and (turn(m)[2:] & strip).sum() >= 0.985 * strip.sum():
+                    turn(shadow)[2:] |= strip
+                    turn(shadow)[:2] |= strip[0]
+            rows, cols, cell = rows & ~shadow, cols & ~shadow, cell & ~shadow
+        for body, apart in ((rows, gap), (cols, wide.T), (cell, small)):
+            mine = body & (apart < least)
+            inside[mine], least[mine] = k, apart[mine]
+        on[k] = per_block(m & (rows | cols | cell))
+    on = np.stack(on)
+    if not on.any():
+        return none
+    r = round(6 / step / b)
+    near = np.stack([_box(_box(s, r), r) + 1e-6 * _box(_box(s, 4 * r), 4 * r) for s in on])
+    which = np.where(inside >= 0, inside, every(np.where(near.max(0) > 0, near.argmax(0), -1)))
+    out, r = np.full((h, w, 3), np.nan, np.float32), round(8 / step / b)
+    for k in range(len(found)):
+        m = which == k
+        if m.any():
+            bare = (label == k) & (inside == k)
+            n = _box(per_block(bare), r)[..., None]
+            mean = np.where(n > 0, _box(per_block(a * bare[..., None]), r) / np.maximum(1, n), np.asarray(found[k], np.float32))
+            out[m] = every(mean)[m]
+    return out[:size[0], :size[1]]
+
+
+def paper(a: np.ndarray, hole: np.ndarray, step: float, usual, edges=(False,) * 4, lie=None) -> tuple:
     """What a piece of a page looks like without its ink: -> (the ground everywhere, the same with its grain, how much grain).
 
     a: the piece, hole: what is to be filled, step: the size of a pixel in points, usual: the colour of the page's paper,
-    edges: which sides of the piece (left, top, right, bottom) are the end of the page."""
+    edges: which sides of the piece (left, top, right, bottom) are the end of the page,
+    lie: what the ground is here when looked at from further away (see Lie)."""
     h, w = hole.shape
     a, known = a.astype(np.float32), ~hole
     b = max(2, round(1.5 / step))
@@ -557,15 +689,47 @@ def paper(a: np.ndarray, hole: np.ndarray, step: float, usual, edges=(False,) * 
     flat = a.astype(np.uint8).reshape(-1, 3)
     plain = known[:, 1:] & known[:, :-1]
     steps = np.abs(a[:, 1:] - a[:, :-1]).max(-1)[plain]
-    exact = steps.size and float(np.median(steps)) < 0.5        # not a photograph and not a noisy scan
-    found = _colours(flat[known.ravel()], exact=exact) if known.any() else []
+    rough = float(np.median(steps)) if steps.size else 0.0
+    exact = steps.size and rough < 0.5        # not a photograph and not a noisy scan
+    if exact:       # nor smooth paper with light and shadow on it: there no colour stays the same over an area
+        few = _colours(flat[known.ravel()], exact=True)
+        lost = np.min([np.abs(a - c).max(-1) for c in few], axis=0) > 1 if few else np.ones((h, w), bool)
+        level = known.copy()
+        for m, v in ((level, a), (level.T, a.transpose(1, 0, 2))):
+            m[:, 1:] &= np.abs(v[:, 1:] - v[:, :-1]).max(-1) <= 2
+            m[:, 0] = False
+        exact = (lost & level).sum() <= 0.02 * known.sum()
+    soft = a
+    if rough > 5:       # the dots of a photographed screen are of many colours, and all of them one paper
+        for m in (known, hole):
+            much = _box(_box(m[..., None].astype(np.float32), 1), 1)
+            soft = np.where(m[..., None], _box(_box(a * m[..., None], 1), 1) / np.maximum(much, 1), soft)
+        flat = np.clip(np.round(soft), 0, 255).astype(np.uint8).reshape(-1, 3)
+    found = _colours(flat[known.ravel()], exact=exact, **PALE if rough <= 3 else {}) if known.any() else []
     found = found or [np.array(usual, np.float32)]
     if all(np.abs(c - usual).max() > 40 for c in found) and all(map(_dark, found)):
         found.append(np.array(usual, np.float32))       # nothing but ink all around
-    far = np.stack([np.abs(a - c).max(-1) for c in found])
-    label = np.where(far.min(0) <= (5 if exact else 30), far.argmin(0), -1)
+    stands, around = None, ()
+    if lie is not None:         # letters so large that there is nothing else near them, and their paper that is not to be seen from here
+        around, beneath = (v[::max(1, len(v) // 4000)] for v in (lie[known], lie[hole]))
+        around, beneath = (v[~np.isnan(v[:, 0])] for v in (around, beneath))
+
+        def standing(c):        # a ground of which nothing is left is none
+            return (np.abs(around - c).max(-1) <= 45).mean() > 0.02
+        if len(around):
+            for _ in range(2):
+                off = np.min([np.abs(beneath - c).max(-1) for c in found if standing(c)] or [np.full(len(beneath), 255.0)], axis=0) > 45
+                if not off.any() or not standing(c := np.median(beneath[off], axis=0).astype(np.float32)):
+                    break
+                found.append(c)
+    far = np.stack([np.abs(soft - c).max(-1) for c in found])
+    nearest = far.argmin(0)
+    label = np.where(far.min(0) <= (5 if exact else 30), nearest, -1)
     if not exact and len(found) > 1:
-        found, label = _shades(a, found, label, known, per_block, b)
+        found, label, nearest = _shades(soft, found, label, nearest, known, per_block, b)
+    if len(around):
+        stands = [standing(c) for c in found]
+        stands = stands if any(stands) else None
     # what most of the paper near every place is like
     r = max(1, round(NEAR / step / b))
     near = np.stack([_box(per_block(known & (label == k)), r) for k in range(len(found))])
@@ -576,38 +740,66 @@ def paper(a: np.ndarray, hole: np.ndarray, step: float, usual, edges=(False,) * 
     under /= np.maximum(1, holes)
     dark = np.array([_dark(c) for c in found])[:, None, None]
     score = fills * np.where(dark, 0.3, 1.0) * (near > 0.01) + 1e-6 * near
+    for k in np.nonzero(dark.ravel())[0]:       # letters are dark as well, but thin: a ground is not
+        if not dark.all():
+            score[k] *= (fills[k] > 0.5) | (_box(per_block(_open(label == k, 1.3 / step)), r) > 0)
+    away = np.zeros(score.shape, bool)
     if dark.any() and not dark.all():       # rubbing over nothing but black means the black itself: the shadow at the edge of a copy, a punched hole
         end = np.zeros((bh, bw), bool)
         for side, cut in zip(edges, (np.s_[:, :r + 1], np.s_[:r + 1], np.s_[:, -r - 1:], np.s_[-r - 1:])):
             if side:
                 end[cut] = True
-        score = np.where(dark & (under > 0.9) & ((near < 0.6) | end), 0, score)
+        most = np.array([(hole & (label == k)).sum() > 0.5 * (label == k).sum() for k in range(len(found))])[:, None, None]
+        away = dark & most & (under > 0.9) & ((near < 0.6) | end)
+        score = np.where(away, 0, score)
+    if stands is not None:
+        score = score * np.array(stands)[:, None, None]
+        there = lie[np.minimum(np.arange(bh) * b + b // 2, h - 1)][:, np.minimum(np.arange(bw) * b + b // 2, w - 1)]
+        off = np.stack([np.where(np.isnan(there[..., 0]), 254, np.abs(there - c).max(-1)) if on else np.full((bh, bw), 255.0) for c, on in zip(found, stands)])
+        score = np.where(score.max(0) > 1e-5, score, np.where(away, 0, (255 - off) * 1e-6))
     pick = score.argmax(0)
+    at = np.minimum(np.arange(h) // b, bh - 1)[:, None], np.minimum(np.arange(w) // b, bw - 1)[None, :]
+    # the row of a table, or the paper between two lines of a text: its colour goes on without a gap above the letters and below them
+    row, first = np.full((h, w), -1), None
+    if len(found) > 1:
+        far = np.stack([np.abs(soft - c).max(-1) for c in found])
+        plain, first = far.min(0) <= (5 if exact else 40), far.argmin(0)
+        many = {k: m for k in range(len(found)) if (stands is None or stands[k]) and (m := plain & (first == k)).mean() >= 0.02}
+        row = _lined(many, known, step)
+        for k, m in many.items():       # not what is too thick for a letter: a cell of its own, a stamp, a picture
+            row[_open(m, 2.6 / step) & (row != k) | (row == k) & hole & away[k][at]] = -1
+        much = np.stack([per_block(row == k) for k in range(len(found))])
+        pick = np.where(much.max(0) > 0.5 * b * b, much.argmax(0), pick)
     # the light on each of them, from pixels that are clearly bare
     grounds, bare = [], []
     for k in range(len(found)):
         if not (pick == k).any():
             grounds.append(None), bare.append(None)
             continue
-        ok, g = known & (label == k), None
-        for tight in (False, True):
-            n = per_block(ok)
-            if n.sum() < 1:
+        ok, g, shade = known & (label == k), None, np.float32(1)
+        for more in (2, 1, 0):
+            much = _inner(ok, known) * shade
+            n = per_block(much)
+            if n.sum() < 1e-3:
                 g = np.broadcast_to(np.asarray(found[k], np.float32), a.shape)
                 break
-            sums = np.dstack([per_block(np.where(ok, a[..., c], 0)) for c in range(3)] + [n])
-            mean = sums.sum((0, 1))
-            total = 1e-5 * mean
-            for s, much in ((2, 1.0), (6, 0.01)):
+            sums = np.dstack([per_block(a[..., c] * much) for c in range(3)] + [n])
+            slope = _slope(sums, b * b)         # light that falls off goes on under a large hole
+            sums[..., :3] -= slope * sums[..., 3:]
+            total = 1e-5 * sums.sum((0, 1))
+            for s, much in ((6, 0.01), (2, 1.0)):
                 total = total + much * np.dstack([blur(sums[..., c].astype(np.float32), s) for c in range(4)])
-            g = _wide(total[..., :3] / total[..., 3:], h, w, b)
-            if not tight:
+                if more and s == 6:         # what is darker or lighter here than all around: the blurred edge of something
+                    off = _box((a - _wide(slope + total[..., :3] / total[..., 3:], h, w, b)) * ok[..., None], 2) / np.maximum(1, _box(ok[..., None].astype(np.float32), 2))
+                    off = np.abs(off).max(-1)
+                    shade = np.where(off > max(2.5, 3 * float(np.median(off[ok]))), np.float32(0.002), np.float32(1))
+            g = _wide(slope + total[..., :3] / total[..., 3:], h, w, b)
+            if more:        # all of its grain, the light and the dark of it alike: only a part would make it another colour
                 off = np.abs(a - g).max(-1)
                 noise = float(np.median(off[ok]))
-                ok = known & (off <= np.clip(4 * noise, 4, 30))
+                ok = known & (off <= np.clip(4 * noise, 4, 60)) & ((off <= 30) | (nearest == k))
         grounds.append(g), bare.append(ok)
     used = [k for k in range(len(found)) if grounds[k] is not None]
-    at = np.minimum(np.arange(h) // b, bh - 1)[:, None], np.minimum(np.arange(w) // b, bw - 1)[None, :]
     if len(used) == 1:
         which = np.zeros((h, w), int)
     else:       # where two grounds meet, each pixel belongs to the one it is closer to
@@ -622,10 +814,26 @@ def paper(a: np.ndarray, hole: np.ndarray, step: float, usual, edges=(False,) * 
         lies = np.full((h, w), -1)
         for n, k in enumerate(used):
             lies[bare[k] & (_box((pick == k).astype(np.float32), 1) > 0)[at]] = n
+        # what was bare ground before stays what it was. A ground is wide and goes on where that colour is the ground: letters do neither
+        e = 1.3 / step
+        for n, k in enumerate(used):
+            m, here = plain & (first == k), (pick == k)[at]
+            own = _open(m, e)
+            own = hole & (own & here if dark[k] else _reached(own | m & here, m & here))
+            lies[own], which[own] = n, n
+        for n, k in enumerate(used):
+            own = hole & (row == k)
+            lies[own], which[own] = n, n
+        hole = hole & (lies < 0)
         across, down = _between(lies, hole), _between(lies.T, hole.T)
         for (one, long), (_, other) in ((across, tuple(v.T for v in down)), (tuple(v.T for v in down), across)):
             m = hole & (one >= 0) & (long <= other)
-            which[m] = one[m]
+            which[m], lies[m] = one[m], one[m]
+        # the rest, like a line between two of them, goes to the one beside it
+        (one, long), (two, other) = _beside(lies), (v.T for v in _beside(lies.T))
+        one, long = np.where(long <= other, one, two), np.minimum(long, other)
+        m = hole & (lies < 0) & (long * step <= 4)
+        which[m] = one[m]
     ground = np.zeros_like(a)
     clean = np.zeros((h, w), bool)
     for n, k in enumerate(used):
@@ -636,12 +844,84 @@ def paper(a: np.ndarray, hole: np.ndarray, step: float, usual, edges=(False,) * 
     grain = float(rest[clean].std()) if clean.any() else 0.0
     if grain < 1.0 or clean.sum() < 40:
         return ground, np.round(ground), grain
-    out = ground.copy()
-    out[hole] += np.clip(_grain(rest, clean, hole), -45, 45)[hole]
-    return ground, np.clip(out, 0, 255), grain
+    hole, out = ~known, ground.copy()
+    clean &= _inner(clean, known) == 1      # no edges of letters in it, and no traces of anything faint
+    low = np.abs(_box(rest.mean(-1) * clean, 1) / np.maximum(1, _box(clean.astype(np.float32), 1)))
+    clean &= low <= 1 + 4 * float(np.median(low[clean])) if clean.any() else True
+    most = max(45.0, 4 * grain)
+    for n in range(len(used)):      # each ground has a grain of its own
+        there, m = clean & (which == n), hole & (which == n)
+        if m.any():
+            there = there if there.sum() >= 40 else clean
+            out[m] += np.clip(_grain(rest, there, m), -most, most)[m] if there.any() else 0
+    return ground, np.round(np.clip(out, 0, 255)), grain
 
 
-def _shades(a, found: list, label: np.ndarray, known: np.ndarray, per_block, b: int) -> tuple:
+def _slope(sums: np.ndarray, full: int) -> np.ndarray:
+    """The plane that lies closest to the colours of blocks, whose last value is how much there is of each."""
+    bh, bw, _ = sums.shape
+    much = sums[..., 3].ravel()
+    x = np.stack([np.ones(bh * bw), np.tile(np.linspace(-1, 1, bw), bh), np.repeat(np.linspace(-1, 1, bh), bw)], -1)
+    out = x @ np.linalg.solve((x * much[:, None]).T @ x + np.diag([1e-9, 2e-3, 2e-3]) * much.sum(), x.T @ sums[..., :3].reshape(-1, 3))
+    solid = much > 0.5 * full
+    if solid.any():         # but never beyond the colours there are
+        there = sums[..., :3].reshape(-1, 3)[solid] / much[solid, None]
+        out = np.clip(out, there.min(0), there.max(0))
+    return out.reshape(bh, bw, 3).astype(np.float32)
+
+
+def _lined(colours: dict, known: np.ndarray, step: float) -> np.ndarray:
+    """Which colour each pixel lies in: the one that goes on beyond what is wiped in long unbroken stretches on both sides of it. Or -1."""
+    wide = {k: _open(m, 1.3 / step) for k, m in colours.items()}
+    out, least, reach = np.full(known.shape, -1), np.full(known.shape, 1 << 30), 20 / step
+    for turn in (False, True):
+        got, near, know = (out.T, least.T, known.T) if turn else (out, least, known)
+        lines = np.full(got.shape, -1)
+        for k, a in wide.items():
+            a = a.T if turn else a
+            run = _runs(a)
+            lines[a & ((np.bincount(run.ravel(), a.ravel()) >= 20 / step) & (np.bincount(run.ravel(), (a & know).ravel()) >= 3 / step))[run]] = k
+        rows, cols = np.arange(len(got))[:, None], np.arange(got.shape[1])
+        up = np.maximum.accumulate(np.where(lines >= 0, rows, -(1 << 20)), axis=0)
+        down = np.minimum.accumulate(np.where(lines >= 0, rows, 1 << 20)[::-1], axis=0)[::-1]
+        ok = (rows - up <= reach) & (down - rows <= reach) & (down - up < near)
+        k = lines[np.maximum(up, 0), cols]
+        ok &= k == lines[np.minimum(down, len(got) - 1), cols]
+        got[ok], near[ok] = k[ok], (down - up)[ok]
+    return out
+
+
+def _runs(a: np.ndarray) -> np.ndarray:
+    """A number for every piece of every row."""
+    return np.cumsum(np.diff(a, axis=1, prepend=False).ravel()).reshape(a.shape) + np.arange(len(a))[:, None]
+
+
+def _open(m: np.ndarray, r: float) -> np.ndarray:
+    """The parts of a shape that are wider than 2 r."""
+    r = max(1, round(r))
+    return m & (_box((_box(m.astype(np.float32), r) > 0.85 * (2 * r + 1) ** 2).astype(np.float32), r + 1) > 0)
+
+
+def _reached(m: np.ndarray, start: np.ndarray) -> np.ndarray:
+    """What of a shape hangs together with a part of it, going along rows and columns a few times."""
+    got = start & m
+    for _ in range(4):
+        for turn in (False, True):
+            a, on = (m.T, got.T) if turn else (m, got)
+            run = _runs(a)
+            hit = np.bincount(run.ravel(), on.ravel()) > 0
+            on = a & hit[run]
+            got = on.T if turn else on
+    return got
+
+
+def _inner(ok: np.ndarray, known: np.ndarray) -> np.ndarray:
+    """How much each pixel of a ground tells about its colour: little where something else begins, whose edge is still in it."""
+    other = _box((known & ~ok).astype(np.float32), 1) >= 5     # not the grain: something that is there
+    return ok * np.where(_spread(other, 2), np.float32(0.002), np.float32(1))
+
+
+def _shades(a, found: list, label: np.ndarray, nearest: np.ndarray, known: np.ndarray, per_block, b: int) -> tuple:
     """One paper in light and in shadow is one: colours that pass into each other without an edge become the same."""
     full = np.stack([per_block(known & (label == k)) for k in range(len(found))])
     mean = [np.dstack([per_block(np.where(known & (label == k), a[..., c], 0)) for c in range(3)]) / np.maximum(1, full[k])[..., None] for k in range(len(found))]
@@ -662,11 +942,11 @@ def _shades(a, found: list, label: np.ndarray, known: np.ndarray, per_block, b: 
                 to = [new if t == old else t for t in to]
     keep = sorted(set(to))
     if len(keep) == len(found):
-        return found, label
-    size = full.sum((1, 2))
-    found = [np.sum([found[i] * size[i] for i in range(len(to)) if to[i] == k], axis=0) / max(1.0, sum(size[i] for i in range(len(to)) if to[i] == k)) for k in keep]
+        return found, label, nearest
+    size = full.sum((1, 2)) + 1e-3
+    found = [np.sum([found[i] * size[i] for i in range(len(to)) if to[i] == k], axis=0) / sum(size[i] for i in range(len(to)) if to[i] == k) for k in keep]
     turn = np.array([keep.index(t) for t in to] + [-1])
-    return [np.asarray(c, np.float32) for c in found], turn[label]
+    return [np.asarray(c, np.float32) for c in found], turn[label], turn[nearest]
 
 
 def _between(lies: np.ndarray, hole: np.ndarray) -> tuple:
@@ -679,6 +959,16 @@ def _between(lies: np.ndarray, hole: np.ndarray) -> tuple:
     a, b = lies[rows, np.maximum(left, 0)], lies[rows, np.minimum(right, w - 1)]
     ok &= a == b
     return np.where(ok, a, -1), np.where(ok, right - left, 1 << 30)
+
+
+def _beside(lies: np.ndarray) -> tuple:
+    """For every pixel: what is next to it in its row, and how far away that is."""
+    h, w = lies.shape
+    at, rows = np.arange(w), np.arange(h)[:, None]
+    left = np.maximum.accumulate(np.where(lies >= 0, at, -w), axis=1)
+    right = np.minimum.accumulate(np.where(lies >= 0, at, 2 * w)[:, ::-1], axis=1)[:, ::-1]
+    long = np.minimum(at - left, right - at)
+    return lies[rows, np.clip(np.where(at - left <= right - at, left, right), 0, w - 1)], long
 
 
 def _grain(rest: np.ndarray, clean: np.ndarray, hole: np.ndarray) -> np.ndarray:
@@ -746,14 +1036,17 @@ class Rubbed:
         self.grid, self.window, self.ink, self.gone = grid, window, ink, gone
         self.touched = gone if touched is None else touched
         self.look = None        # draws a part of the page as it is now
+        self.first: Rubbed | None = None        # what the same stroke took before that
 
     @property
     def empty(self) -> bool:
         """There was nothing but bare paper under it."""
-        return int((self.ink & self.touched).sum()) <= 0.01 * int(self.touched.sum())
+        return int((self.ink & self.touched).sum()) <= 0.01 * int(self.touched.sum()) and (not self.first or self.first.empty)
 
     def took(self, r, left: float) -> bool:
         """Is nothing of what stood in this box to be seen any more? left: the part of it that may remain."""
+        if self.first and self.first.took(r, left):
+            return True
         i0, j0, i1, j1 = self.grid.cells(r)
         x, y = self.window[:2]
         if i1 <= i0 or j1 <= j0:
@@ -780,8 +1073,8 @@ class Rubbed:
         return float(rest.mean()) <= left / 5
 
 
-def rub(page, stroke: Stroke) -> Rubbed:
-    """Rub out what a stroke covers."""
+def rub(page, stroke: Stroke, only_ink=False) -> Rubbed:
+    """Rub out what a stroke covers. only_ink: where there is nothing but bare paper, that stays as it is."""
     g = stroke.grid
     end = g.cells(page.rect)
     b = stroke.bounds
@@ -791,7 +1084,8 @@ def rub(page, stroke: Stroke) -> Rubbed:
     mx, my = math.ceil(NEAR / g.sx), math.ceil(NEAR / g.sy)
     window = max(b[0] - mx, end[0]), max(b[1] - my, end[1]), min(b[2] + mx, end[2]), min(b[3] + my, end[3])
     a, gone = seen(page, g, window), stroke.mask(window)
-    ink, usual = np.zeros(gone.shape, bool), usual_paper(page)
+    ink, usual, lie = np.zeros(gone.shape, bool), usual_paper(page), stroke.lie or Lie(page)
+    lie.page = page
     fill, clean, near = np.empty_like(a), np.zeros(a.shape if stroke.free else 0, np.float32), np.zeros(gone.shape if stroke.free else 0, np.float32)
     todo = gone.copy()
     side, (h, w) = 512, gone.shape
@@ -806,13 +1100,16 @@ def rub(page, stroke: Stroke) -> Rubbed:
             wide = max(0, box[0] - mx), max(0, box[1] - my), min(w, box[2] + mx), min(h, box[3] + my)
             cut = np.s_[wide[1]:wide[3], wide[0]:wide[2]]
             edges = (wide[0] + window[0] <= end[0], wide[1] + window[1] <= end[1], wide[2] + window[0] >= end[2], wide[3] + window[1] >= end[3])
-            ground, new, grain = paper(a[cut], gone[cut], (g.sx + g.sy) / 2, usual, edges)
+            far = lie.at(g, (window[0] + wide[0], window[1] + wide[1], window[0] + wide[2], window[1] + wide[3]))
+            ground, new, grain = paper(a[cut], gone[cut], (g.sx + g.sy) / 2, usual, edges, far)
             ink[cut] |= np.abs(a[cut] - ground).max(-1) > max(28.0, 5 * grain)
             if stroke.free:
                 clean[cut], near[cut] = ground, max(28.0, 5 * grain)
             mine = np.s_[box[1]:box[3], box[0]:box[2]]
             fill[mine] = new[box[1] - wide[1]:box[3] - wide[1], box[0] - wide[0]:box[2] - wide[0]]
             parts.append((mine, box))
+    if only_ink and int((ink & gone).sum()) <= 0.002 * int(gone.sum()):
+        return Rubbed(g, window, ink & ~gone, gone)
     _from_picture(page, g, window, todo, fill, stroke)
     if stroke.free:
         _lay_free(page, stroke, window, todo, fill)
@@ -972,9 +1269,20 @@ def rub_words(page, stroke: Stroke) -> Rubbed:
     return Rubbed(g, window, ink, todo & ~rest, todo)
 
 
+def without_words(page) -> pymupdf.Document:
+    """A copy of a page without the words that are apart from their paper; with everything else that is on it."""
+    tmp = pymupdf.open()
+    tmp.insert_pdf(page.parent, from_page=page.number, to_page=page.number, annots=False, widgets=False, links=False)
+    for x in {i[0] for i in tmp[0].get_images(full=True)}:
+        if is_word(tmp, x):         # nothing is drawn in its place
+            tmp.update_object(x, "<</Type/XObject/Subtype/Form/BBox[0 0 0 0]>>")
+            tmp.update_stream(x, b" ", new=True, compress=False)
+    return tmp
+
+
 def only_paper(page, g: Grid, window: tuple) -> np.ndarray:
     """A part of a page without the words that are apart from it."""
-    tmp = only(page, [i for i in placed(page) if not i["word"]])
+    tmp = without_words(page)
     try:
         return seen(tmp[0], g, window).astype(np.int16)
     finally:

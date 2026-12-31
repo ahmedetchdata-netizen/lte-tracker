@@ -2,8 +2,8 @@
 import numpy as np
 import pymupdf
 import pytest
-from PySide6.QtCore import QEvent, QPoint, Qt
-from PySide6.QtGui import QKeyEvent
+from PySide6.QtCore import QEvent, QPoint, QPointF, Qt
+from PySide6.QtGui import QImage, QKeyEvent
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication
 
@@ -197,6 +197,32 @@ def test_the_black_edge_of_a_copy():
     assert np.abs(got.mean((0, 1)) - (232, 228, 220)).max() < 5
 
 
+def test_a_small_eraser_on_the_black_edge_of_a_copy():
+    """All of what it goes over turns into paper, also in the middle of the black."""
+    a = paper()
+    a[:, :50] = 15
+    d = scan(a)
+    g = grid(d)
+    d.rub(0, stroke(g, [(25, 1000), (25, 1200)], 12))
+    got = rub.seen(d.pdf[0], g, (20, 1000, 30, 1200)).astype(float)
+    assert np.abs(got.mean(1) - (232, 228, 220)).max() < 14
+
+
+def test_a_dark_heading_up_to_the_edge_of_the_page():
+    """It is no shadow of a copier: letters are rubbed out of it, and it stays dark."""
+    def draw(p, letters=True):
+        p.draw_rect((0, 0, 330, 28), fill=(0.1, 0.1, 0.12), color=None)
+        if letters:
+            p.insert_text((100, 19), "Invoice 2024", fontsize=13, fontname="hebo", color=(1, 1, 1))
+        p.insert_text((20, 60), "Some words below the heading", fontsize=10)
+    d, a = drawn(draw)
+    g = grid(d)
+    d.rub(0, stroke(g, [(int(60 / g.sx), int(14 / g.sy)), (int(230 / g.sx), int(14 / g.sy))], 48))
+    _, clean = drawn(lambda p: draw(p, False))
+    w = 120, 5, 700, 70
+    assert np.abs(rub.seen(d.pdf[0], g, w).astype(int) - clean[w[1]:w[3], w[0]:w[2]]).max() < 8
+
+
 def test_across_a_border_of_two_colours():
     a = paper(grain=2)
     d = scan(a)
@@ -205,6 +231,132 @@ def test_across_a_border_of_two_colours():
     got = rub.seen(d.pdf[0], g, (850, 340, 1150, 540)).astype(int)
     want = a[340:540, 850:1150].astype(int)
     assert (np.abs(got - want).max(-1) > 40).mean() < 0.004
+
+
+@pytest.mark.parametrize("free_", [False, True])
+@pytest.mark.parametrize("size", [6, 40, 100])
+def test_smooth_paper_in_shadow_is_not_filled_with_ink(size, free_):
+    """What a phone makes of a page: no grain, but light on one side. No shade of the paper fills as much as the ink does."""
+    y, x = np.mgrid[:H, :W]
+    clean = 246 * (1 - 0.4 * x / W - 0.1 * y / H)[..., None] * np.array((1, 0.99, 0.97))
+    a = clean.copy()
+    for i in range(24):
+        a[600:640, 300 + 30 * i:309 + 30 * i] = a[630:640, 300 + 30 * i:324 + 30 * i] = 4
+        a[720:760, 300 + 30 * i:309 + 30 * i] = a[750:760, 300 + 30 * i:324 + 30 * i] = 4
+    d = scan(np.round(a).astype(np.uint8))
+    g = grid(d)
+    cells = [(420, 634), (800, 634)]
+    d.rub(0, free(g, cells, size) if free_ else stroke(g, cells, size))
+    k = max(1, size // 2 - 3)
+    where = np.s_[634 - k:min(700, 634 + k), 420:800]
+    got = rub.seen(d.pdf[0], g, (420, where[0].start, 800, where[0].stop)).astype(float)
+    assert np.abs(got - clean[where]).max() < 6
+
+
+def drawn(draw, dpi=200, w=330, h=230):
+    """A picture of a drawn page, on a page as large as that: -> (document, its pixels)"""
+    doc = pymupdf.open()
+    draw(doc.new_page(width=w, height=h))
+    px = doc[0].get_pixmap(dpi=dpi, alpha=False)
+    out = pymupdf.open()
+    out.new_page(width=w, height=h).insert_image((0, 0, w, h), pixmap=px)
+    return Document(pymupdf.open("pdf", out.tobytes())), np.frombuffer(px.samples, np.uint8).reshape(px.height, px.width, 3)
+
+
+@pytest.mark.parametrize("free_", [False, True])
+@pytest.mark.parametrize("size", [2, 6, 20])
+@pytest.mark.parametrize("colour", [(0.05, 0.05, 0.08), (0.45, 0.1, 0.15)])
+def test_inside_of_a_thick_letter(colour, size, free_):
+    """Close up there is nothing but ink around the eraser. It is ink all the same."""
+    def draw(p):
+        p.insert_text((20, 80), "HEL", fontsize=60, fontname="hebo", color=colour)
+        p.draw_rect((20, 120, 300, 127), fill=colour, color=None)      # a thick line
+        p.draw_circle((160, 180), 9, fill=colour, color=None)           # a punched hole
+    d, a = drawn(draw)
+    g = grid(d)
+    for x, y in ((29, 60), (100, 123.5), (160, 180)):
+        i, j = int(x / g.sx), int(y / g.sy)
+        assert a[j, i].max() < 130
+        d.rub(0, free(g, [(i + 0.5, j + 0.5)], size) if free_ else stroke(g, [(i, j)], size))
+        k = max(1, size // 3)
+        got = rub.seen(d.pdf[0], g, (i, j, i + k, j + k))
+        assert got.min() > 240, (x, y)
+
+
+@pytest.mark.parametrize("free_", [False, True])
+@pytest.mark.parametrize("ground, ink", [((0.1, 0.1, 0.12), 1), ((0.42, 0.28, 0.6), 1), ((0.96, 0.95, 0.9), 0), ((0.8, 0.85, 0.95), 0)])
+def test_a_row_of_a_table_keeps_its_colour(ground, ink, free_):
+    """Letters that nearly fill a narrow row: what is under them is the row, and not the white paper above it."""
+    def draw(p, letters=True):
+        p.draw_rect((20, 60, 310, 74), fill=ground, color=None)
+        p.draw_rect((20, 74, 310, 90), fill=(0.55, 0.7, 0.35), color=None)
+        p.draw_rect((20, 120, 50, 134), fill=ground, color=None)       # and a cell that stands alone
+        if letters:
+            for x, y, t in ((30, 70.2, "Pd22baG"), (90, 70.2, "2pHN8"), (26, 130.2, "No")):
+                p.insert_text((x, y), t, fontsize=9, fontname="hebo", color=(ink,) * 3)
+    d, a = drawn(draw)
+    _, clean = drawn(lambda p: draw(p, False))
+    g = grid(d)
+    for x0, x1, y in ((30, 72, 67), (27, 40, 127)):
+        cells = [(int(x0 / g.sx), int(y / g.sy)), (int(x1 / g.sx), int(y / g.sy))]
+        d.rub(0, (free if free_ else stroke)(g, cells, 26))
+        w = (cells[0][0], cells[0][1] - 9, cells[1][0], cells[1][1] + 9)
+        cut = np.s_[w[1]:w[3], w[0]:w[2]]
+        assert np.abs(a[cut].astype(int) - clean[cut]).max() > 100
+        assert np.abs(rub.seen(d.pdf[0], g, w).astype(int) - clean[cut]).max() < 8
+
+
+def photo(seed=0):
+    """A screen with a table on it, photographed: stripes of coloured dots, blurred edges, a dark row between two light ones."""
+    y, x = np.mgrid[:H, :W]
+    ground = np.empty((H, W, 3))
+    ground[:] = 214, 208, 210
+    ground[500:570, 200:1400] = 96, 62, 134
+    ground[500:570, 800:1400] = 222, 172, 62
+    clean = ground.copy()
+    ground[496:500, 200:1400] = ground[570:574, 200:1400] = 40
+    ground[496:574, 797:801] = 40
+    for i in range(12):         # "letters", white in the dark row and dark below it
+        ground[520:548, 240 + 36 * i:248 + 36 * i] = ground[541:548, 240 + 36 * i:262 + 36 * i] = 236
+        ground[640:668, 240 + 36 * i:248 + 36 * i] = ground[661:668, 240 + 36 * i:262 + 36 * i] = 60
+    dots = np.stack([np.sin(2 * np.pi * (x / 5.1 + k / 3)) for k in range(3)], -1) * 17 + (np.sin(2 * np.pi * y / 5.3) * 11)[..., None]
+    dots = dots + np.random.default_rng(seed).normal(0, 3, (H, W, 1))
+    soft = np.stack([rub.blur(ground[..., k].astype(np.float32), 1.4) for k in range(3)], -1)
+    return np.clip(soft + dots, 0, 255).astype(np.uint8), clean
+
+
+@pytest.mark.parametrize("free_", [False, True])
+def test_a_photographed_screen_gets_no_darker(free_):
+    a, clean = photo()
+    d = scan(a)
+    g = grid(d)
+    new = (lambda cells, size: free(g, cells, size)) if free_ else lambda cells, size: stroke(g, cells, size)
+
+    def off(x0, y0, x1, y1):
+        """How far the colour is from that of the ground, at the worst of its places."""
+        got = rub.seen(d.pdf[0], g, (x0, y0, x1, y1)).astype(float) - clean[y0:y1, x0:x1]
+        n, m = (y1 - y0) // 21, (x1 - x0) // 31
+        return got[:n * 21, :m * 31].reshape(n, 21, m, 31, 3).mean((1, 3))
+    d.rub(0, new([(300, 654), (560, 654)], 44))         # letters on the light ground
+    assert np.abs(off(310, 640, 550, 670)).max() < 4
+    d.rub(0, new([(900, 470), (1200, 470)], 40))        # nothing but light ground, right above a coloured row
+    assert np.abs(off(900, 456, 1200, 480)).max() < 4
+    d.rub(0, new([(300, 534), (560, 534)], 44))         # letters in the dark row
+    assert np.abs(off(310, 520, 550, 550)).max() < 5
+
+
+def test_edges_of_coloured_cells_stay_where_they_are():
+    a, clean = photo()
+    d = scan(a)
+    g = grid(d)
+    d.rub(0, free(g, [(740, 545), (800, 545)], 60))      # over the line between two cells, and down to the light row below them
+    got = rub.seen(d.pdf[0], g, (700, 480, 870, 600)).astype(float)
+    want = a[480:600, 700:870].astype(float)
+    grounds = np.array([(214, 208, 210), (96, 62, 134), (222, 172, 62)], float)
+    first = [np.abs(np.stack([rub.blur(v[..., k].astype(np.float32), 2) for k in range(3)], -1)[:, :, None] - grounds).max(-1).argmin(-1) for v in (got, want)]
+    cell = np.s_[26:86]         # inside the row: each side of the line has the colour it had
+    assert (first[0][cell][:, :90] == 1).mean() > 0.98 and (first[0][cell][:, 108:] == 2).mean() > 0.98
+    assert (first[0][102:-5, 5:-5] == 0).all() and (first[0][5:10, 5:-5] == 0).all()
 
 
 def test_light_that_falls_off():
@@ -583,6 +735,59 @@ def test_down_to_the_pixels(win, page):  # noqa: F811
     assert c.rub_size == 12 and c.zoom < 3
     QTest.keyClick(c, Qt.Key.Key_Escape)
     assert c.tool == "smart" and not c.strip.isVisible()
+    assert not win.problems
+
+
+def shot(c):
+    """What the page area shows, without the tip of the eraser and its bar."""
+    c.strip.hide()
+    c._mouse = QPointF(-1, -1)
+    img = c.viewport().grab().toImage().convertToFormat(QImage.Format.Format_RGB888)
+    c.strip.show()
+    return np.frombuffer(img.constBits(), np.uint8).reshape(img.height(), img.bytesPerLine())[:, :img.width() * 3].reshape(img.height(), img.width(), 3).astype(float)
+
+
+@pytest.mark.parametrize("zoom, size, free_, night", [(1, 40, False, False), (1, 40, True, True), (2, 12, True, False), (5, 20, False, True), (12, 6, False, False), (12, 6, True, False)])
+def test_what_shows_while_it_is_drawn_is_what_stays(win, tmp_path, zoom, size, free_, night):  # noqa: F811
+    """No band of another colour over the page: the paper itself, from the first moment on."""
+    a, clean = photo()
+    scan(a).save(str(tmp_path / "p.pdf"))
+    win.open_files([str(tmp_path / "p.pdf")])
+    c = win.view.canvas
+    c.night = night
+    win.use_tool("eraser")
+    spin(limit=0.5)         # the window finds its size: hints about a scan come a little later
+    c.set_free(free_)
+    c.set_eraser(size)
+    c.b_round.setChecked(False)
+    c.set_zoom(zoom)
+    row = 654 if size > 10 else 664
+    v = c.to_view(0, rub.Grid(0, 0, K, K).rect(400, row, 401, row + 1)).center() - c.viewport().rect().center()
+    c.horizontalScrollBar().setValue(int(c.horizontalScrollBar().value() + v.x()))
+    c.verticalScrollBar().setValue(int(c.verticalScrollBar().value() + v.y()))
+    spin(lambda: c._fresh(0), 5)
+    spin(limit=0.1)
+    k = min(150, int(200 / zoom))
+    ends = (400 - k // 2, row), (400 + k // 2, row)
+    before, where = shot(c), [at(c, *q) for q in ends]
+    vp = c.viewport()
+    QTest.mousePress(vp, LEFT, NONE, where[0])
+    for t in range(1, 6):
+        QTest.mouseMove(vp, where[0] + (where[1] - where[0]) * t / 5)
+        vp.repaint()
+    during = shot(c)
+    QTest.mouseRelease(vp, LEFT, NONE, where[1])
+    spin(lambda: c._fresh(0), 5)
+    after = shot(c)
+    half = max(2, int(size * K * zoom / 2) - 2)
+    cut = np.s_[where[0].y() - half:where[0].y() + half, where[0].x():where[1].x()]
+    ground = np.array((214, 208, 210.0))
+    ground = 255 - ground if night else ground
+    assert np.abs(before[cut].mean((0, 1)) - ground).max() > 9 and np.abs(before[cut] - during[cut]).max() > 60       # there were letters
+    assert np.abs(during[cut].mean((0, 1)) - ground).max() < 4 and np.abs(after[cut].mean((0, 1)) - ground).max() < 4
+    # and beside it nothing moves
+    y = where[0].y() + half + int(12 * zoom)
+    assert np.abs(before[y:] - during[y:]).max() == 0 and np.abs(before[y:] - after[y:]).max() == 0
     assert not win.problems
 
 
