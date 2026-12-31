@@ -57,6 +57,10 @@ pressed. An open page notices the new day within half a minute.
   The type comes from the last plan that had the site; with no such plan a person chooses it on the loop page before anybody is asked for access.
 - The e-mail loop shows today, or the day in preparation. TCRs still open from earlier days are only named on top; "Ask again today" adds them to today.
 
+What the sheet says about a site is shown with it: Type, Gov. Name, Site Type, Access contact and SE, beside its region and supplier. They are columns of
+"All sites" (one that nobody filled in is left out), a line under the site on phones and in the lists, tiles on top of an open site, and the search finds them.
+The headers may be written another way ("Gov.Name", "Acess Contact", or a name in "Access Spoc" and its phone in "Contact"): `infoOf` in `public/js/shared.js`.
+
 The day strip and the calendar on the dashboard open any day as it was. "Overall" puts all days together: sites done out of all
 sites, with each site counted once and its last report deciding. A past report is corrected from the site itself.
 

@@ -1,7 +1,7 @@
 // LTE Site Tracker - Cloudflare Worker (API) + static pages from /public (packed by scripts/embed.mjs)
 import STATIC from './static.js';
 import { keepPhoto, servePhoto, takeWaiting, withLinks } from './photos.js';
-import { cairoDay, fromDay, gateOf, guessDay, guessStatus, headRank, isDay, isHidden, ownerIn, people, SHEET } from '../public/js/shared.js';
+import { cairoDay, fromDay, gateOf, guessDay, guessStatus, headRank, infoKind, isDay, isHidden, ownerIn, people, SHEET } from '../public/js/shared.js';
 import { loopAdmin, ROWS, sync, takeMails, wait } from './loop.js';
 import { removedOf, removePlan, takeOver } from './remove.js';
 import { clashes, GUARD, heldOf, numbers } from './held.js';
@@ -561,9 +561,14 @@ async function handle(req, env) {
       LEFT JOIN feedback f ON f.id = (SELECT MAX(x.id) FROM feedback x WHERE x.site_key = s.site_key AND x.plan_id = d.value->>'base')
       WHERE ?2 IS NULL OR o.owner IN (SELECT value FROM json_each(?2))
       GROUP BY d.key`).bind(JSON.stringify(days.map(({ id, day, base, heads }) => ({ id, day, base, region: namesOf('region', heads), action: namesOf('action', heads) }))), here, line && as.display).all() : { results: [] };
+    // what kind of site each one is, where, and who to call, out of the latest plan it is in
+    const said = [...new Set(days.flatMap((d) => JSON.parse(d.heads || '[]')))].filter(infoKind);
+    const info = said.length ? (await env.DB.prepare(`SELECT json_group_object(x.job, json((SELECT json_group_object(j.key, j.value) FROM json_each(x.data) j WHERE j.value <> '' AND j.key IN (SELECT value FROM json_each(?3))))) info
+      FROM (SELECT s.kind || ':' || s.site_id job, s.data, MAX(d.value->>'day') FROM json_each(?1) d JOIN sites s ON s.plan_id = d.value->>'id' LEFT JOIN site_owner o ON o.site_key = s.kind || ':' || s.site_id
+        WHERE ?2 IS NULL OR o.owner IN (SELECT value FROM json_each(?2)) GROUP BY job) x`).bind(JSON.stringify(days.map(({ id, day }) => ({ id, day }))), here, JSON.stringify(said)).first()).info : '{}';
     const { results: scope } = await env.DB.prepare(`SELECT c.site_key, c.kind, c.site_id, c.supplier, c.region, COALESCE(o.owner, '') owner, c.action, c.status, c.text, c.updated_at
       FROM scope c LEFT JOIN site_owner o ON o.site_key = c.site_key WHERE ?1 IS NULL OR o.owner IN (SELECT value FROM json_each(?1))`).bind(own).all();
-    return json({ removed: line === to ? await removedOf(env, LEND, line) : [], scope, days: days.reverse().map(({ heads, ...d }) => d), sites: Object.fromEntries(results.map((r) => [r.day, r.sites])) });
+    return json({ removed: line === to ? await removedOf(env, LEND, line) : [], scope, info, days: days.reverse().map(({ heads, ...d }) => d), sites: Object.fromEntries(results.map((r) => [r.day, r.sites])) });
   }
 
   // requests from suppliers: every open one, and the latest answered ones; what was set on each site; and the newest report (fid),

@@ -6,7 +6,7 @@ import * as XLSX from 'xlsx';
 import { DOMParser, XMLSerializer } from '@xmldom/xmldom';
 import { parseSheet, tabKind } from '../public/js/parser.js';
 import { placesFor, writeProgress } from '../public/js/export.js';
-import { field, gateOf, guessDay, guessStatus, headRank, isHidden, ownerIn, people } from '../public/js/shared.js';
+import { field, gateOf, guessDay, guessStatus, headRank, infoOf, isHidden, ownerIn, people } from '../public/js/shared.js';
 import { parseWorkbook } from '../public/js/parser.js';
 import { ab, makePlan, parse, cband } from './plan.mjs';
 import { SHAPES, book, check, known } from './shapes.mjs';
@@ -105,6 +105,15 @@ test('what the admin corrects by hand wins', () => {
 test('a tab coloured down to the last row is read quickly', () => {
   const wb = XLSX.read(book({ tabs: { 'C-Band': [['Site', 'SBC'], ['LCAIE20001', 'Afro']] } })), t = Date.now(); wb.Sheets['C-Band']['!ref'] = 'A1:XFD1048576';
   const p = parseWorkbook({ ...XLSX, read: () => wb }, ab(book({ tabs: { x: [['a']] } }))); assert.equal(p.tabs[0].sites.length, 1); assert.ok(Date.now() - t < 1500);
+});
+test('type, governorate, site type, access contact and SE are found in both tabs of a plan', () => {
+  const tabs = { 'C-Band': [['Site Name', 'Region', 'Target Sector #', 'Type', 'Gov.Name', 'Site Type', 'Structure', 'Access Spoc', 'Contact', 'RAN action', 'SBC', 'DU ID', 'owner'], ['LCAIE20001', 'Cairo', 'S1', 'New', 'Giza', 'Indoor', 'Roof', 'Ali Test', '01000000001', 'Swap 3 AAU', 'Afro', 'LCAIE20001_C-Band', 'Owner1']],
+    Refarming: [['Site_ID', 'Region', 'Type', 'Acess Contact', 'Cluster #', 'SBC', 'DU ID', 'PO', 'Plan date', 'Action', 'SE'], ['LDELE30001', 'Delta', 'ETS', 'Omar Test', 'CL-4', 'Afro', 'LDELE30001_x', '1', '21/Dec', 'Add UBBPg', 'Mona Test'], ['LDELE30002', 'Delta', 'ORG', '-', 'CL-4', 'Afro', 'LDELE30002_x', '1', '21/Dec', 'Add UBBPg', '']] };
+  const [c, r] = parseWorkbook(XLSX, ab(book({ tabs })), known).tabs.map((t) => t.sites.map((s) => [infoOf(s.data), field(s.data, 'region'), s.supplier]));
+  assert.deepEqual(c, [[{ type: 'New', gov: 'Giza', place: 'Indoor', contact: 'Ali Test · 01000000001' }, 'Cairo', 'Afro']]);
+  assert.deepEqual(r, [[{ type: 'ETS', contact: 'Omar Test', se: 'Mona Test' }, 'Delta', 'Afro'], [{ type: 'ORG' }, 'Delta', 'Afro']]);
+  assert.deepEqual(infoOf({ 'Gov. Name': 'Giza', 'Access contact': 'Ali', 'Site Type': 'Indoor', Type: 'New', SE: 'Mona' }), { gov: 'Giza', contact: 'Ali', place: 'Indoor', type: 'New', se: 'Mona' }); // under the names of the panel too
+  assert.deepEqual(infoOf({ Contact: '0100', Access: 'Done', 'Access Status': 'Clear', 'Plan type': 'x', Sector: '3' }), {}); // a phone without a name may be anybody's
 });
 test('columns kept from the supplier are found under other names too', () => {
   const h = isHidden(['owner', 'sbc', 'du id', 'progress', 'po']); for (const x of ['Owner', 'Implementation Manager', 'المقاول', 'DU_Name', 'PO', 'Daily Feedback']) assert.ok(h(x), x);
